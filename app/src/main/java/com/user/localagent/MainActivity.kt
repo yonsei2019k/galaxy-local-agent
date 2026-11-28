@@ -518,6 +518,11 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(selectedThreadId){if(goalEditorThreadId!=selectedThreadId)goalEditorThreadId=null}
         val roomThreads by app.repository.chat.threads.collectAsState(initial=emptyList())
         val currentBranchId=roomThreads.firstOrNull{it.id==selectedThreadId}?.activeBranchId.orEmpty()
+        if (tab == 0 && composerReady && !chatScreenUnavailable) {
+            key(composerThreadId, currentBranchId) {
+                com.user.localagent.ui.RunOutcomeFeedback(composerThreadId, roomActivities.values)
+            }
+        }
         DisposableEffect(composerThreadId,currentBranchId,tab,chatScreenUnavailable,composerReady){
             onDispose {
                 closeVoiceTalk()

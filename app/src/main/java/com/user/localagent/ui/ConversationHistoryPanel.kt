@@ -2,6 +2,8 @@ package com.user.localagent.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -154,7 +156,8 @@ fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,onStatus:
         }
         items(if(pageLoaded) messages else emptyList(),key={it.id}) {message->
             var expanded by remember(message.id){mutableStateOf(false)}
-            ZipHapCard {Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+            ZipHapCard(Modifier.animateContentSize(tween(ZipHapTokens.MotionBaseMs, easing = ZipEaseOut))) {
+                Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
                 ZipHapStatusTag("${if(message.role=="user")"나" else "집순이"} · ${formatter.format(Instant.ofEpochMilli(message.createdAt))}")
                 SelectionContainer{Text(message.text,maxLines=if(expanded)Int.MAX_VALUE else 8,style=MaterialTheme.typography.bodyMedium)}
                 Row{

@@ -225,6 +225,24 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
           assert.equal((await page.getByRole('button', { name: '추가 지시' }).innerText()).trim(), '');
           assert.equal(await page.getByRole('button', { name: '다음에 보내기' }).locator('svg').getAttribute('data-icon'), 'arrow');
         }
+        if (!customDist && name === 'progressVerified') {
+          const fill = page.locator('.work-progress--known span');
+          assert.equal(await fill.evaluate(el => getComputedStyle(el).transitionDuration),
+            reducedMotion === 'reduce' ? '0s' : '0.22s');
+        }
+        if (!customDist && name === 'observed_clock') {
+          const animation = await page.locator('.observed-results').evaluate(async (el, reduced) => {
+            await document.fonts.ready;
+            const entering = el.getAnimations().find(animation => animation.animationName === 'card-enter');
+            if (entering) {
+              entering.pause();
+              entering.currentTime = 55;
+            }
+            return !!entering || (reduced !== 'reduce' && getComputedStyle(el).animationName === 'card-enter');
+          }, reducedMotion);
+          assert.equal(animation, reducedMotion !== 'reduce');
+          await page.screenshot({ path: path.join(shotDir, `motion-${name}-${width}.png`) });
+        }
         await page.evaluate(async () => {
           await document.fonts.ready;
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));

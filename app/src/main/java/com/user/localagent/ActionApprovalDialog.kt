@@ -1,5 +1,6 @@
 package com.user.localagent
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -7,6 +8,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalView
 import com.user.localagent.core.CapabilityPolicy
 import com.user.localagent.ui.ZipSecureButton
 import com.user.localagent.ui.ZipHapTokens
@@ -54,13 +56,23 @@ private fun ApprovalContents(action:PendingAction,review:String,modifier:Modifie
     }
 }
 
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
 private fun ApprovalConfirm(action:PendingAction,onDecision:(Boolean)->Unit) {
     val recipient by action.selectedRecipient.collectAsState()
+    val view = LocalView.current
     ZipSecureButton(
         primary=true,
         enabled=!action.decision.isCompleted&&(action.recipientChoices.isEmpty()||recipient!=null),
-        onClick={onDecision(true)}
+        onClick={
+            val pending = !action.decision.isCompleted
+            onDecision(true)
+            val accepted = pending && action.decision.isCompleted &&
+                !action.decision.isCancelled && action.decision.getCompleted()
+            if (accepted && view.hasWindowFocus()) {
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+            }
+        }
     ) { Text(if(action.recipientChoices.isEmpty())"확인하고 실행" else "선택한 번호로 초안 준비") }
 }
 

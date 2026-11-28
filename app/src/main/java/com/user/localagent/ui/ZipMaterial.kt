@@ -1,11 +1,14 @@
 package com.user.localagent.ui
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -312,10 +316,21 @@ internal fun ZipSecureButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
+    val interactions = androidx.compose.runtime.remember { MutableInteractionSource() }
+    val pressed = interactions.collectIsPressedAsState()
+    val scale = animateFloatAsState(
+        targetValue = if (enabled && pressed.value) 0.96f else 1f,
+        animationSpec = tween(ZipHapTokens.MotionFastMs, easing = ZipEaseOut),
+        label = "secure button press",
+    )
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = Modifier.heightIn(min = ZipHapTokens.TouchMin),
+        interactionSource = interactions,
+        modifier = Modifier.heightIn(min = ZipHapTokens.TouchMin).graphicsLayer {
+            scaleX = scale.value
+            scaleY = scale.value
+        },
         shape = RoundedCornerShape(ZipHapTokens.RadiusPill),
         elevation = null,
         colors = ButtonDefaults.buttonColors(

@@ -161,11 +161,11 @@
   background: var(--color-soft-strong);
   overflow: hidden;
 }
-.workspace--single .work-progress span { width: 55%; height: 100%; border-radius: 9px; background: var(--color-ink); }
+.workspace--single .work-progress span { width: 35%; height: 100%; border-radius: 9px; background: var(--color-ink); }
 @media (prefers-reduced-motion: no-preference) {
   .workspace--single .work-progress span { animation: concept-progress 3s ease-in-out infinite alternate; }
 }
-@keyframes concept-progress { from { width: 30%; } to { width: 74%; } }
+@keyframes concept-progress { from { transform: translateX(-100%); } to { transform: translateX(190%); } }
 .workspace--single .work-cards { gap: 8px; }
 
 /* The progress report as the same grey card: face on the left, the report beside it. */
@@ -208,6 +208,10 @@
 /* Approval slot and reply choices in the same tone. */
 .workspace--single .task-card { box-shadow: none; background: var(--color-soft); border-radius: 20px; }
 .workspace--single .reply-needed .reply-options button:not(.reply-chip--recommended) { background: var(--color-soft); }
+.workspace--single .reply-needed .reply-options button[aria-pressed="true"] {
+  background: var(--color-ink); color: var(--color-on-ink); opacity: 1;
+}
+.workspace--single .reply-needed .reply-options button[aria-pressed="true"] span { color: inherit; }
 
 /* S6. Composer: one grey pill; grey + and mic on the left, the hint in the middle, the ink ▲ on the right. ---- */
 .workspace--single .composer-footer {
@@ -251,7 +255,7 @@
 .sidebar-row[aria-current="page"] > svg.clay:first-child { background: var(--color-surface); }
 .sidebar-row:disabled > svg.clay:first-child { opacity: .5; }
 
-.workspace--single .work-progress--known span { animation: none; }
+.workspace--single .work-progress--known span { animation: none; width: 100%; transform-origin: left; }
 .work-progress-label { color: var(--color-text-sub); font-size: var(--fs-caption); }
 .observed-result-icon { width: 36px; height: 36px; align-self: start; color: var(--color-ink); }
 .workspace--single .observed-results { grid-template-columns: 36px minmax(0, 1fr); }

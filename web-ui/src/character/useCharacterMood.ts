@@ -41,10 +41,14 @@ const FLASH_RANK: Record<FlashMood, number> = { answered: 0, greeting: 1, done: 
 
 export function useCharacterMood(snapshot: Snapshot | null): CharacterMood {
   const ready = snapshot?.ready === true
-  const lastAnswer = ready ? snapshot.messages.filter(message => message.role === 'assistant' && message.text.trim()).at(-1)?.id : undefined
+  const answer = ready ? snapshot.messages.filter(message => message.role === 'assistant' &&
+    (message.text.trim() || message.resultCards?.length || message.receipt?.items.length)).at(-1) : undefined
+  const lastAnswer = answer && `${answer.id}:${answer.resultCards?.map(card => card.kind).join(',') ?? ''}:${
+    answer.receipt?.items.map(item => item.status).join(',') ?? ''}`
   const conversation = ready ? snapshot.threads?.find(thread => thread.selected)?.id ?? snapshot.threadId : undefined
   const empty = ready && snapshot.messages.length === 0
   const seenAnswer = useRef<string | undefined | null>(null)
+  const seenConversation = useRef<string | undefined>(undefined)
   const seenRunning = useRef(new Set<string>())
   const greeted = useRef(new Set<string>())
   const [flash, setFlash] = useState<{ mood: FlashMood; at: number } | null>(null)
@@ -54,10 +58,14 @@ export function useCharacterMood(snapshot: Snapshot | null): CharacterMood {
   useEffect(() => {
     if (!ready) return
     // The first answer seen after mounting is history, not news.
-    if (seenAnswer.current === null) { seenAnswer.current = lastAnswer; return }
+    if (seenAnswer.current === null || seenConversation.current !== conversation) {
+      seenConversation.current = conversation
+      seenAnswer.current = lastAnswer
+      return
+    }
     if (lastAnswer && lastAnswer !== seenAnswer.current) raise('answered')
     seenAnswer.current = lastAnswer
-  }, [ready, lastAnswer])
+  }, [ready, conversation, lastAnswer])
 
   useEffect(() => {
     // Greet once per conversation, only when it opens empty (first run or a new conversation).

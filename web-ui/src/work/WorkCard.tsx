@@ -46,7 +46,7 @@ export function WorkCard({ task, onOpen }: { task: Task; onOpen(taskId: string):
           aria-label={progress.unit === 'lecture' ? '기록한 강의' : '완료 조건'}
           aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={progress.total}
           aria-valuetext={progressLabel}>
-          <span style={{ width: `${progress.done / progress.total * 100}%` }} />
+          <span style={{ transform: `scaleX(${progress.done / progress.total})` }} />
         </span> : task.phase === 'running' && <span className="work-progress" role="progressbar" aria-label="작업 진행 중"><span /></span>}
       </span>
     </button>

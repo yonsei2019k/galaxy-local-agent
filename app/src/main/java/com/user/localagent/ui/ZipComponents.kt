@@ -3,6 +3,8 @@ package com.user.localagent.ui
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -52,6 +55,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -610,7 +614,12 @@ fun ZipSheet(
         scrimColor = ZipHapColors.TextPrimary.copy(alpha = 0.32f),
         dragHandle = { BottomSheetDefaults.DragHandle(color = ZipHapTokens.Line) },
     ) {
-        val body = Modifier.fillMaxWidth()
+        val panelOpacity = animateFloatAsState(
+            targetValue = if (sheetState.targetValue == SheetValue.Hidden) 0.9f else 1f,
+            animationSpec = tween(ZipHapTokens.MotionBaseMs, easing = ZipEaseOut),
+            label = "sheet opacity",
+        )
+        val body = Modifier.fillMaxWidth().graphicsLayer { alpha = panelOpacity.value }
         Column(
             (if (scrollable) body.verticalScroll(rememberScrollState()) else body)
                 .padding(start = 20.dp, end = 20.dp, bottom = ZipHapTokens.Space6),

@@ -1,7 +1,10 @@
 @media (prefers-reduced-motion: no-preference) {
   .sheet--motion[open] { animation: sheet-enter var(--motion-base) var(--ease-out); }
   .sheet--motion[open]::backdrop { animation: sheet-dim var(--motion-base) var(--ease-out); }
-  .work-card { animation: card-enter var(--motion-base) var(--ease-out); }
+  .work-card, .messages > .message:last-child :is(.observed-results, .receipt-card) {
+    animation: card-enter var(--motion-base) var(--ease-out) backwards;
+  }
+  .work-progress--known span { animation: none; transition: transform var(--motion-base) var(--ease-out); }
   .work-icon--just-finished { animation: complete-pop var(--motion-slow) var(--ease-spring); }
   .messages > .message:last-child { animation: message-enter var(--motion-fast) var(--ease-out); }
   .work-progress span { animation: progress-sweep 1.6s linear infinite; }
@@ -140,13 +143,14 @@
   .reply-options button:nth-child(3) { animation-delay: 80ms; }
   .reply-options button:nth-child(n+4) { animation-delay: 120ms; }
   .messages > .message:last-child .sticker-art { animation: pop-in 420ms var(--ease-spring) backwards; animation-delay: 120ms; }
-  .work-card:active { transform: scale(.985); }
+  :is(.work-card, .run-status-action):not(:disabled):active { transform: scale(.96); }
+  .run-status-action { transition: transform var(--motion-fast) var(--ease-out); }
   .work-card { transition: transform var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out); }
   .voice-avatar[data-stage="listening"]::after { animation: listen-ring 1.6s ease-out infinite; }
   .voice-avatar[data-stage="speaking"] > .character { animation: mood-think 1.4s ease-in-out infinite; transform-origin: 50% 90%; }
   /* Press and open feedback: only when motion is welcome. */
   .reply-options button { transition: background-color var(--motion-fast) var(--ease-out), transform var(--motion-fast) var(--ease-out); }
-  .reply-options button:not(:disabled):active, .stay-actions a:active, .stay-actions button:not(:disabled):active { transform: scale(.97); }
+  .reply-options button:not(:disabled):active, .stay-actions a:active, .stay-actions button:not(:disabled):active { transform: scale(.96); }
   .stay-actions a, .stay-actions button { transition: transform var(--motion-fast) var(--ease-out); }
   .stay-chevron { transition: transform var(--motion-base) var(--ease-out); }
   .work-history-row { transition: background-color var(--motion-fast) var(--ease-out); }
@@ -157,6 +161,7 @@
      Focus rings are outlines and never transition, so they are unaffected. */
   :is(.character, .character *, .room-guest, .character-thinking, .character-thinking i, .art-float, .skeleton > span,
       .sheet, .sheet-body, .reply-options button, .sticker-art, .work-card, .work-icon, .work-progress span, .messages > .message,
+      .observed-results, .receipt-card, .run-status-action,
       .stay-chevron, .stay-actions a, .stay-actions button, .voice-avatar, .work-history-row),
   .skeleton > span::after, .voice-avatar::after, .sheet::backdrop {
     animation: none !important;
