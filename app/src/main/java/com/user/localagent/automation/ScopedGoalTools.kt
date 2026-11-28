@@ -56,6 +56,8 @@ class ScopedGoalTools(private val scope:ChatAccessScope,private val store:GoalTo
                                 })
                     else if(proof.kind in setOf(GoalProofKind.GMAIL_SENT,GoalProofKind.CALENDAR_EVENT,GoalProofKind.KAIRB_CERTIFICATE))
                         draft.criteria[index].text==proof.connectorCriterion() && proof.matchesOwnerConnectorFields(ownerInstruction)
+                    else if(proof.kind==GoalProofKind.PROJECT_FILE)
+                        draft.criteria[index].text==proof.projectFileCriterion()&&proof.target in ownerInstruction
                     else proof.target in ownerInstruction
                 }
                 val accepted=proofs.filterValues {proof->proof.kind!=GoalProofKind.PDF_EMAIL_DRAFT ||
@@ -102,7 +104,7 @@ class ScopedGoalTools(private val scope:ChatAccessScope,private val store:GoalTo
             }
             if(action==GoalLifecycleAction.RESUME)check(goal.status==GoalStatus.PAUSED){"일시 정지한 목표만 재개할 수 있습니다."}
             authorize(call.name)
-            val receipt=lifecycle.apply(GoalLifecycleRequest(action,scope,goal,callerRunId))
+            val receipt=lifecycle.apply(GoalLifecycleRequest(action,scope,goal,callerRunId,call.id,call.name))
             authorize(call.name)
             if(action in setOf(GoalLifecycleAction.START,GoalLifecycleAction.RESUME)) {
                 val runId=receipt.queuedRunId

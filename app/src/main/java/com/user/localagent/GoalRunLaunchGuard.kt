@@ -315,6 +315,8 @@ internal fun goalToolRoom(segment:GoalSegmentBinding,steps:Int):Int =
 
 /** Fixed codes the host itself writes for a connection/PC-availability failure. Never model text or a provider message. */
 private val transientFailureCodes=setOf("SocketTimeoutException","ConnectException","PcUnavailable","PcBusy","PcAgentProviderBusy")
+internal val retryableCloudProviderStops=setOf("PROVIDER_DEADLINE","PROVIDER_BUSY","PROVIDER_RUN_FAILED","PROVIDER_TIMEOUT")
+private val cloudConnectionFailure=Regex("cloud_(register|prepare|launch|first_response)_(ConnectException|SocketTimeoutException)")
 internal const val GOAL_BROWSER_READ_RETRY="goal_browser_read_retry"
 internal fun goalRetryableBrowserRead(call:ToolCall,result:ToolResult):Boolean = call.name==PcBrowserToolCatalog.READ &&
     call.id==result.id && !result.success && result.verification==VerificationState.FAILED && result.effectNotApplied &&
@@ -325,6 +327,11 @@ private val readOnlyReplanCodes=setOf("reasoning_budget_exhausted","partial_veri
 private val transientPauseCodes=setOf(GOAL_BROWSER_READ_RETRY,WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_busy","planning_pc_unavailable","tool_call_truncated")
 internal fun goalTransientFailure(parent:ChatRunRecord):Boolean {
     val code=parent.errorCode?:return false
+    if(code=="partial_recoverable_provider"||code in retryableCloudProviderStops||code.matches(cloudConnectionFailure)) {
+        val request=runCatching {QueuedChatRequest.fromJson(parent.contextJson)}.getOrNull()?:return false
+        val segment=request.goalSegment?:return false
+        return parent.status in setOf("paused","failed")&&!goalRunEffectsUnresolved(parent,segment.scopeKey)
+    }
     if(code==WebsiteExecutionPolicy.RECONNECT_CODE||code==GOAL_BROWSER_READ_RETRY||code in readOnlyReplanCodes)
         return runCatching {goalSafeExtendedRetry(parent,QueuedChatRequest.fromJson(parent.contextJson))}.getOrDefault(false)
     return when(parent.status) {
@@ -452,6 +459,19 @@ internal fun goalToolStepEvidence(call:ToolCall,result:ToolResult):StepEvidence 
     return StepEvidence(call.name,result.verification,result.verificationSummary,"goal-run:$child")
 }
 
+internal const val GOAL_LAUNCH_COMMIT="hostGoalLaunchCommit"
+
+internal fun goalLaunchCommit(request:QueuedChatRequest,call:Pair<String,String>):JsonObject=buildJsonObject {
+    require(call.first.isNotBlank()&&call.second in goalLaunchTools)
+    val goal=checkNotNull(request.goal)
+    put("child",request.runId)
+    put("goal",goal.id)
+    // The encrypted goal row receives its storage revision during the following link commit.
+    put("binding",goalDigest(request.copy(goal=goal.copy(updatedAt=0)).toJson()))
+    put("call",call.first)
+    put("tool",call.second)
+}
+
 /** Pure launch fence. Caller loads the live guarded goal and actual parent row before invoking it. */
 internal fun requireGoalLaunchBinding(request:QueuedChatRequest,current:GoalDefinition?,parent:ChatRunRecord?,callerCancelled:Boolean) =
     requireGoalLaunchBinding(request,current,parent,callerCancelled,System.currentTimeMillis(),useNativeBudget=true)
@@ -495,15 +515,26 @@ internal fun requireGoalLaunchBinding(request:QueuedChatRequest,current:GoalDefi
     }
     val parentId=request.parentGoalStartRunId?:return // Existing explicit GUI submissions retain their old captured mode.
     val row=checkNotNull(parent){"목표 시작 요청의 실제 실행 기록이 없습니다."}
-    check(row.id==parentId&&row.id!=request.runId&&row.threadId==request.threadId&&row.projectId==request.projectId&&
+    val committed=runCatching {
+        val receipt=Json.parseToJsonElement(row.contextJson).jsonObject[GOAL_LAUNCH_COMMIT] as? JsonObject ?: return@runCatching false
+        val call=receipt.getValue("call").jsonPrimitive.content to receipt.getValue("tool").jsonPrimitive.content
+        if(receipt!=goalLaunchCommit(request,call))return@runCatching false
+        val original=QueuedChatRequest.fromJson(row.contextJson)
+        val scope=checkNotNull(request.goalSegment).scopeKey
+        if(com.user.localagent.externalagent.ExternalAgentSettings.isCloud(original.modelId)||
+            original.goalSegment!=null)
+            !goalNativeEffectsUnresolved(row,scope,requireClosed=false,controlCall=call)
+        else original.previousSteps.none {goalUnverifiedEffect(it)||goalUncertainFailure(it)||PreparedHandoff.pendingEffect(it)}
+    }.getOrDefault(false)
+    check(row.errorCode!=GOAL_STOP_REQUESTED&&row.id==parentId&&row.id!=request.runId&&row.threadId==request.threadId&&row.projectId==request.projectId&&
         row.branchId==request.branchId&&row.modelId==request.modelId&&row.thinking==request.thinking&&
-        row.status in setOf("completed","failed")){"목표 시작 요청이 취소·중단되었거나 원래 실행 범위가 다릅니다."}
+        (row.status in setOf("completed","failed")||goalParentRestarted(row)&&committed)){"목표 시작 요청이 취소·중단되었거나 원래 실행 범위가 다릅니다."}
     val original=QueuedChatRequest.fromJson(row.contextJson)
     check(original.runId==row.id&&original.threadId==row.threadId&&original.projectId==row.projectId&&original.branchId==row.branchId&&
         original.userMessageId==row.userMessageId&&original.modelId==row.modelId&&original.thinking==row.thinking&&
         original.allowTools&&original.mode in setOf("act","debug")&&original.workspaceBinding==request.workspaceBinding){"목표 시작 요청의 불변 문맥과 실행 범위가 일치하지 않습니다."}
     requireSameGoalAuthority(original,request)
-    check(original.previousSteps.any {step->
+    check(goalParentRestarted(row)&&committed||original.previousSteps.any {step->
         step.tool in goalLaunchTools&&step.evidence.state==VerificationState.VERIFIED&&
             step.arguments["goalId"]?.jsonPrimitive?.content==goal.id&&step.evidence.continuationId=="goal-run:${request.runId}"
     }){"이 목표 실행 한 건에 연결된 실제 시작·재개 영수증이 없습니다."}

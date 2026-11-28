@@ -94,14 +94,21 @@ internal fun observedGoalProgress(call:ToolCall,result:ToolResult):String? {
                 !sha.content.matches(Regex("[a-f0-9]{64}"))||truncated.isString||truncated.booleanOrNull==null)return null
             JsonArray(listOf(path,sha,truncated))
         }
-        payload!=null -> JsonObject(payload-filteredGoalObservationKeys)
+        payload!=null -> stableGoalObservation(payload)
         else -> JsonPrimitive(content.replace(Regex("\\s+")," ").trim())
     }
     if(observation is JsonObject && observation.isEmpty())return null
     return goalDigest(goalCanonical(observation))
 }
 
-private val filteredGoalObservationKeys=setOf("snapshotId","auditId","requestId","runId","callId","elapsedMs","capturedAt","updatedAt")
+private val filteredGoalObservationKeys=setOf("snapshotId","auditId","requestId","runId","callId","elapsedMs",
+    "capturedAt","updatedAt","fetchedAt","priceFetchedAt","readToken")
+
+private fun stableGoalObservation(value:JsonElement):JsonElement=when(value) {
+    is JsonObject->JsonObject(value.filterKeys {it !in filteredGoalObservationKeys}.mapValues {stableGoalObservation(it.value)})
+    is JsonArray->JsonArray(value.map(::stableGoalObservation))
+    else->value
+}
 
 internal fun goalProgressKey(step:HarnessStep):String? {
     if(step.evidence.state!=VerificationState.VERIFIED||step.evidence.effectNotApplied||!progressRelevant(step.tool))return null
@@ -189,6 +196,7 @@ internal fun goalCriterionMatches(criterion:GoalCriterion,step:HarnessStep,goal:
         (it.kind!=GoalProofKind.PDF_EMAIL_DRAFT || step.tool=="prepare_email" && step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied &&
             goal!=null && it==it.reviewedDraft(goal) && criterion.text==it.connectorCriterion()) &&
         (it.kind !in setOf(GoalProofKind.GMAIL_SENT,GoalProofKind.CALENDAR_EVENT,GoalProofKind.KAIRB_CERTIFICATE)||criterion.text==it.connectorCriterion())&&
+        (it.kind!=GoalProofKind.PROJECT_FILE||criterion.text==it.projectFileCriterion())&&
         (it.kind!=GoalProofKind.KAIRB_COMPLETED_COURSE||criterion.text==it.courseListCriterion())&&
             (it.kind!=GoalProofKind.BROWSER_PDF_SOURCE||criterion.text==it.browserPdfCriterion())&&
             (it.kind!=GoalProofKind.BROWSER_PLAYBACK_ENDED||criterion.text==it.playbackCriterion())&&
@@ -377,6 +385,16 @@ internal fun collectGoalLedger(goal:GoalDefinition,sources:List<GoalRunEvidenceS
             }
         }==true)settled+=source.runId
     }
+    val mediaOrigins=sources.mapNotNull {source->
+        val request=checkpoints.getValue(source.runId)
+        val index=request.previousSteps.size-request.goalReadbackSeedCount-1
+        val step=request.previousSteps.lastOrNull()?.takeIf {index>=0}?:return@mapNotNull null
+        val item=mediaWaitItem(step)?:return@mapNotNull null
+        val wake=Json.parseToJsonElement(source.contextJson).jsonObject["hostGoalWake"] as? JsonObject
+        if(wake?.get("event")!=JsonPrimitive(WakeEvent.MEDIA_ENDED.name))return@mapNotNull null
+        GoalLedgerEntry(source.runId,index,HarnessStep(step.tool,step.arguments,
+            step.evidence.copy(progressDigest=mediaWaitDigest(item))))
+    }.associateBy {it.sourceRunId to it.stepIndex}
     for(source in sources) {
         check(source.runId in goal.linkedRunIds&&source.threadId==goal.threadId&&source.projectId==goal.projectId)
         check(source.status !in setOf("queued","running","waiting_approval"))
@@ -392,8 +410,12 @@ internal fun collectGoalLedger(goal:GoalDefinition,sources:List<GoalRunEvidenceS
         val assessment=assessments.getValue(source.runId)
         val answeredPending=source.runId==ownerReplyTo&&GoalReadbackSeed.from(request,assessment)!=null
         check(source.runId in settled||answeredPending){"이전 목표 구간의 실제 변경·재조회 근거를 확인한 뒤 이어갈 수 있습니다."}
-        for(entry in all) {
-            val key=entry.sourceRunId to entry.stepIndex
+        for(raw in all) {
+            val key=raw.sourceRunId to raw.stepIndex
+            val origin=mediaOrigins[key]
+            val entry=if(origin!=null&&raw.step.evidence.progressDigest==null&&
+                raw.json()==GoalLedgerEntry(raw.sourceRunId,raw.stepIndex,
+                    HarnessStep(origin.step.tool,origin.step.arguments,origin.step.evidence.copy(progressDigest=null))).json()) origin else raw
             val previous=entries[key]
             check(previous==null||previous.json()==entry.json()){"동일 실행 위치의 목표 검증 기록이 변경되었습니다."}
             entries[key]=entry

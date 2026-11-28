@@ -14,6 +14,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 
 /** A linked ID alone does not authorize stopping a run belonging to different goal work. */
@@ -40,19 +43,38 @@ internal suspend fun ChatRunCoordinator.applyGoalLifecycle(req:GoalLifecycleRequ
         when(req.action) {
             GoalLifecycleAction.START,GoalLifecycleAction.RESUME -> {
                 if(req.action==GoalLifecycleAction.RESUME)check(req.goal.status==GoalStatus.PAUSED){"일시 정지한 목표만 재개할 수 있습니다."}
+                val previous=req.goal.linkedRunIds.lastOrNull()?.let {id->
+                    val row=checkNotNull(app.repository.chat.run(id))
+                    requireGoalRunBinding(req.goal,row).takeIf {row.branchId==caller.branchId&&
+                        it.goal?.let {previous->sameGoalWork(previous,req.goal)}==true}
+                }
                 queueBoundedGoalRun(req.scope,req.goal,caller.branchId,caller.modelId,caller.thinking,caller.workspaceBinding,callerJob,caller.runId,
-                    ownerInstruction=if(req.goal.linkedRunIds.isEmpty()&&caller.text.length<=6000)caller.text else req.goal.outcome,
+                    ownerInstruction=if(req.goal.linkedRunIds.isEmpty())caller.text else
+                        goalInstructionUpdate(req.goal.outcome,previous?.text?:req.goal.outcome,caller.text),
                     capturedAllowTools=caller.allowTools,capturedMode=caller.mode,capturedPcDataBinding=caller.pcDataBinding,
                     capturedPcRevision=caller.capturedPcRevision,allowCloudText=caller.allowCloudText,
                     capturedAllowExternalAgent=caller.allowExternalAgent,capturedExternalAgentRevision=caller.externalAgentRevision,
                     capturedKakaoReadBinding=caller.kakaoReadBinding,capturedPcImageRecoveryAllowed=caller.pcImageRecoveryAllowed,
                     capturedPcTextDefault=caller.capturedPcTextDefault,
-                    renewBudget=req.action==GoalLifecycleAction.RESUME&&caller.goal==null&&caller.goalSegment==null)
+                    renewBudget=req.action==GoalLifecycleAction.RESUME&&caller.goal==null&&caller.goalSegment==null,
+                    launchCall=checkNotNull(req.callId) to checkNotNull(req.toolName))
             }
             GoalLifecycleAction.PAUSE,GoalLifecycleAction.CLEAR,GoalLifecycleAction.UPDATE -> null
         }
     }
     return launch?:quiesceGoalRuns(req.scope,req.goal,req.callerRunId)
+}
+
+/**
+ * The goal carries its approved outcome independently. The full prior envelope stays
+ * in the encrypted run history when only the latest refinement fits the next request.
+ */
+internal fun goalInstructionUpdate(outcome:String,previous:String,latest:String):String {
+    val addition="\n\n사용자의 최신 추가 지시\n"+latest.trim()
+    val combined=previous+addition
+    if(combined.length<=12_000)return combined
+    if(outcome.length+addition.length<=12_000)return outcome+addition
+    return latest.trim().also {require(it.length in 1..12_000)}
 }
 
 /** Caller holds goalMutation. The persisted envelope is published only after exact link/readback. */
@@ -63,7 +85,8 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
     capturedAllowExternalAgent:Boolean=false,capturedExternalAgentRevision:Long?=null,
     capturedKakaoReadBinding:String?=null,capturedPcImageRecoveryAllowed:Boolean=false,
     nextSegment:GoalSegmentDecision.Continue?=null,capturedPcTextDefault:String?=null,
-    ownerReplyTo:String?=null,renewBudget:Boolean=false,pauseOnForegroundUnavailable:Boolean=true):GoalLifecycleReceipt {
+    ownerReplyTo:String?=null,renewBudget:Boolean=false,pauseOnForegroundUnavailable:Boolean=true,
+    launchCall:Pair<String,String>?=null):GoalLifecycleReceipt {
     check(!renewBudget||nextSegment==null&&ownerReplyTo==null)
     var reserved:String?=null
     var writtenGoal:GoalDefinition?=null
@@ -144,7 +167,7 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
             val readback=nextSegment?.readback?:ownerReadback
             var captured:QueuedChatRequest?=null
             app.repository.chat.enqueueUserRun(access.threadId,branchId,ownerInstruction,modelId,thinking,runId=runId,
-                expectedPreviousRunId=answered?.id){user,run->
+                expectedGoalQuestion=answered){user,run->
                 QueuedChatRequest(run.id,access.threadId,branchId,access.projectId,ownerInstruction,modelId,thinking,emptyList(),user.id,
                     allowTools=capturedAllowTools,mode=capturedMode,previousSteps=readback?.steps.orEmpty(),
                     readbackObligations=readback?.forRun(runId),goalReadbackSeedCount=readback?.steps?.size?:0,
@@ -163,6 +186,14 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
                     }.toJson().also {ownedContexts+=it}
             }
             currentCoroutineContext().ensureActive();check(callerJob.isActive)
+            if(parentGoalStartRunId!=null){
+                val caller=checkNotNull(app.repository.chat.run(parentGoalStartRunId))
+                check(caller.status=="running"&&caller.errorCode!=GOAL_STOP_REQUESTED&&
+                    caller.threadId==access.threadId&&caller.branchId==branchId&&caller.projectId==access.projectId)
+                val prior=Json.parseToJsonElement(caller.contextJson).jsonObject
+                app.repository.chat.updateRunContext(caller.id,JsonObject(prior+
+                    (GOAL_LAUNCH_COMMIT to goalLaunchCommit(checkNotNull(captured),checkNotNull(launchCall)))).toString())
+            }
             val linked=withContext(NonCancellable) {
                 goals.saveGuarded(access,pendingGoal).also {writtenGoal=it}
             }

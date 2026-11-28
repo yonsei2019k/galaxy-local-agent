@@ -142,7 +142,7 @@ class LocalRepository internal constructor(private val database:LocalDatabase,pr
         val note=dao.noteById(id)
         check(note?.body==expectedGoalBody){"이동할 목표 내용이 변경되었습니다. 다시 불러와주세요."}
         if(note!=null){
-            check(note.collection=="chat-goals"&&replacementGoalBody!=null&&replacementGoalBody.length<=12000){"이동할 목표 저장 형식이 올바르지 않습니다."}
+            check(note.collection=="chat-goals"&&replacementGoalBody!=null&&replacementGoalBody.length<=com.user.localagent.automation.ChatGoalStore.MAX_STORED_GOAL){"이동할 목표 저장 형식이 올바르지 않습니다."}
             val source=chatDao.sourceScope("note",id)?:error("목표의 저장 범위를 확인하지 못했습니다.")
             val originalScope=chat.accessScope(threadId)
             check(source.scopeKey==originalScope.scopeKey&&source.threadId==threadId){"다른 대화·프로젝트의 목표는 이동하지 않습니다."}
@@ -447,13 +447,25 @@ class LocalRepository internal constructor(private val database:LocalDatabase,pr
         }
 
     suspend fun saveNote(title:String,body:String,collection:String="default",id:String?=null,expectedUpdatedAt:Long?=null):NoteRecord=database.withTransaction {
-        verifyScopeLive();require(body.isNotBlank()&&body.length<=12000)
+        storeNote(title,body,collection,id,expectedUpdatedAt,12000)
+    }
+
+    internal suspend fun saveGoalNote(threadId:String,body:String,expected:NoteRecord?):NoteRecord=database.withTransaction {
+        val id=com.user.localagent.automation.ChatGoalStore.noteId(threadId)
+        check(access?.threadId==threadId&&dao.noteById(id)==expected)
+        storeNote("대화 목표",body,"chat-goals",id,expected?.updatedAt,
+            com.user.localagent.automation.ChatGoalStore.MAX_STORED_GOAL)
+    }
+
+    private suspend fun storeNote(title:String,body:String,collection:String,id:String?,expectedUpdatedAt:Long?,maxBody:Int):NoteRecord {
+        verifyScopeLive();require(body.isNotBlank()&&body.length<=maxBody)
         val previous=id?.let {dao.noteById(it)}
         if(previous!=null)checkResource("note",previous.id)
         if(expectedUpdatedAt!=null)check(previous?.updatedAt==expectedUpdatedAt){"확인한 메모가 변경되었거나 삭제되어 덮어쓰지 않았습니다."}
         val revision=nextResourceRevision(previous?.updatedAt)
         val record=NoteRecord(id?:UUID.randomUUID().toString(),title.take(300),body,collection.take(80),revision);dao.note(record)
-        bindResource("note",record.id);record
+        bindResource("note",record.id)
+        return record
     }
     suspend fun searchNotes(query:String)=chatDao.searchNotes(scopeKey,query.take(500),50)
     suspend fun searchUserNotes(query:String,scope:String="",limit:Int=5)=chatDao.searchUserNotes(scopeKey,query.take(500),scope.takeIf {it.isNotBlank()}.orEmpty(),com.user.localagent.core.InternalNoteCollections.protected.toList(),limit.coerceIn(1,5))

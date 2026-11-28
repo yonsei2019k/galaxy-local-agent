@@ -93,6 +93,11 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
             field.content.also {require(it.isNotBlank()&&it==it.trim()&&it.none(Char::isISOControl))}
         }
     }
+    fun projectFileCriterion():String {
+        require(kind==GoalProofKind.PROJECT_FILE)
+        return "프로젝트 파일 「$target」 저장 확인"
+    }
+
     fun connectorCriterion():String {
         val fields=connectorFields()
         return when(kind){

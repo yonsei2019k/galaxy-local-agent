@@ -184,7 +184,11 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
             ?:context["browserAuthParentRunId"]?.jsonPrimitive?.contentOrNull?:run.id
         val report=ChatExecutionReport.display(history,run.status,run.errorCode,context)
         val mode=runCatching{val value=Json.parseToJsonElement(run.contextJson).jsonObject["mode"]?.jsonPrimitive?.content?:"act";AgentWorkMode.parse(value).wireName}.getOrDefault("act")
-        val displayStatus=if(run.status=="completed"&&pause!=null)"paused" else run.status
+        val displayStatus=when {
+            run.errorCode=="goal_verified_complete"->"completed"
+            run.status=="completed"&&pause!=null->"paused"
+            else->run.status
+        }
         put(target.messageId,UiRunActivity(run.id,threadId,target.messageId,displayStatus,mode,run.startedAt?:0L,
             maxOf(run.updatedAt,records.maxOfOrNull{it.atEpochMillis}?:0L),events,totalEvents=total,hasOlder=total>records.size,loadingOlder=run.id in loading,
             waitingForReply=waitingForReply,replyChoices=choices,waitingForGoal=run.status=="paused"&&run.errorCode=="waiting_goal_condition"&&

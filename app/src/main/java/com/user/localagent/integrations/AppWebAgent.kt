@@ -719,8 +719,8 @@ class AppWebAgent private constructor(private val context:Context) {
             val app=(context as com.user.localagent.LocalAgentApplication).container
             suspend fun canSubmit():Boolean {
                 val run=app.repository.chat.run(binding.runId)?:return false
-                val thread=app.repository.chat.thread(binding.threadId)?:return false
-                return !thread.archived&&thread.activeBranchId==binding.branchId&&run.threadId==binding.threadId&&
+                return app.repository.chat.hasCurrentRunBinding(run)&&run.errorCode!=com.user.localagent.GOAL_STOP_REQUESTED&&
+                    run.threadId==binding.threadId&&
                     run.branchId==binding.branchId&&(run.status=="running"||run.status=="paused"&&
                     run.errorCode in setOf("waiting_browser_auth","waiting_goal_condition","browser_auth_on_phone"))&&
                     browserWorkBinding.value==binding&&loginCard.value?.id==id&&RuntimeGate.foreground.get()

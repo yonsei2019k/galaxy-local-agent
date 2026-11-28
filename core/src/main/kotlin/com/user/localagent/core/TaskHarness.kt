@@ -8,7 +8,7 @@ enum class VerificationState { VERIFIED, PREPARED, UNVERIFIED, FAILED }
 
 /** Display/verification metadata, never a permission grant or a model-issued authority. */
 class TaskGoal(ownerRequest:String,successCriteria:List<String>,val stepBudget:Int=WorkSegments.STEP_BUDGET,requiredTools:Set<String> = emptySet(),requiredArtifactFormats:Set<String> = emptySet()) {
-    val ownerRequest:String=ownerRequest.also {require(it.isNotBlank()&&it.length<=6000)}
+    val ownerRequest:String=ownerRequest.also {require(it.isNotBlank()&&it.length<=12000)}
     val goal:String get()=ownerRequest
     val successCriteria:List<String> = Collections.unmodifiableList(successCriteria.map {it.also {criterion->require(criterion.isNotBlank()&&criterion.length<=1000)}})
     val requiredTools:Set<String> = Collections.unmodifiableSet(requiredTools.toSet())

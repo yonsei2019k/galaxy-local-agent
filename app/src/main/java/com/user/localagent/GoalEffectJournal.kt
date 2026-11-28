@@ -9,6 +9,20 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
+internal const val GOAL_PRE_DISPATCH_APPROVAL="hostGoalPreDispatchApproval"
+
+internal fun goalPreDispatchApproval(native:JsonObject,context:JsonObject):Pair<String,String>? {
+    val marker=context[GOAL_PRE_DISPATCH_APPROVAL] as? JsonObject ?: return null
+    if(marker.keys!=setOf("callId","tool")||marker["callId"]!=native["inFlight"]||
+        marker["tool"]!=native["inFlightTool"])return null
+    val id=(marker["callId"] as? JsonPrimitive)?.takeIf {it.isString}?.content ?: return null
+    val tool=(marker["tool"] as? JsonPrimitive)?.takeIf {it.isString}?.content ?: return null
+    val events=native["events"] as? JsonArray ?: return null
+    val last=(events.lastOrNull() as? JsonObject)?.get("kind") as? JsonObject ?: return null
+    return (id to tool).takeIf {last["type"]==JsonPrimitive("tool_started")&&
+        last["effect_id"]==JsonPrimitive(id)&&last["tool"]==JsonPrimitive(tool)}
+}
+
 internal const val GOAL_JOURNAL_REFUSED="공통 실행 기록이 재실행·만료·미확인 상태를 감지해 도구를 시작하지 않았습니다."
 
 /** Host dispatch journal surface. Production is RustExecutionJournal; a double exists only in test sources. */

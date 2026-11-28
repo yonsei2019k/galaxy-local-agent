@@ -113,6 +113,8 @@ class ChatConverters {
     suspend fun latestBranchRun(threadId:String,branchId:String):ChatRunRecord?
     @Query("SELECT * FROM chat_runs WHERE status='scheduled' AND id LIKE 'scheduled-read-%' ORDER BY createdAt,id") suspend fun scheduledReads():List<ChatRunRecord>
     @Query("SELECT * FROM chat_runs WHERE id=:id") fun observeRun(id:String):Flow<ChatRunRecord?>
+    @Query("SELECT COUNT(*) FROM chat_runs WHERE id IN (:ids) AND threadId=:threadId AND projectId IS :projectId")
+    suspend fun countScopedRuns(ids:List<String>,threadId:String,projectId:String?):Int
     @Query("SELECT * FROM chat_runs WHERE status='queued' ORDER BY createdAt,id") suspend fun queuedRuns():List<ChatRunRecord>
     @Query("SELECT * FROM chat_runs WHERE status IN ('queued','paused','interrupted','cancelled','failed') ORDER BY createdAt,id") suspend fun queueCandidates():List<ChatRunRecord>
     @Query("SELECT * FROM (SELECT * FROM tool_runs WHERE name NOT IN ('work_trace_v1','work_receipt_v1') AND threadId=:threadId AND (:runId IS NULL OR runId=:runId) ORDER BY at DESC,id DESC LIMIT 1000) ORDER BY at,id") fun toolRunsForThread(threadId:String,runId:String?):Flow<List<ToolRunRecord>>
@@ -305,6 +307,8 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
     suspend fun run(id:String)=dao.run(id)
     suspend fun runForUserMessage(messageId:String)=dao.runsForUserMessage(messageId).singleOrNull()
     suspend fun assistantForRun(runId:String):MessageRecord? = dao.assistantForRun(runId)
+    internal suspend fun allRunsBelongTo(ids:List<String>,threadId:String,projectId:String?):Boolean =
+        ids.chunked(200).all {dao.countScopedRuns(it,threadId,projectId)==it.size}
     suspend fun runsForThread(threadId:String)=dao.runsForThread(threadId)
     suspend fun awaitingPrivateReply(threadId:String,branchId:String):Boolean {
         val last=dao.latestBranchRun(threadId,branchId)?:return false
@@ -552,6 +556,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
     /** User text and its restartable queue envelope commit together before submission is acknowledged. */
     suspend fun enqueueUserRun(threadId:String,branchId:String,text:String,modelId:String,thinking:Boolean,runId:String=UUID.randomUUID().toString(),
         expectedPreviousRunId:String?=null,remoteTestThreadRevision:Long?=null,ownerChoice:Boolean=false,beforeCommit:()->Unit={},
+        expectedGoalQuestion:ChatRunRecord?=null,
         contextFactory:(MessageRecord,ChatRunRecord)->String):ChatRunRecord=database.withTransaction {
         if(remoteTestThreadRevision!=null){
             val thread=activeBranch(threadId,branchId)
@@ -560,6 +565,13 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         if(expectedPreviousRunId!=null){
             val last=dao.messagePage(threadId,branchId,null,1).singleOrNull()
             check(last?.role=="assistant"&&last.runId==expectedPreviousRunId){"REMOTE_TEST_HISTORY_CHANGED"}
+        }
+        if(expectedGoalQuestion!=null){
+            val source=checkNotNull(dao.run(expectedGoalQuestion.id))
+            check(expectedPreviousRunId==null&&source==expectedGoalQuestion&&source.status=="paused"&&
+                source.errorCode==com.user.localagent.GOAL_OWNER_INPUT&&source.threadId==threadId&&
+                source.branchId==branchId&&source.modelId==modelId)
+            checkBinding(source)
         }
         if(ownerChoice){
             val source=dao.run(checkNotNull(expectedPreviousRunId))
@@ -754,6 +766,18 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         checkBinding(row)
         dao.run(row.copy(status="paused",errorCode="waiting_goal_condition",updatedAt=now(),finishedAt=null))
         true
+    }
+
+    internal suspend fun recordVerifiedGoalCompletion(expected:ChatRunRecord,contextJson:String):ChatRunRecord=database.withTransaction {
+        require(contextJson.length<=2_000_000)
+        val row=checkNotNull(dao.run(expected.id))
+        check(row==expected&&row.status in TERMINAL+"paused"&&row.status!="cancelled"&&
+            row.errorCode!=com.user.localagent.GOAL_STOP_REQUESTED)
+        checkBinding(row)
+        val parked=row.status=="paused"
+        row.copy(status=if(parked)"completed" else row.status,errorCode="goal_verified_complete",
+            contextJson=com.user.localagent.ChatExecutionReport.retain(row.contextJson,contextJson),
+            updatedAt=now(),finishedAt=if(parked)now() else row.finishedAt).also {dao.run(it)}
     }
 
     suspend fun updateRunContext(runId:String,contextJson:String):ChatRunRecord=database.withTransaction {
@@ -985,7 +1009,9 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         if(row.status !in setOf("running","waiting_approval","paused","interrupted","completed"))return@withTransaction
         check(row.threadId==request.threadId&&row.branchId==request.branchId&&row.projectId==request.projectId)
         val captured=com.user.localagent.QueuedChatRequest.fromJson(row.contextJson)
-        check(request.goalSegment!=null&&captured.goalSegment==request.goalSegment&&captured.runId==request.runId)
+        check(captured.goalSegment==request.goalSegment&&captured.runId==request.runId)
+        if(request.goalSegment==null&&Json.parseToJsonElement(row.contextJson).jsonObject[com.user.localagent.GOAL_LAUNCH_COMMIT]==null)
+            return@withTransaction
         if(row.errorCode!=com.user.localagent.GOAL_STOP_REQUESTED)
             dao.run(row.copy(errorCode=com.user.localagent.GOAL_STOP_REQUESTED,updatedAt=now()))
     }
@@ -1015,7 +1041,12 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
                 stoppedByOwner->r.errorCode
                 stoppedAuth->com.user.localagent.BrowserAuthContinuation.OWNER_CANCELLED
                 browserAuth->"waiting_browser_auth"
-                r.status=="waiting_approval"&&runCatching {com.user.localagent.QueuedChatRequest.fromJson(r.contextJson).goalSegment!=null}.getOrDefault(false)->"process_restarted_approval"
+                r.status=="waiting_approval"&&runCatching {
+                    val stored=Json.parseToJsonElement(r.contextJson).jsonObject
+                    val native=stored["sharedEngineState"] as? JsonObject
+                    com.user.localagent.QueuedChatRequest.fromJson(r.contextJson).goalSegment!=null&&
+                        (native==null||com.user.localagent.goalPreDispatchApproval(native,stored)==null)
+                }.getOrDefault(false)->"process_restarted_approval"
                 else->"process_restarted"
             },updatedAt=now(),finishedAt=now()).also {dao.run(it)}
     }
@@ -1136,6 +1167,14 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
     private suspend fun validRun(id:String):ChatRunRecord {
         val r=dao.run(id)?:error("작업을 찾을 수 없습니다.");check(r.status !in TERMINAL){"종료된 작업에는 내용을 추가하지 않습니다."};checkBinding(r);return r
     }
+    internal suspend fun hasCurrentRunBinding(row:ChatRunRecord):Boolean=database.withTransaction {
+        if(dao.run(row.id)!=row)return@withTransaction false
+        val thread=dao.thread(row.threadId)?:return@withTransaction false
+        val revision=if(row.projectId==null)0L else dao.project(row.projectId)?.revision?:return@withTransaction false
+        !thread.archived&&thread.activeBranchId==row.branchId&&thread.revision==row.threadRevision&&
+            thread.projectId==row.projectId&&revision==row.projectRevision
+    }
+
     private suspend fun checkBinding(r:ChatRunRecord){
         val t=activeBranch(r.threadId,r.branchId)
         check(t.revision==r.threadRevision&&t.projectId==r.projectId){"대화방 변경 또는 작업 취소 후 결과를 저장하지 않습니다."}

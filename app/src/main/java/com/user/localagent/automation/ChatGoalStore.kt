@@ -51,8 +51,7 @@ class ChatGoalStore(private val repository:LocalRepository) {
         checkLive(bound)
         val saved=goal.copy(updatedAt=maxOf(System.currentTimeMillis(),(previous?.updatedAt?:0)+1))
         val body=codec.encodeToString(saved)
-        require(body.length<=12000){"목표·조건·근거를 합한 저장 내용이 12,000자를 넘었습니다. 내용을 나누어주세요. 원문은 자르지 않았습니다."}
-        bound.scoped.saveNote("대화 목표",body,COLLECTION,noteId(threadId))
+        bound.scoped.saveGoalNote(threadId,body,bound.note)
         val readback=checkNotNull(bound.scoped.getNote(noteId(threadId))){"저장한 목표를 다시 읽지 못했습니다."}
         check(readback.body==body&&readback.collection==COLLECTION){"목표 저장 결과를 확인하지 못했습니다."}
         checkLive(bound)
@@ -86,7 +85,7 @@ class ChatGoalStore(private val repository:LocalRepository) {
             criteria=original.criteria.map{criterion->criterion.copy(status=if(criterion.status in setOf(GoalCriterionStatus.VERIFIED,GoalCriterionStatus.USER_CONFIRMED))GoalCriterionStatus.PENDING else criterion.status,evidence=emptyList())},
             updatedAt=maxOf(System.currentTimeMillis(),original.updatedAt+1))
         val body=replacement?.let{codec.encodeToString(it.validate())}
-        require(body==null||body.length<=12000){"이동할 목표의 저장 내용이 12,000자를 넘었습니다. 원문은 자르지 않았습니다."}
+        require(body==null||body.length<=MAX_STORED_GOAL)
         repository.moveThreadWithGoal(threadId,targetProjectId,bound.thread.revision,bound.thread.projectId,bound.note?.body,body)
     }}
 
@@ -102,7 +101,7 @@ class ChatGoalStore(private val repository:LocalRepository) {
         return result
     }
     private fun decode(note:NoteRecord,thread:ChatThreadRecord):GoalDefinition {
-        check(note.collection==COLLECTION&&note.body.length<=12000){"현재 대화의 목표 저장 형식이 올바르지 않습니다."}
+        check(note.collection==COLLECTION&&note.body.length<=MAX_STORED_GOAL){"현재 대화의 목표 저장 형식이 올바르지 않습니다."}
         return codec.decodeFromString<GoalDefinition>(note.body).validate().also{
             check(it.threadId==thread.id&&it.projectId==thread.projectId&&it.updatedAt>0){"저장된 목표의 대화·프로젝트 범위가 변경되었습니다."}
         }
@@ -117,9 +116,8 @@ class ChatGoalStore(private val repository:LocalRepository) {
         check(repository.chat.accessScope(expected.threadId)==expected){"목표 요청의 대화·프로젝트·자료 접근 설정이 변경되었습니다. 현재 대화에서 다시 요청해주세요."}
     }
     private suspend fun verifyRunLinks(goal:GoalDefinition){
-        for(id in goal.linkedRunIds){
-            val run=repository.chat.run(id)?:error("목표에 연결할 실제 실행 기록이 없습니다.")
-            check(run.threadId==goal.threadId&&run.projectId==goal.projectId){"다른 대화·프로젝트의 실행을 목표에 연결할 수 없습니다."}
+        check(repository.chat.allRunsBelongTo(goal.linkedRunIds,goal.threadId,goal.projectId)){
+            "목표에 연결한 실행 기록이 없거나 현재 대화·프로젝트의 기록이 아닙니다."
         }
     }
     private suspend fun verifyEvidence(goal:GoalDefinition){
@@ -139,6 +137,7 @@ class ChatGoalStore(private val repository:LocalRepository) {
         }
     }
     companion object {
+        internal const val MAX_STORED_GOAL=256_000
         private const val COLLECTION="chat-goals"
         private val MUTATION=Mutex()
         private val VERIFIED_PREFIX=Regex("^VERIFIED(?:$|[\\s·:])")

@@ -82,14 +82,17 @@ fun ChatRunCoordinator.startGoal(goal:GoalDefinition,onSuccess:()->Unit={}) {
             val prepared=saveUiGoalGuarded(access,goal)
             goalMutation.withLock {
                 val previousRun=prepared.linkedRunIds.lastOrNull()
-                val pcTextDefault=previousRun?.let {
-                    QueuedChatRequest.fromJson(checkNotNull(app.repository.chat.run(it)).contextJson).capturedPcTextDefault
+                val prior=previousRun?.let {
+                    val row=checkNotNull(app.repository.chat.run(it))
+                    requireGoalRunBinding(prepared,row).takeIf {capture->
+                        row.branchId==branchId&&capture.goal?.let {previous->sameGoalWork(previous,prepared)}==true
+                    }
                 }
                 queueBoundedGoalRun(access,prepared,branchId,model,thinking,binding,checkNotNull(currentCoroutineContext()[Job]),
-                    capturedPcRevision=pcAuthority.revision,allowCloudText=false,
+                    ownerInstruction=prior?.text?:prepared.outcome,capturedPcRevision=pcAuthority.revision,allowCloudText=false,
                     capturedAllowExternalAgent=ExternalAgentSettings.isCloud(model)&&externalAuthority.enabled,
                     capturedExternalAgentRevision=if(ExternalAgentSettings.isCloud(model))externalAuthority.revision else null,
-                    capturedPcTextDefault=pcTextDefault,renewBudget=ownerResume)
+                    capturedPcTextDefault=prior?.capturedPcTextDefault,renewBudget=ownerResume)
                 if(selectedThreadId.value==threadId&&selectedProjectId.value==goal.projectId.orEmpty()){
                     runMode.value=ConversationSubmissionPolicy.newRequestMode().wireName
                 }

@@ -150,6 +150,7 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
             // The previous worker may have saved its successor before enqueue was acknowledged.
             // Uniqueness and the worker's record check keep this dispatch from running obsolete work.
             app.goalWaits.arm(record)
+            app.scopedRuns.reportRearmedGoalWait(record)
             return Result.success()
         }
         val dueAt=GoalWaitPolicy.dueAt(record) ?: return Result.success()

@@ -174,6 +174,34 @@ class GoalSegmentAutopilotTest {
         assertEquals("media-ended-v1:lesson-1",mark(WakeEvent.MEDIA_ENDED))
     }
 
+    @Test fun legacyInheritedMediaWaitUsesTheExactParentsEndObservation() {
+        val wait=HarnessStep(GoalWaitToolCatalog.WAIT,buildJsonObject {
+            put("goalId","goal-a")
+            put("expectedUpdatedAt","20")
+            put("condition",buildJsonObject {
+                put("kind","media_end")
+                put("pageUrl","https://example.com/lesson")
+                put("playerSignature","sample-player")
+                put("ledgerItemId","lesson-1")
+            })
+        },StepEvidence(GoalWaitToolCatalog.WAIT,VerificationState.VERIFIED,"Wait registered"))
+        val parent=request(listOf(wait))
+        val wake=buildJsonObject {put("event",WakeEvent.MEDIA_ENDED.name)}
+        val finished=JsonObject(Json.parseToJsonElement(parent.toJson()).jsonObject+("hostGoalWake" to wake)).toString()
+        val live=goal(listOf("run-a","run-b"))
+        val child=parent.copy(runId="run-b",userMessageId="user-b",previousSteps=emptyList(),goal=live,
+            goalSegment=segment().copy(parentRunId="run-a",parentCheckpointDigest=goalDigest(finished),segmentIndex=2,totalSegments=2,consumedToolCalls=1),
+            goalLedger=listOf(GoalLedgerEntry("run-a",0,wait)))
+        fun source(id:String,context:String)=GoalRunEvidenceSource(id,"thread","project","completed",context,null,null)
+        val sources=listOf(source("run-a",finished),source("run-b",child.toJson()))
+        assertEquals("media-ended-v1:lesson-1",completedMediaWaitKey(collectGoalLedger(live,sources,"workspace","scope").single().step))
+        val different=HarnessStep(wait.tool,wait.arguments,wait.evidence.copy(summary="Changed outcome"))
+        val wrong=child.copy(goalLedger=listOf(GoalLedgerEntry("run-a",0,different)))
+        assertThrows(IllegalStateException::class.java) {
+            collectGoalLedger(live,listOf(sources[0],source("run-b",wrong.toJson())),"workspace","scope")
+        }
+    }
+
     @Test fun verifiedNavigationCountsOncePerDestinationAcrossChangingPageText() {
         val call = ToolCall("link", PcBrowserToolCatalog.ACTION, buildJsonObject {
             put("action","click"); put(BrowserNavigationRule.LABEL,"자료"); put(BrowserNavigationRule.VERIFY,"자료 목록")
@@ -202,8 +230,10 @@ class GoalSegmentAutopilotTest {
             auditId="real-proof",outcomeProof=goalOutcomeProof(call,result)))
         val checkpoint=request(listOf(original),segment().copy(consumedToolCalls=1),listOf(GoalLedgerEntry("past",0,verified)))
         assertEquals(setOf("real-proof"),goalCriterionEvidence(checkpoint,checkpoint.previousSteps).keys)
-        val expected=GoalCriterion("artifact","Requested file",proofTarget=GoalProofTarget(GoalProofKind.PROJECT_FILE,"result.txt"))
+        val file=GoalProofTarget(GoalProofKind.PROJECT_FILE,"result.txt")
+        val expected=GoalCriterion("artifact",file.projectFileCriterion(),proofTarget=file)
         assertTrue(goalCriterionMatches(expected,verified))
+        assertFalse(goalCriterionMatches(expected.copy(text="Requested content is correct"),verified))
         assertFalse(goalCriterionMatches(expected,original))
         assertFalse(goalCriterionMatches(expected.copy(proofTarget=GoalProofTarget(GoalProofKind.PROJECT_FILE,"other.txt")),verified))
         assertFalse(goalCriterionMatches(expected.copy(proofTarget=null),verified))
@@ -650,7 +680,7 @@ class GoalSegmentAutopilotTest {
     }
     @Test fun largeVerifiedLedgerKeepsCriterionProofAndArchivesRedundantVerifiedWrites() {
         val target=GoalProofTarget(GoalProofKind.PROJECT_FILE,"report.txt")
-        val criterion=GoalCriterion("file","actual saved file",proofTarget=target)
+        val criterion=GoalCriterion("file",target.projectFileCriterion(),proofTarget=target)
         val work=goal().copy(criteria=listOf(criterion))
         val writes=(0..600).map {index->
             val tool="write_project_file"

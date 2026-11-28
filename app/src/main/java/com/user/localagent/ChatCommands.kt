@@ -181,13 +181,14 @@ fun ChatRunCoordinator.steer(text:String,expectedRunId:String?=activeRunId,expec
             check(thread.activeBranchId==request.branchId&&thread.projectId==request.projectId){"대화 버전이나 프로젝트가 변경되었습니다."}
             val steps=if(request.readbackObligations==null)CloudSteerCarry.carriedSteps(request.allowExternalAgent,request.previousSteps)else request.previousSteps
             val updated="${request.text}\n\n사용자의 최신 추가 지시:\n$text"
-            require(updated.length<=12000){"원래 요청과 추가 지시가 너무 깁니다."}
+            if(request.goal==null)require(updated.length<=12000){"원래 요청과 추가 지시가 너무 깁니다."}
             if(request.goal!=null)goalMutation.withLock {
                 val access=app.repository.chat.accessScope(threadId)
                 val actual=checkNotNull(goals.loadGuarded(access)){"추가 지시의 목표가 해제되었습니다."}
                 check(actual.status==GoalStatus.ACTIVE&&sameGoalWork(request.goal,actual)){"목표가 중지·변경되어 이전 작업의 추가 지시를 적용하지 않았습니다."}
                 queueBoundedGoalRun(access,actual,request.branchId,request.modelId,request.thinking,request.workspaceBinding,
-                    checkNotNull(currentCoroutineContext()[Job]),ownerInstruction=updated,capturedAllowTools=request.allowTools,capturedMode=request.mode,
+                    checkNotNull(currentCoroutineContext()[Job]),ownerInstruction=goalInstructionUpdate(actual.outcome,request.text,text),
+                    capturedAllowTools=request.allowTools,capturedMode=request.mode,
                     capturedPcDataBinding=request.pcDataBinding,capturedPcRevision=request.capturedPcRevision,allowCloudText=request.allowCloudText,
                     capturedAllowExternalAgent=request.allowExternalAgent,capturedExternalAgentRevision=request.externalAgentRevision,
                     capturedKakaoReadBinding=request.kakaoReadBinding,capturedPcImageRecoveryAllowed=request.pcImageRecoveryAllowed,

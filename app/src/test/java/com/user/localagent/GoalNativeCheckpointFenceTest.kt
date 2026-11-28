@@ -77,6 +77,28 @@ class GoalNativeCheckpointFenceTest {
         assertTrue(goalNativeEffectsUnresolved(unfinished,"scope",true))
     }
 
+    @Test fun exactParkedApprovalIsSafeOnlyAfterRestartWithMatchingLastEvent() {
+        val native=checkpoint(closed=false)
+        val events=native.getValue("events").jsonArray+event(5,buildJsonObject {
+            put("type","tool_started");put("effect_id","a-earlier-sort");put("tool","save_note")
+        })
+        val parked=JsonObject(native+mapOf(
+            "events" to JsonArray(events),
+            "calls" to buildJsonArray {add("a-earlier-sort");add("call-1")},
+            "inFlight" to JsonPrimitive("a-earlier-sort"),
+            "inFlightTool" to JsonPrimitive("save_note")))
+        val source=row(parked)
+        val marker=buildJsonObject {put("callId","a-earlier-sort");put("tool","save_note")}
+        val context=JsonObject(Json.parseToJsonElement(source.contextJson).jsonObject+(GOAL_PRE_DISPATCH_APPROVAL to marker))
+        val restarted=source.copy(status="interrupted",errorCode="process_restarted",contextJson=context.toString())
+        assertFalse(goalNativeEffectsUnresolved(restarted,"scope",true))
+        val pendingLocal=buildJsonObject {put("scopeKey","scope");put("pending",true);put("uncertain",false)}
+        assertFalse(goalNativeEffectsUnresolved(restarted.copy(contextJson=JsonObject(context+("localGoalJournal" to pendingLocal)).toString()),"scope",true))
+        assertTrue(goalNativeEffectsUnresolved(restarted.copy(errorCode=GOAL_STOP_REQUESTED),"scope",true))
+        assertTrue(goalNativeEffectsUnresolved(restarted.copy(contextJson=source.contextJson),"scope",true))
+        assertTrue(goalNativeEffectsUnresolved(restarted,"other-scope",true))
+    }
+
     @Test fun localJournalRequiresSameScopeAndNoPendingOrUncertainCall() {
         val captured=request.copy(modelId="local",allowExternalAgent=false,externalAgentRevision=null)
         val local=row(null,captured)

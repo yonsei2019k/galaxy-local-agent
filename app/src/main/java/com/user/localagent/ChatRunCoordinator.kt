@@ -106,13 +106,20 @@ internal data class HostActionPhaseSnapshot(
 /** Host checkpoint inspection only. Missing/malformed cloud state never becomes a clean effect. */
 private const val LOCAL_SUBAGENT_IN_FLIGHT = "localSubagentInFlight"
 
-internal fun goalNativeEffectsUnresolved(row:com.user.localagent.data.ChatRunRecord,scopeKey:String,requireClosed:Boolean):Boolean = try {
+internal fun goalNativeEffectsUnresolved(row:com.user.localagent.data.ChatRunRecord,scopeKey:String,requireClosed:Boolean,
+    controlCall:Pair<String,String>?=null):Boolean = try {
     val request=QueuedChatRequest.fromJson(row.contextJson)
     check(request.runId==row.id&&request.threadId==row.threadId&&request.branchId==row.branchId&&request.projectId==row.projectId&&request.modelId==row.modelId)
     val context=Json.parseToJsonElement(row.contextJson).jsonObject
     val raw=context["sharedEngineState"]
     check(context[LOCAL_SUBAGENT_IN_FLIGHT]==null)
-    context["localGoalJournal"]?.let {check(it==localGoalJournal(scopeKey,false,false))}
+    val approval=if(raw is JsonObject&&goalParentRestarted(row))goalPreDispatchApproval(raw,context) else null
+    val settledControl=controlCall?.takeIf {raw is JsonObject&&goalParentRestarted(row)&&
+        raw["inFlight"]==JsonPrimitive(it.first)&&raw["inFlightTool"]==JsonPrimitive(it.second)}
+    val nonDispatched=approval?:settledControl
+    context["localGoalJournal"]?.let {
+        check(it==localGoalJournal(scopeKey,false,false)||approval!=null&&it==localGoalJournal(scopeKey,true,false))
+    }
     if(raw==null||raw is JsonNull) {
         context["localGoalJournal"]!=localGoalJournal(scopeKey,false,false)||
             ExternalAgentSettings.isCloud(request.modelId)&&request.goalReadbackSeedCount==0
@@ -122,7 +129,7 @@ internal fun goalNativeEffectsUnresolved(row:com.user.localagent.data.ChatRunRec
         fun boolean(key:String)=native.getValue(key).jsonPrimitive.let{check(!it.isString);it.boolean}
         check(!boolean("uncertain")&&(!requireClosed||boolean("closed")||
             row.status=="interrupted"&&row.errorCode=="process_restarted"))
-        check(native.getValue("inFlight") is JsonNull&&native.getValue("inFlightTool") is JsonNull)
+        check(nonDispatched!=null||native.getValue("inFlight") is JsonNull&&native.getValue("inFlightTool") is JsonNull)
         val binding=native.getValue("binding").jsonObject
         check(binding==goalJournalBinding(request,scopeKey)) // The same function writes cloud-revision and local null-revision bindings.
         val calls=native.getValue("calls").jsonArray.map {it.jsonPrimitive.let {v->check(v.isString);v.content}}
@@ -147,6 +154,11 @@ internal fun goalNativeEffectsUnresolved(row:com.user.localagent.data.ChatRunRec
                 "tool_finished"->{check(index>1&&kind.keys==setOf("type","effect_id","state"));val id=kind.getValue("effect_id").jsonPrimitive.content;val tool=checkNotNull(pending.remove(id));check(finished.add(id));when(kind.getValue("state").jsonPrimitive.content){"verified","not_applied"->Unit;"handed_off"->check(com.user.localagent.core.PreparedHandoff.opensScreenOnly(tool));else->error("uncertain")}}
                 else->error("unresolved native event")
             }
+        }
+        if(nonDispatched!=null) {
+            val last=events.last().jsonObject.getValue("kind").jsonObject
+            check(last["type"]==JsonPrimitive("tool_started")&&last["effect_id"]==JsonPrimitive(nonDispatched.first)&&
+                pending.remove(nonDispatched.first)==nonDispatched.second&&finished.add(nonDispatched.first))
         }
         check(pending.isEmpty()&&finished==calls.toSet())
         false
@@ -194,8 +206,15 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     private var goalActiveClock:GoalActiveClock?=null
     private var providerDeadlineElapsedMs:Long?=null
 
-    private suspend fun awaitApproval(request:QueuedChatRequest,decision:Deferred<Boolean>):Boolean = outsideGoalActiveTime {
+    private suspend fun awaitApproval(request:QueuedChatRequest,call:ToolCall,decision:Deferred<Boolean>):Boolean = outsideGoalActiveTime {
         if(request.goalSegment==null)return@outsideGoalActiveTime decision.await()
+        val chat=app.repository.chat
+        val row=checkNotNull(chat.run(request.runId))
+        val stored=Json.parseToJsonElement(row.contextJson).jsonObject
+        val native=stored["sharedEngineState"] as? JsonObject
+        val marker=if(native?.get("inFlight")==JsonPrimitive(call.id)&&native["inFlightTool"]==JsonPrimitive(call.name))
+            buildJsonObject {put("callId",call.id);put("tool",call.name)} else null
+        if(marker!=null)chat.updateRunContext(row.id,JsonObject(stored+(GOAL_PRE_DISPATCH_APPROVAL to marker)).toString())
         val available=providerDeadlineElapsedMs?.minus(android.os.SystemClock.elapsedRealtime())?.minus(5_000L)
         val window=minOf(120_000L,available?:120_000L)
         val accepted=if(window>0)withTimeoutOrNull(window){decision.await()}else null
@@ -204,6 +223,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             val reason=GoalAutopilotPauseReason.APPROVAL_EXPIRED
             requestAutopilotPauseReason=reason
             throw GoalAutopilotPaused(reason)
+        }
+        if(accepted&&marker!=null) {
+            val live=checkNotNull(chat.run(request.runId))
+            val next=Json.parseToJsonElement(live.contextJson).jsonObject
+            check(live.status=="running"&&live.errorCode!=GOAL_STOP_REQUESTED&&next[GOAL_PRE_DISPATCH_APPROVAL]==marker)
+            chat.updateRunContext(live.id,JsonObject(next-GOAL_PRE_DISPATCH_APPROVAL).toString())
         }
         accepted
     }
@@ -384,7 +409,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val request=activeRequest
         if(invalidateGoalContinuations&&request!=null) {
             queueOwner.goalStopEpochs.merge(request.threadId,1L,Long::plus)
-            if(request.goalSegment!=null) {
+            if(request.goalSegment!=null||request.allowTools&&request.mode in setOf("act","debug")) {
                 scope.launch {
                     try {app.repository.chat.recordGoalStopRequest(request)}
                     catch(cancel:CancellationException){throw cancel}
@@ -634,8 +659,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     if(ExternalAgentSettings.isCloud(original.modelId)&&com.user.localagent.core.ConversationPrivacy.sensitiveText(text)) {
                         check(ExternalAgentSettings.get(context,original.modelId).capture().permitsPersonalData(original.externalAgentRevision))
                     }
-                    val combined=original.text+"\n\n사용자가 이 단계의 추가 질문에 답했습니다.\n"+text.trim()
-                    require(combined.length<=12000)
+                    val combined=goalInstructionUpdate(goal.outcome,original.text,text)
                     val epoch=goalStopEpochs[threadId]?:0L
                     val receipt=queueBoundedGoalRun(access,goal,branchId,original.modelId,original.thinking,original.workspaceBinding,
                         checkNotNull(currentCoroutineContext()[Job]),ownerInstruction=combined,
@@ -1309,15 +1333,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     private suspend fun finalizeCompletedGoal(access:com.user.localagent.data.ChatAccessScope,goal:GoalDefinition,parent:ChatRunRecord) {
-        if(!goal.completionReady||goal.status!=GoalStatus.COMPLETE||parent.status !in com.user.localagent.data.ChatStore.TERMINAL+"paused")return
+        if(!goal.completionReady||goal.status!=GoalStatus.COMPLETE||
+            parent.status !in setOf("completed","failed","interrupted","paused")||parent.errorCode==GOAL_STOP_REQUESTED)return
         val request=requireGoalRunBinding(goal,parent)
-        if(request.goal?.let {sameGoalWork(it,goal)}!=true)return
+        if(request.goal?.let {sameGoalWork(it,goal)}!=true||!goalCompletionProofsMatch(request,goal))return
         val marker="hostGoalCompletionCleanup"
         val previous=Json.parseToJsonElement(parent.contextJson).jsonObject
         val completed=if(parent.errorCode=="goal_verified_complete")parent else {
             val report=Json.parseToJsonElement(ChatExecutionReport.goalResult(parent.contextJson,goal)).jsonObject
-            app.repository.chat.updateRun(parent.id,"completed",errorCode="goal_verified_complete",
-                contextJson=JsonObject(report+(marker to JsonPrimitive(true))).toString())
+            app.repository.chat.recordVerifiedGoalCompletion(parent,
+                JsonObject(report+(marker to JsonPrimitive(true))).toString())
         }
         app.goalWaits.store.get(goal.id)?.takeIf {
             it.threadId==parent.threadId&&it.branchId==parent.branchId&&it.parentRunId in goal.linkedRunIds
@@ -1331,7 +1356,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 goalMutation.withLock {
                     if(app.repository.chat.run(parent.id)!=completed||goals.loadGuarded(access)!=goal)return@withLock
                     val saved=Json.parseToJsonElement(completed.contextJson).jsonObject
-                    app.repository.chat.updateRunContext(completed.id,JsonObject(saved-marker).toString())
+                    app.repository.chat.recordVerifiedGoalCompletion(completed,JsonObject(saved-marker).toString())
                 }
             } catch(cancel:CancellationException){throw cancel}
               catch(error:Exception){FailureLog.record(context,"goal_complete_cleanup",error)}
@@ -1575,7 +1600,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 semantic?.let{taskGoal=com.user.localagent.core.SemanticRequestPlanning.toTaskGoal(it)}
                 val directGoalTracking=com.user.localagent.core.DirectSelectedActionGoal.enabled(semantic==null,directLoop,actionMode,request.allowTools)
                 if(directGoalTracking){
-                    taskGoal=com.user.localagent.core.DirectSelectedActionGoal.initial(text,com.user.localagent.core.WorkSegments.STEP_BUDGET,request.previousSteps)
+                    taskGoal=com.user.localagent.core.DirectSelectedActionGoal.initial(text,com.user.localagent.core.WorkSegments.STEP_BUDGET,
+                        request.previousSteps,longGoal=request.goalSegment!=null)
                     requestDirectSelectedTools=taskGoal.requiredTools
                 }
                 // Persist the original selected pairs before any effect; narrowing later cannot erase them.
@@ -2596,6 +2622,13 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 return
             }
             if(CloudAgentFinals.isToolFreeAnswer(resultState,plan!=null,actual.size,requestSteps.size)){
+                if(request.goalSegment!=null){
+                    check(authority().permits(capture))
+                    controller.close();closed=true
+                    persistNativeState(nativeJournal.sealCheckpoint())
+                    publishActionFinal(request,requestAuthorizedTools,"남은 단계 확인 중",true,"partial_recoverable_provider")
+                    return
+                }
                 check(authority().permits(capture))
                 controller.close();closed=true
                 persistNativeState(nativeJournal.sealCheckpoint())
@@ -2604,7 +2637,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             }
             val accepted=plan
             val evidence=client.taskEvidence()
-            val hostComplete=accepted!=null&&ExternalAgentPhoneCompletion.matches(capture,accepted,evidence,actual.values.toList(),checkNotNull(bridgeSessionId))&&
+            val hostComplete=accepted!=null&&(request.goalSegment==null||accepted.requiredTools.isNotEmpty())&&ExternalAgentPhoneCompletion.matches(capture,accepted,evidence,actual.values.toList(),checkNotNull(bridgeSessionId))&&
                 (if(accepted.requiredTools.isEmpty())requestSteps.isEmpty() else
                     accepted.requiredTools.any { it !in SkillToolCatalog.names } &&
                     taskGoal?.let{checkedTaskFinish(request,it,requestAuthorizedTools) is HarnessDecision.Finish}==true)
@@ -2643,8 +2676,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 pauseForBrowserAuthentication(request))return
             val checkpoint=app.repository.chat.run(request.runId)
             if(request.goalSegment!=null && checkpoint!=null && authority().permits(capture) &&
-                requestSteps.any {it.evidence.state==VerificationState.VERIFIED} &&
-                !goalNativeEffectsUnresolved(checkpoint,scope.scopeKey,false)) {
+                cloudProviderCheckpointSettled(checkpoint,request,stop.pending)) {
                 publishActionFinal(request,requestAuthorizedTools,"확인한 것 저장 · 끊긴 곳부터 다시 봄",true,"partial_recoverable_provider")
                 return
             }
@@ -2710,9 +2742,21 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val unknownEffect=stop.pending==com.user.localagent.externalagent.AgentPhoneCallState.UNKNOWN_EFFECT
         val message=authentication ?: startupStage?.label?.takeIf { observedOutcomes.isEmpty()&&!unknownEffect }
             ?:WorkFailureReport.describe(why,observedOutcomes,unknownEffect)
-        val recoverable=request.goalSegment!=null&&stop.pending!=com.user.localagent.externalagent.AgentPhoneCallState.UNKNOWN_EFFECT&&
-            requestSteps.isNotEmpty()&&requestSteps.all {isReadTool(it.tool)||it.evidence.effectNotApplied}
+        val checkpoint=app.repository.chat.run(request.runId)
+        val recoverable=checkpoint!=null&&authentication==null&&
+            (why in retryableCloudProviderStops||code==null&&lastProviderState in setOf("FAILED","COMPLETED"))&&
+            cloudProviderCheckpointSettled(checkpoint,request,stop.pending)
         publishActionFinal(request,requestAuthorizedTools,message,true,if(recoverable)"partial_recoverable_provider" else why)
+    }
+
+    private fun cloudProviderCheckpointSettled(checkpoint:ChatRunRecord,request:QueuedChatRequest,
+        pending:com.user.localagent.externalagent.AgentPhoneCallState?):Boolean {
+        val segment=request.goalSegment?:return false
+        return pending !in setOf(com.user.localagent.externalagent.AgentPhoneCallState.UNKNOWN_EFFECT,
+            com.user.localagent.externalagent.AgentPhoneCallState.CLAIMED)&&
+            !goalNativeEffectsUnresolved(checkpoint,segment.scopeKey,false)&&requestSteps.none {
+                goalUnverifiedEffect(it)||goalUncertainFailure(it)||com.user.localagent.core.PreparedHandoff.pendingEffect(it)
+            }
     }
 
     private suspend fun publishProviderQuestion(request:QueuedChatRequest,report:JsonObject,
@@ -2807,7 +2851,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             publishActionFinal(request,requestAuthorizedTools,browserProgress,true,"partial_verified_browser_reads",modelText=modelText)
         else if(links.isEmpty()){
             val canContinue=request.goalSegment!=null&&authorityPermitted()&&(reachedToolLimit||
-                resultState in setOf("partial","failed")&&actual.isNotEmpty()&&
+                resultState in setOf("partial","failed","reported_done")&&actual.isNotEmpty()&&
                 actual.all {it.result.effectNotApplied||it.result.verification==VerificationState.VERIFIED}&&
                 actual.any {it.result.success||com.user.localagent.core.ToolInterruptionPolicy.hasNoMutation(it.proposal.tool)})
             publishActionFinal(request,requestAuthorizedTools,if(canContinue)"확인한 것 저장 · 남은 단계부터 이어감"
@@ -2874,8 +2918,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val old=Json.parseToJsonElement(stored.contextJson).jsonObject
         val native=Json.parseToJsonElement(checkpoint).jsonObject
         val marker=old[InterruptedGoalFileCheck.KEY] as? JsonObject
-        val retained=if(InterruptedGoalFileCheck.activeCallMatches(native,marker?.get("callId")))old
-            else old-InterruptedGoalFileCheck.KEY
+        val withApproval=if(goalPreDispatchApproval(native,old)==null)old-GOAL_PRE_DISPATCH_APPROVAL else old
+        val retained=if(InterruptedGoalFileCheck.activeCallMatches(native,marker?.get("callId")))withApproval
+            else withApproval-InterruptedGoalFileCheck.KEY
         app.repository.chat.updateRunContext(request.runId,JsonObject(retained+("sharedEngineState" to native)).toString())
     }
 
@@ -3857,7 +3902,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             projectId=request.projectId,branchId=request.branchId,reviewText=preview.approvalText()+"\n\n확인하면 위 수신자에게 실제 메일을 발송합니다. 반복 전송을 허용하는 승인이 아닙니다.")
         check(approval.value==null){"다른 실행 확인이 진행 중입니다."}
         approval.value=action;status.value="실제 메일 내용과 수신자를 확인해주세요."
-        val allowed=try {awaitApproval(request,deferred)}finally {if(approval.value===action)approval.value=null}
+        val allowed=try {awaitApproval(request,action.call,deferred)}finally {if(approval.value===action)approval.value=null}
         currentCoroutineContext().ensureActive()
         return allowed&&requestJob?.isActive==true&&activeRequest?.runId==expectedRunId&&
             app.repository.chat.accessScope(request.threadId)==access&&
@@ -4238,7 +4283,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             reviewText="여러 연락처 중 수신자를 선택해주세요. 선택 전에는 문자 앱을 열지 않습니다.\n문자 내용:\n"+call.arguments.getValue("message").jsonPrimitive.content,recipientChoices=choices)
         check(approval.value==null)
         approval.value=action;status.value="문자 수신자 선택 대기"
-        val accepted=try{awaitApproval(request,decision)}finally{if(approval.value===action)approval.value=null}
+        val accepted=try{awaitApproval(request,call,decision)}finally{if(approval.value===action)approval.value=null}
         if(!accepted)throw CancellationException("사용자가 수신자 선택을 취소했습니다.")
         currentCoroutineContext().ensureActive()
         check(app.repository.chat.run(request.runId)?.let{it.status=="running"&&it.threadId==action.threadId&&it.projectId==action.projectId}==true)
@@ -5019,6 +5064,22 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         return armed
     }
 
+    internal suspend fun reportRearmedGoalWait(record:GoalWaitRecord):Unit=withContext(Dispatchers.Main.immediate) {
+        if(record.ordinaryBrowserAuth||record.stopReason!=null)return@withContext
+        goalMutation.withLock {
+            if(app.goalWaits.store.get(record.goalId)!=record||!isGoalWaitReady(record))return@withLock
+            val parent=app.repository.chat.run(record.parentRunId)?:return@withLock
+            if(record.matchesTransientParent(parent)){
+                publishGoalWaitRetry(record,parent,transient=true,armed=true)
+                return@withLock
+            }
+            val details=Json.parseToJsonElement(parent.contextJson).jsonObject
+            if(parent.status=="paused"&&parent.errorCode=="waiting_goal_condition"&&
+                details["hostGoalWake"]!=null&&details["hostGoalRetryAt"]==null)
+                publishGoalWaitRetry(record,parent,transient=false,armed=true)
+        }
+    }
+
     private suspend fun publishGoalWaitRetry(record:GoalWaitRecord,parent:ChatRunRecord,transient:Boolean,armed:Boolean) {
         try {
             val due=GoalWaitPolicy.dueAt(record)?:return
@@ -5340,7 +5401,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             val request=checkNotNull(activeRequest)
             endScreenWork(request.runId)
             val action=PendingAction(call,deferred,runId=request.runId,threadId=request.threadId,projectId=request.projectId,branchId=request.branchId,reviewText=targetReview);approval.value=action
-            val allowed=try {awaitApproval(request,deferred)} finally {if(approval.value===action)approval.value=null}
+            val allowed=try {awaitApproval(request,action.call,deferred)} finally {if(approval.value===action)approval.value=null}
             traceAttempt?.let{workTraceSession?.approval(it,if(allowed)com.user.localagent.data.WorkTraceCode.APPROVAL_ACCEPTED else com.user.localagent.data.WorkTraceCode.APPROVAL_DECLINED)}
             if(!allowed) throw CancellationException("사용자가 실행을 취소했습니다.")
             if(action.call.name in setOf(com.user.localagent.core.ScreenControlToolCatalog.ACTION,

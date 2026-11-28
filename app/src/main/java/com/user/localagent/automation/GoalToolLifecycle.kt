@@ -5,7 +5,7 @@ import com.user.localagent.data.ChatAccessScope
 
 enum class GoalLifecycleAction { START, RESUME, PAUSE, CLEAR, UPDATE }
 data class GoalLifecycleRequest(val action:GoalLifecycleAction,val scope:ChatAccessScope,
-    val goal:GoalDefinition,val callerRunId:String?) {
+    val goal:GoalDefinition,val callerRunId:String?,val callId:String?=null,val toolName:String?=null) {
     override fun toString()="GoalLifecycleRequest(action=$action,<private>)"
 }
 data class GoalLifecycleReceipt(val queuedRunId:String?=null,val queuedOneBoundedRun:Boolean=false,

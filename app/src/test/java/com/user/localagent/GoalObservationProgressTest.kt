@@ -55,6 +55,24 @@ class GoalObservationProgressTest {
         assertEquals(2,last.noProgressSegments)
         assertEquals(2,last.transientRetries)
     }
+    @Test fun observationIgnoresRefreshMetadataButKeepsRealPriceAndNoteChanges() {
+        fun shopping(at:Long,price:Int)=read("""{"fetchedAt":$at,"offers":[{"price":$price,"priceFetchedAt":$at}]}""")
+        fun note(token:String,body:String)=read("""{"readToken":"$token","body":"$body"}""")
+        assertEquals(shopping(100,300).evidence.observationDigest,shopping(200,300).evidence.observationDigest)
+        assertNotEquals(shopping(100,300).evidence.observationDigest,shopping(100,200).evidence.observationDigest)
+        assertEquals(note("old","saved").evidence.observationDigest,note("new","saved").evidence.observationDigest)
+        assertNotEquals(note("old","saved").evidence.observationDigest,note("old","changed").evidence.observationDigest)
+    }
+
+    @Test fun goalRefinementCanContinueAfterItsEarlierEnvelopeFills() {
+        val previous="a".repeat(12_000)
+        val latest="Continue with the updated date"
+        val next=goalInstructionUpdate("Get a ticket",previous,latest)
+        assertTrue(next.startsWith("Get a ticket"))
+        assertTrue(next.endsWith(latest))
+        assertTrue(goalInstructionUpdate(previous,previous,latest)==latest)
+    }
+
     @Test fun observationDigestsAreHostComputedOnlyForVerifiedReadsAndSurviveTheLedger() {
         val call=ToolCall("w","save_note",buildJsonObject {put("content","QA")})
         assertNull(goalObservationDigest(call,ToolResult(call.id,true,"Saved",VerificationState.VERIFIED,"Saved")))
