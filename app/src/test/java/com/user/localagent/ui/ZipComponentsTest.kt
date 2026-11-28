@@ -73,6 +73,8 @@ class ZipComponentsTest {
         assertContrast(4.5, ZipHapColors.OnInk, ZipHapColors.Ink, "primary ink pill label")
         assertContrast(3.0, ZipHapColors.Ink, ZipHapColors.Background, "primary ink pill on the page")
         assertContrast(4.5, ZipHapTokens.NightText, ZipHapTokens.Night, "dark security card text")
+        assertContrast(4.5, ZipHapTokens.NightText, ZipHapTokens.NightCard, "dark secondary action")
+        assertContrast(4.5, ZipHapTokens.NightMuted, ZipHapTokens.NightCard, "disabled secure action")
         assertContrast(4.5, Color.White, ZipHapColors.Cobalt, "primary label")
         assertContrast(4.5, Color.White, ZipHapColors.Coral, "destructive label")
         assertContrast(4.5, ZipHapColors.TextPrimary, ZipHapColors.SurfaceSunken, "secondary label")
@@ -82,12 +84,18 @@ class ZipComponentsTest {
 
     @Test
     fun legacyColorNamesMapOntoTheTwoPointZeroPalette() {
-        assertEquals(ZipHapTokens.Bg, ZipHapColors.Background)
+        assertEquals(ZipHapTokens.Surface, ZipHapColors.Background)
         assertEquals(ZipHapTokens.Divider, ZipHapColors.OutlineSoft)
         assertEquals(ZipHapTokens.SurfaceSunken, ZipHapColors.SurfaceSoft)
         assertEquals(ZipHapTokens.TextSub, ZipHapColors.TextSecondary)
         assertEquals(ZipHapColors.Background, ZipHapColors.DeepNavy)
         assertEquals(ZipHapColors.Cobalt, ZipHapColors.Periwinkle)
+    }
+
+    @Test
+    fun buttonsAndMenuRowsUseAccessibleMinimumHeights() {
+        assertTrue(ZipHapTokens.TouchMin.value >= 48)
+        assertTrue(ZipHapTokens.RowMinHeight.value >= 48)
     }
 
     @Test

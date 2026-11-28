@@ -192,7 +192,7 @@
   margin: 2px 0 0; color: var(--color-text-sub); font-size: 13px; line-height: 1.45;
 }
 .workspace--single .run-status-action {
-  justify-self: start; margin-top: 8px; min-height: 32px; padding: 0 14px; border: 0; border-radius: 999px;
+  justify-self: start; margin-top: 8px; min-height: 48px; padding: 0 16px; border: 0; border-radius: 999px;
   background: var(--color-ink); color: var(--color-on-ink); font-size: 13px; font-weight: var(--fw-bold);
 }
 .workspace--single .run-status-action:hover { background: var(--color-ink-hover); }

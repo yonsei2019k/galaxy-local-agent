@@ -50,7 +50,7 @@ import com.user.localagent.runtime.R
  * Member names stay source-compatible for existing screens; the legacy names map onto the 2.0 values.
  */
 object ZipHapColors {
-    val Background = ZipHapTokens.Bg                 // page #F3F4F8
+    val Background = ZipHapTokens.Surface            // white page, gray content cards
     val Surface = ZipHapTokens.Surface               // cards, sheets, dialogs
     val Elevated = Color(0xFFEEF2FF)                 // cobalt-tinted container (user bubble, selected rows)
     val SurfaceSoft = ZipHapTokens.SurfaceSunken     // filled inputs, secondary buttons, tags
@@ -188,7 +188,7 @@ private val ZipHapTypography = run {
         headlineLarge = zipDisplay(28f, headingLine(28f)),
         headlineMedium = zipDisplay(26f, headingLine(26f)),
         headlineSmall = zipDisplay(24f, headingLine(24f)),
-        titleLarge = zipStyle(20f, bold, headingLine(20f), tight = true),
+        titleLarge = zipDisplay(20f, headingLine(20f)),
         titleMedium = zipStyle(17f, bold, 23f, tight = true),
         titleSmall = zipStyle(15f, bold, 21f, tight = false),
         bodyLarge = zipStyle(15f, regular, 15f * ZipHapTokens.LhBody, tight = false),
@@ -240,22 +240,19 @@ fun ZipHapHeader(
         }
     }
 }
-/** Spacious white card for grouped content (2.0: soft card shadow, no border); callers provide the inner layout. */
+/** Shared gray surface for settings, saved items and other grouped content. */
 @Composable
 fun ZipHapCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    val shape = MaterialTheme.shapes.large
     Surface(
-        modifier = modifier.fillMaxWidth().zipShadow(ZipHapTokens.ShadowCard, shape),
-        shape = shape,
-        color = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp
+        modifier = modifier.fillMaxWidth(),
+        shape = MaterialTheme.shapes.large,
+        color = ZipHapColors.SurfaceSunken,
+        contentColor = ZipHapColors.TextPrimary,
     ) {
-        Column(Modifier.padding(16.dp), content = { content() })
+        Column(Modifier.padding(16.dp)) { content() }
     }
 }
 

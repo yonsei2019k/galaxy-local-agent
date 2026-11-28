@@ -32,7 +32,6 @@ import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
@@ -284,20 +283,41 @@ fun ZipSection(
         title?.let { ZipSectionTitle(it, Modifier.padding(horizontal = 4.dp)) }
         Column(
             Modifier.fillMaxWidth()
-                .zipShadow(ZipHapTokens.ShadowCard, shape)
                 .clip(shape)
-                .background(ZipHapColors.Surface)
+                .background(ZipHapColors.SurfaceSunken)
                 .padding(contentPadding),
             content = content,
         )
     }
 }
 
-/** The only permitted hairline: 1dp #EEF0F4, inset 16 from both sides, between rows of one card. */
+/** Small visual gap between rows in a shared gray section. */
 @Composable
 fun ZipInsetDivider(modifier: Modifier = Modifier, inset: Dp = ZipHapTokens.Space4) {
-    HorizontalDivider(modifier.padding(horizontal = inset), thickness = 1.dp, color = ZipHapColors.Divider)
+    Spacer(modifier.padding(horizontal = inset).height(2.dp))
 }
+
+@Composable
+internal fun ZipMenuIcon(@DrawableRes icon: Int, tone: ZipTone) {
+    val clay = when (icon) {
+        R.drawable.zi_link, R.drawable.zi_group -> R.drawable.zi_clay_contacts
+        R.drawable.zi_calendar, R.drawable.zi_search -> R.drawable.zi_clay_explore
+        R.drawable.zi_history, R.drawable.zi_download, R.drawable.zi_folder -> R.drawable.zi_clay_archive
+        R.drawable.zi_microphone -> R.drawable.zi_clay_mic
+        R.drawable.zi_settings, R.drawable.zi_shield -> R.drawable.zi_clay_settings
+        R.drawable.zi_image -> R.drawable.zi_clay_image
+        R.drawable.zi_sparkle -> R.drawable.zi_clay_sparkle
+        else -> null
+    }
+    if (clay == null || tone == ZipTone.Coral) {
+        ZipIconTile(icon, tone = tone)
+    } else {
+        Box(Modifier.size(ZipHapTokens.IconTile), contentAlignment = Alignment.Center) {
+            ZipIllustration(clay, null, Modifier.size(32.dp))
+        }
+    }
+}
+
 
 // ---------------------------------------------------------------------------------------------------------------
 // Rows
@@ -321,7 +341,7 @@ private fun ZipRowLayout(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ZipHapTokens.Space3),
     ) {
-        icon?.let { ZipIconTile(it, tone = iconTone) }
+        icon?.let { ZipMenuIcon(it, iconTone) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,

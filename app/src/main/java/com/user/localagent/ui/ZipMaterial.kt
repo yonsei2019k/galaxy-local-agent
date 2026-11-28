@@ -264,7 +264,7 @@ fun ZipAssistChip(
 }
 
 /**
- * White rounded card (radius 20, card shadow, no border) in place of Card/OutlinedCard. With [onClick] the whole
+ * Gray rounded card in place of Card/OutlinedCard. With [onClick] the whole
  * card is one button, like the Material clickable card.
  */
 @Composable
@@ -272,14 +272,14 @@ fun ZipCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    color: Color = ZipHapColors.Surface,
+    color: Color = ZipHapColors.SurfaceSunken,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(ZipHapTokens.RadiusCard)
     val click = if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier
     Column(
         modifier
-            .then(if (color == ZipHapColors.Surface) Modifier.zipShadow(ZipHapTokens.ShadowCard, shape) else Modifier)
+            .heightIn(min = if (onClick == null) 0.dp else ZipHapTokens.TouchMin)
             .clip(shape)
             .background(color)
             .then(click),
@@ -302,6 +302,30 @@ fun ZipBulletText(
         }
         Text(text, style = style, color = color)
     }
+}
+
+/** Paired actions inside the dark approval surface. */
+@Composable
+internal fun ZipSecureButton(
+    onClick: () -> Unit,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+    content: @Composable RowScope.() -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = Modifier.heightIn(min = ZipHapTokens.TouchMin),
+        shape = RoundedCornerShape(ZipHapTokens.RadiusPill),
+        elevation = null,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = if (primary) ZipHapTokens.NightText else ZipHapTokens.NightCard,
+            contentColor = if (primary) ZipHapTokens.Night else ZipHapTokens.NightText,
+            disabledContainerColor = ZipHapTokens.NightCard,
+            disabledContentColor = ZipHapTokens.NightMuted,
+        ),
+        content = content,
+    )
 }
 
 /**
@@ -327,7 +351,7 @@ fun ZipMenuRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ZipHapTokens.Space3),
     ) {
-        ZipIconTile(icon, tone = tone)
+        ZipMenuIcon(icon, tone)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = MaterialTheme.typography.bodyLarge, color = ZipHapColors.TextPrimary)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ZipHapColors.TextSecondary) }

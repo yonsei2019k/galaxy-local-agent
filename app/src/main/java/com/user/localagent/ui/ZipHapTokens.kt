@@ -79,7 +79,7 @@ object ZipHapTokens {
     val ControlHeight = 52.dp
     val RowMinHeight = 56.dp
     val IconTile = 40.dp
-    val TouchMin = 44.dp
+    val TouchMin = 48.dp
     const val FwRegular = 400
     const val FwMedium = 500
     const val FwBold = 700

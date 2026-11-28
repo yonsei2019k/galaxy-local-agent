@@ -8,12 +8,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.user.localagent.core.CapabilityPolicy
-import com.user.localagent.ui.ZipFilledButton
-import com.user.localagent.ui.ZipOutlinedButton
-import com.user.localagent.ui.ZipHapColors
+import com.user.localagent.ui.ZipSecureButton
 import com.user.localagent.ui.ZipHapTokens
 import com.user.localagent.ui.ZipMetalLockTile
-import com.user.localagent.ui.zipShadow
 
 private fun approvalTitle(action:PendingAction):String =
     if(action.recipientChoices.isNotEmpty())"문자를 받을 사람 선택" else when(action.call.name){
@@ -39,7 +36,8 @@ private fun ApprovalContents(action:PendingAction,review:String,modifier:Modifie
         Text(review,style=MaterialTheme.typography.bodySmall)
         action.recipientChoices.forEach { candidate->
             Row(verticalAlignment=Alignment.CenterVertically) {
-                RadioButton(recipient==candidate.phoneNumber,onClick={action.selectedRecipient.value=candidate.phoneNumber})
+                RadioButton(recipient==candidate.phoneNumber,onClick={action.selectedRecipient.value=candidate.phoneNumber},
+                    colors=RadioButtonDefaults.colors(selectedColor=ZipHapTokens.NightText,unselectedColor=ZipHapTokens.NightMuted))
                 Text(candidate.name+"\n"+candidate.phoneNumber)
             }
         }
@@ -47,7 +45,9 @@ private fun ApprovalContents(action:PendingAction,review:String,modifier:Modifie
         Text("확인한 이 작업만 진행해요.",style=MaterialTheme.typography.bodySmall)
         if(action.recipientChoices.isEmpty()&&CapabilityPolicy.canPreapprove(action.call.name)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Checkbox(remember,onCheckedChange={action.remember.value=it})
+                Checkbox(remember,onCheckedChange={action.remember.value=it},
+                    colors=CheckboxDefaults.colors(checkedColor=ZipHapTokens.NightText,
+                        checkmarkColor=ZipHapTokens.Night,uncheckedColor=ZipHapTokens.NightMuted))
                 Text("같은 범위의 반복 생성·수정을 허용",style=MaterialTheme.typography.bodySmall)
             }
         }
@@ -57,7 +57,8 @@ private fun ApprovalContents(action:PendingAction,review:String,modifier:Modifie
 @Composable
 private fun ApprovalConfirm(action:PendingAction,onDecision:(Boolean)->Unit) {
     val recipient by action.selectedRecipient.collectAsState()
-    ZipFilledButton(
+    ZipSecureButton(
+        primary=true,
         enabled=!action.decision.isCompleted&&(action.recipientChoices.isEmpty()||recipient!=null),
         onClick={onDecision(true)}
     ) { Text(if(action.recipientChoices.isEmpty())"확인하고 실행" else "선택한 번호로 초안 준비") }
@@ -73,17 +74,20 @@ internal fun ActionApprovalDialog(
         title={Text(approvalTitle(action))},
         text={ApprovalContents(action,review,Modifier.heightIn(max=460.dp))},
         confirmButton={ApprovalConfirm(action,onDecision)},
-        dismissButton={ZipOutlinedButton(onClick={onDecision(false)}){Text("취소")}}
+        dismissButton={ZipSecureButton(onClick={onDecision(false)}){Text("취소")}},
+        containerColor=ZipHapTokens.Night,
+        titleContentColor=ZipHapTokens.NightText,
+        textContentColor=ZipHapTokens.NightText
     )
 }
 
 @Composable
 internal fun InlineActionApproval(action:PendingAction,review:String,onDecision:(Boolean)->Unit) {
-    val shape=androidx.compose.foundation.shape.RoundedCornerShape(ZipHapTokens.RadiusCard)
     Surface(
-        modifier=Modifier.fillMaxSize().zipShadow(ZipHapTokens.ShadowCard,shape),
-        shape=shape,
-        color=ZipHapColors.Surface,
+        modifier=Modifier.fillMaxSize(),
+        shape=MaterialTheme.shapes.large,
+        color=ZipHapTokens.Night,
+        contentColor=ZipHapTokens.NightText,
     ) {
         Column(Modifier.fillMaxSize().padding(horizontal=14.dp,vertical=8.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
@@ -93,7 +97,7 @@ internal fun InlineActionApproval(action:PendingAction,review:String,onDecision:
             Spacer(Modifier.height(6.dp))
             ApprovalContents(action,review,Modifier.weight(1f).fillMaxWidth())
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.End)) {
-                ZipOutlinedButton(onClick={onDecision(false)}){Text("취소")}
+                ZipSecureButton(onClick={onDecision(false)}){Text("취소")}
                 ApprovalConfirm(action,onDecision)
             }
         }
