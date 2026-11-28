@@ -1029,6 +1029,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val access=chat.accessScope(thread.id)
         val goal=goals.loadGuarded(access)?:return@withLock
         var parent=goal.linkedRunIds.lastOrNull()?.let {chat.run(it)}?:return@withLock
+        if(goal.status==GoalStatus.COMPLETE) {
+            if(trackedRunId==null||trackedRunId==parent.id)finalizeCompletedGoal(access,goal,parent)
+            return@withLock
+        }
         if(trackedRunId!=null) {
             if(pendingGoalStops.containsKey(threadId)||parent.threadId!=threadId||parent.projectId!=goal.projectId||
                 goal.status !in setOf(GoalStatus.ACTIVE,GoalStatus.WAITING,GoalStatus.PAUSED))return@withLock
@@ -1297,13 +1301,40 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         check(goal.completionReady&&goal.linkedRunIds.lastOrNull()==parent.id&&goals.loadGuarded(access)==goal)
         check(app.repository.chat.run(parent.id)==parent)
         val completed=goals.saveGuarded(access,goal.copy(status=GoalStatus.COMPLETE))
-        app.repository.chat.updateRun(parent.id,if(parent.status=="paused")"completed" else parent.status,
-            errorCode="goal_verified_complete",contextJson=ChatExecutionReport.goalResult(parent.contextJson,completed))
-        app.goalWaits.store.get(goal.id)?.let { app.goalWaits.store.remove(it) }
-        releasePcBrowserAfter(QueuedChatRequest.fromJson(parent.contextJson))
+        finalizeCompletedGoal(access,completed,parent)
         if(selectedThreadId.value==access.threadId&&selectedProjectId.value==access.projectId.orEmpty()) {
             goalState.value=completed
             status.value="모든 완료 조건을 확인했어요."
+        }
+    }
+
+    private suspend fun finalizeCompletedGoal(access:com.user.localagent.data.ChatAccessScope,goal:GoalDefinition,parent:ChatRunRecord) {
+        if(!goal.completionReady||goal.status!=GoalStatus.COMPLETE||parent.status !in com.user.localagent.data.ChatStore.TERMINAL+"paused")return
+        val request=requireGoalRunBinding(goal,parent)
+        if(request.goal?.let {sameGoalWork(it,goal)}!=true)return
+        val marker="hostGoalCompletionCleanup"
+        val previous=Json.parseToJsonElement(parent.contextJson).jsonObject
+        val completed=if(parent.errorCode=="goal_verified_complete")parent else {
+            val report=Json.parseToJsonElement(ChatExecutionReport.goalResult(parent.contextJson,goal)).jsonObject
+            app.repository.chat.updateRun(parent.id,"completed",errorCode="goal_verified_complete",
+                contextJson=JsonObject(report+(marker to JsonPrimitive(true))).toString())
+        }
+        app.goalWaits.store.get(goal.id)?.takeIf {
+            it.threadId==parent.threadId&&it.branchId==parent.branchId&&it.parentRunId in goal.linkedRunIds
+        }?.let {app.goalWaits.store.remove(it)}
+        if(completed==parent&&previous[marker]!=JsonPrimitive(true))return
+        // Release only the captured browser work. A restart can retry until cleanup is acknowledged.
+        scope.launch(Dispatchers.IO) {
+            try {
+                if(!com.user.localagent.compute.BrowserAgentTools.releasePairedWork(context,pcBrowserWorkKey(request),request.capturedPcRevision))
+                    return@launch
+                goalMutation.withLock {
+                    if(app.repository.chat.run(parent.id)!=completed||goals.loadGuarded(access)!=goal)return@withLock
+                    val saved=Json.parseToJsonElement(completed.contextJson).jsonObject
+                    app.repository.chat.updateRunContext(completed.id,JsonObject(saved-marker).toString())
+                }
+            } catch(cancel:CancellationException){throw cancel}
+              catch(error:Exception){FailureLog.record(context,"goal_complete_cleanup",error)}
         }
     }
 
@@ -2288,7 +2319,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     val next=when(wake?.get("event")) {
                         JsonPrimitive(WakeEvent.MEDIA_ENDED.name)->"같은 영상이 끝났어요. 사이트 진도와 다음 강의를 확인하세요.\n"
                         JsonPrimitive(WakeEvent.MEDIA_STALLED.name),JsonPrimitive(WakeEvent.PLAYER_GONE.name),
-                        JsonPrimitive(WakeEvent.MEDIA_LIMIT.name),JsonPrimitive(WakeEvent.LOGIN_EXPIRED.name)->
+                        JsonPrimitive(WakeEvent.MEDIA_LIMIT.name),JsonPrimitive(WakeEvent.LOGIN_EXPIRED.name),
+                        JsonPrimitive(WakeEvent.CONDITIONS_UNMET.name)->
                             "이전 영상 확인이 끊겼어요. 원래 사이트의 저장된 진도를 다시 읽고 필요한 경우 휴대폰 인증을 요청하세요. 완료는 사이트에서 확인하세요.\n"
                         else->if((request.goalSegment?.noProgressSegments?:0)>=2) "같은 조회로 얻은 새 단서가 없어요. 저장된 선택과 결과를 비교한 뒤, 원래 범위에서 다른 자료원이나 화면을 골라 확인하세요.\n" else ""
                     }
@@ -4861,7 +4893,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 requireGoalSegmentScope(original,access)
                 requireCapturedGoalAuthority(original)
                 check(!goalNativeEffectsUnresolved(parent,access.scopeKey,true))
-                check(now>=record.deadlineAt||event!=WakeEvent.CONDITIONS_UNMET) {"재생 확인에 필요한 실행 조건이 없습니다."}
+                if(now<record.deadlineAt&&event==WakeEvent.CONDITIONS_UNMET&&
+                    !com.user.localagent.voice.AgentRunService.appOnScreen()) {
+                    return@withLock deferForegroundGoalWake(record,event,parent,transientRetry)
+                }
                 val acceptedRecord=if(record.resumedOnceFor==record.id&&
                     Json.parseToJsonElement(parent.contextJson).jsonObject["hostGoalWake"] is JsonObject)
                     record.copy(resumedOnceFor=null) else record
@@ -4875,7 +4910,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                             retryAt=outcome.atEpochMillis,observedEvent=event,foregroundRetry=false)
                         check(app.goalWaits.store.replace(retry,record))
                         val armed=app.goalWaits.armAfterWake(retry)
-                        publishGoalWaitRetry(retry,parent,transientRetry)
+                        publishGoalWaitRetry(retry,parent,transientRetry,armed)
                         if(!armed)return@withLock false
                         return@withLock true
                     }
@@ -4932,17 +4967,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                         restored.status==GoalStatus.ACTIVE&&restored.linkedRunIds.lastOrNull()==parent.id) {
                         val waiting=goals.saveGuarded(access,restored.copy(status=GoalStatus.WAITING))
                         if(selectedThreadId.value==record.threadId)goalState.value=waiting
-                        val retry=record.copy(id=UUID.randomUUID().toString(),resumedOnceFor=null,observedEvent=event,
-                            retryAt=minOf(System.currentTimeMillis()+15*60_000L,record.deadlineAt),foregroundRetry=true)
-                        if(app.goalWaits.store.replace(retry,record)) {
-                            app.goalWaits.armAfterWake(retry)
-                            publishGoalWaitRetry(retry,latest,transientRetry)
-                            if(!record.foregroundRetry)runCatching {
-                                com.user.localagent.voice.AgentRunService.notifyRecoveryNeeded(context,parent.id,parent.threadId,goalWait=true)
-                            }.onFailure {FailureLog.record(context,"goal_wait_foreground_notice",it)}
-                            return@withLock true
-                        }
-                        return@withLock false
+                        return@withLock deferForegroundGoalWake(record,event,latest,transientRetry)
                     }
                 }
                 FailureLog.record(context,"goal_wait_wake",error,"wake_rejected")
@@ -4970,18 +4995,43 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
     }
 
-    private suspend fun publishGoalWaitRetry(record:GoalWaitRecord,parent:ChatRunRecord,transient:Boolean) {
-        val due=GoalWaitPolicy.dueAt(record)?:return
-        val time=java.time.Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
-        val label=if(record.foregroundRetry)"앱 열기 또는 $time 이후 다시 확인" else "$time 이후 다시 확인"
-        if(transient) {
-            app.repository.chat.noteGoalRetry(parent,"scheduled",label)
-            return
-        }
-        val stored=Json.parseToJsonElement(parent.contextJson).jsonObject
-        val updated=JsonObject(stored+mapOf("hostGoalRetryAt" to JsonPrimitive(due),"hostGoalWaitDetail" to JsonPrimitive(label)))
-        app.repository.chat.updateRunContext(parent.id,RunStatusLabels.write(updated,RunNotice(label)).toString())
+    private suspend fun deferForegroundGoalWake(record:GoalWaitRecord,event:WakeEvent,parent:ChatRunRecord,transient:Boolean):Boolean {
+        val retry=record.copy(id=UUID.randomUUID().toString(),resumedOnceFor=null,observedEvent=event,
+            retryAt=minOf(System.currentTimeMillis()+15*60_000L,record.deadlineAt),foregroundRetry=true)
+        if(!app.goalWaits.store.replace(retry,record))return false
+        val armed=app.goalWaits.armAfterWake(retry)
+        publishGoalWaitRetry(retry,parent,transient,armed)
+        if(!record.foregroundRetry)runCatching {
+            com.user.localagent.voice.AgentRunService.notifyRecoveryNeeded(context,parent.id,parent.threadId,goalWait=true)
+        }.onFailure {FailureLog.record(context,"goal_wait_foreground_notice",it)}
+        // A retry of the old worker sees the replacement and arms it before acknowledging.
+        return armed
+    }
+
+    private suspend fun publishGoalWaitRetry(record:GoalWaitRecord,parent:ChatRunRecord,transient:Boolean,armed:Boolean) {
+        try {
+            val due=GoalWaitPolicy.dueAt(record)?:return
+            val time=java.time.Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
+            val label=when {
+                !armed && record.foregroundRetry->"예약 다시 잡는 중 · 지금 이어가기 가능"
+                !armed->"다음 확인 예약 다시 잡는 중"
+                record.foregroundRetry->"지금 이어가기 또는 $time 이후 다시 확인"
+                else->"$time 이후 다시 확인"
+            }
+            if(transient) {
+                app.repository.chat.noteGoalRetry(parent,"scheduled",label)
+                return
+            }
+            val stored=Json.parseToJsonElement(parent.contextJson).jsonObject
+            val updated=JsonObject(stored-"hostGoalRetryAt"+buildJsonObject {
+                if(armed)put("hostGoalRetryAt",due)
+                put("hostGoalForegroundRetry",record.foregroundRetry)
+                put("hostGoalWaitDetail",label)
+            })
+            app.repository.chat.updateRunContext(parent.id,RunStatusLabels.write(updated,RunNotice(label)).toString())
+        } catch(cancel:CancellationException){throw cancel}
+          catch(error:Exception){FailureLog.record(context,"goal_wait_retry_report",error)}
     }
 
     private suspend fun answerWaitingOutcome(runId:String,event:WakeEvent,reason:GoalAutopilotPauseReason?=null) {

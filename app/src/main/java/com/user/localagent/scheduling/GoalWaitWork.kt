@@ -107,17 +107,18 @@ internal class GoalWaitWork(private val context: Context) {
     }
 
     suspend fun restore() {
-        for (record in store.all()) arm(record)
+        for (record in store.all()) armAfterWake(record)
     }
 
-    suspend fun resumeVisibleGoalWait(threadId:String,parentRunId:String) {
+    suspend fun resumeVisibleGoalWait(threadId:String,parentRunId:String,branchId:String?=null) {
         val record=store.all().singleOrNull {
             it.foregroundRetry&&!it.ordinaryBrowserAuth&&it.threadId==threadId&&it.parentRunId==parentRunId&&
+                (branchId==null||it.branchId==branchId)&&
                 it.stopReason==null&&it.resumedOnceFor!=it.id
         }?:return
         val event=record.observedEvent?:return
         val app=(context.applicationContext as? LocalAgentApplication)?.container?:return
-        app.scopedRuns.wakeGoal(record,event)
+        if(app.scopedRuns.isGoalWaitReady(record))app.scopedRuns.wakeGoal(record,event)
     }
 
     suspend fun resumeConfirmedBrowserAuth(threadId:String,parentRunId:String) {
@@ -191,7 +192,7 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
             record=observed
         }
         return if (app.scopedRuns.wakeGoal(record,event)) Result.success()
-            else if (runAttemptCount < 5) Result.retry() else Result.failure()
+            else if (app.goalWaits.store.get(record.goalId)?.id != record.id || runAttemptCount < 5) Result.retry() else Result.failure()
     }
 
     private suspend fun pollPcMedia(app:com.user.localagent.AppContainer,record:GoalWaitRecord,

@@ -912,6 +912,19 @@ describe('native conversation', () => {
     expect(postIntent(answered, { action: 'chooseReply', payload: { runId: 'question-run', index: 1 } })).toBe(false)
   })
 
+  it('resumes only the foreground recovery named by its own task card', () => {
+    mount()
+    const waiting = { ...base, messages: [{ id: 'foreground-user', role: 'user' as const, text: '이어 듣기' }],
+      tasks: [{ id: 'foreground-run', messageId: 'foreground-user', phase: 'waiting_goal',
+        label: '영상 이어 보기', detail: '지금 이어가기 가능', canCancel: true, canResumeGoal: true }] }
+    snapshot(waiting)
+    openWork('foreground-run')
+    click('지금 이어가기')
+    expect(requests().at(-1)).toMatchObject({ action: 'resumeGoalWait', payload: { runId: 'foreground-run' } })
+    expect(postIntent(waiting, { action: 'resumeGoalWait', payload: { runId: 'other' } })).toBe(false)
+    expect(postIntent({ ...waiting, tasks: [] }, { action: 'resumeGoalWait', payload: { runId: 'foreground-run' } })).toBe(false)
+  })
+
   it('cancels a timed goal from its own chat card without stopping another run', () => {
     mount()
     snapshot({ ...base, messages: [{ id: 'work-a', role: 'user', text: 'Continue tomorrow' }],

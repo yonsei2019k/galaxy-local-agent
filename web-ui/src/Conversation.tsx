@@ -222,7 +222,7 @@ function ResultFigure({ preview }: { preview: ResultPreview }) {
 
 const endedPhases = new Set(['completed', 'failed', 'cancelled', 'interrupted'])
 
-export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, onMessageMenu, onStopGoalWait, onReopenLogin, onNavigate, onDismissOfficeGuide, onOfficeCalendar, hasDraft, onDraftExample, historyOpen, onHistoryChange, onStayPhoto, onChooseReply, onWriteOwnReply, onSendExample, onGoalAnswer, onBookingPayment, onPdfEmail, onSpeak, statusActions, onChangeCharacter }: {
+export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, onMessageMenu, onStopGoalWait, onResumeGoalWait, onReopenLogin, onNavigate, onDismissOfficeGuide, onOfficeCalendar, hasDraft, onDraftExample, historyOpen, onHistoryChange, onStayPhoto, onChooseReply, onWriteOwnReply, onSendExample, onGoalAnswer, onBookingPayment, onPdfEmail, onSpeak, statusActions, onChangeCharacter }: {
   snapshot: Snapshot | null
   connected: boolean
   enabled: boolean
@@ -230,6 +230,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   onFiles(messageId: string): void
   onMessageMenu(messageId: string): void
   onStopGoalWait(runId: string): void
+  onResumeGoalWait?(runId: string): void
   onNavigate(panel: Panel): void
   onDismissOfficeGuide(): void
   onOfficeCalendar(): void
@@ -489,7 +490,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
       <WorkSheet task={sheetTask} history={history} enabled={enabled}
         steps={sheetTask && sheetTask.id === websiteWork?.id ? website?.steps : undefined}
         onSelect={setOpenWorkId} onBack={() => setOpenWorkId(null)}
-        onClose={() => { setOpenWorkId(null); setHistoryOpen(false) }} onStopGoalWait={onStopGoalWait} />
+        onClose={() => { setOpenWorkId(null); setHistoryOpen(false) }} onStopGoalWait={onStopGoalWait} onResumeGoalWait={onResumeGoalWait} />
       {scrolledUp && !empty && (
         <button type="button" className="icon-button scroll-latest" aria-label="최근 메시지로 이동" title="최근 메시지로 이동" onClick={scrollToEnd}>
           <Icon name="arrowDown" />

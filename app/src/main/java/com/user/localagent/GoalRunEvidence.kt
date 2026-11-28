@@ -259,23 +259,53 @@ internal class GoalObservationIndex private constructor(private val bits:java.ut
     }
 }
 
-/** Snapshots retain a recent tail and evidence that cannot be reconstructed from an observation key. */
-internal fun compactGoalLedger(entries:List<GoalLedgerEntry>,archived:GoalObservationIndex):List<GoalLedgerEntry>? {
-    if(entries.size < GoalSegmentBinding.MAX_LEDGER_ENTRIES && goalLedgerFits(entries))return entries
+/** Older encrypted Room rows remain authoritative for replay checks and any compacted result. */
+private fun goalLedgerPins(entries:List<GoalLedgerEntry>,goal:GoalDefinition):Set<GoalLedgerEntry> = buildSet {
+    for(criterion in goal.criteria) {
+        if(criterion.status==GoalCriterionStatus.USER_CONFIRMED)continue
+        add(entries.lastOrNull {entry->
+            val step=entry.step
+            val audit=step.evidence.auditId
+            audit!=null && step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied &&
+                (criterion.status!=GoalCriterionStatus.VERIFIED||criterion.evidence.any {it.removePrefix("tool-run:")==audit}) &&
+                goalCriterionMatches(criterion,step,goal)
+        }?:continue)
+    }
+    // Preserve the repair sequence while a rejected patch remains in the live ledger.
+    val rejectedNotes=entries.filter {it.step.tool=="patch_note"&&it.step.evidence.state!=VerificationState.VERIFIED}
+        .map {it.step.arguments["scope"] to it.step.arguments["id"]}.toSet()
+    addAll(entries.filter {it.step.tool=="patch_note" && (it.step.arguments["scope"] to it.step.arguments["id"]) in rejectedNotes})
+}
+
+private fun archiveGoalStep(step:HarnessStep,archived:GoalObservationIndex) {
+    goalMilestoneKey(step)?.let(archived::add)
+    goalRepeatedReadKey(step)?.let(archived::add)
+    completedMediaWaitKey(step)?.let(archived::add)
+}
+
+private fun goalStepCanStayInSource(step:HarnessStep):Boolean =
+    step.evidence.state==VerificationState.VERIFIED && !PreparedHandoff.pendingEffect(step)
+
+/** Keep recent steps and live proofs. Completed, redundant results remain in their original Room rows. */
+internal fun compactGoalLedger(entries:List<GoalLedgerEntry>,archived:GoalObservationIndex,goal:GoalDefinition):List<GoalLedgerEntry>? {
+    fun fits(items:List<GoalLedgerEntry>)=items.size<GoalSegmentBinding.MAX_LEDGER_ENTRIES && goalLedgerFits(items)
+    if(fits(entries))return entries
     val latestBrowserRead=entries.lastOrNull { it.step.tool in goalArtifactBrowserReads && it.step.evidence.state==VerificationState.VERIFIED }
     val tailStart=(entries.size-WorkSegments.STEP_BUDGET).coerceAtLeast(0)
-    val retained=entries.filterIndexed { index,entry->
+    val legacy=entries.filterIndexed {index,entry->
         val step=entry.step
-        val retain=index>=tailStart || entry===latestBrowserRead || step.evidence.outcomeProof!=null ||
+        index>=tailStart || entry===latestBrowserRead || step.evidence.outcomeProof!=null ||
             !ToolReadPolicy.isReadOnly(step.tool) && (step.evidence.state!=VerificationState.VERIFIED || step.tool=="patch_note")
-        if(!retain) {
-            goalMilestoneKey(step)?.let(archived::add)
-            goalRepeatedReadKey(step)?.let(archived::add)
-            completedMediaWaitKey(step)?.let(archived::add)
-        }
-        retain
     }
-    return retained.takeIf {it.size<GoalSegmentBinding.MAX_LEDGER_ENTRIES && goalLedgerFits(it)}
+    val retained=if(fits(legacy))legacy else {
+        val pins=goalLedgerPins(entries,goal)
+        entries.filterIndexed {index,entry->
+            index>=tailStart||entry===latestBrowserRead||entry in pins||!goalStepCanStayInSource(entry.step)
+        }.takeIf(::fits)?:return null
+    }
+    val retainedSet=retained.toHashSet()
+    entries.filterNot {it in retainedSet}.forEach {archiveGoalStep(it.step,archived)}
+    return retained
 }
 
 internal fun goalUnverifiedEffect(step:HarnessStep):Boolean=
@@ -377,7 +407,7 @@ internal fun collectGoalLedger(goal:GoalDefinition,sources:List<GoalRunEvidenceS
 }
 
 /** An explicit renewal drops only old verified reads; original rows guard any later replay. */
-internal fun goalLedgerForRenewedWindow(ledger:List<GoalLedgerEntry>,archive:GoalObservationIndex=GoalObservationIndex.decode("")):List<GoalLedgerEntry> {
+internal fun goalLedgerForRenewedWindow(ledger:List<GoalLedgerEntry>,archive:GoalObservationIndex=GoalObservationIndex.decode(""),goal:GoalDefinition):List<GoalLedgerEntry> {
     val target=GoalSegmentBinding.PHASE_TOOL_CALLS-WorkSegments.STEP_BUDGET
     var excess=ledger.size-target
     val kept=ledger.filter {entry->
@@ -392,8 +422,17 @@ internal fun goalLedgerForRenewedWindow(ledger:List<GoalLedgerEntry>,archive:Goa
         }
         !drop
     }
-    if(kept.size>=GoalSegmentBinding.PHASE_TOOL_CALLS||!goalLedgerFits(kept))throw GoalAutopilotPaused(GoalAutopilotPauseReason.TOOL_BUDGET)
-    return kept
+    if(kept.size<GoalSegmentBinding.PHASE_TOOL_CALLS&&goalLedgerFits(kept))return kept
+    val pins=goalLedgerPins(ledger,goal)
+    val latestRead=ledger.lastOrNull {it.step.tool in goalArtifactBrowserReads&&goalStepCanStayInSource(it.step)}
+    val compact=kept.filterIndexed {index,entry->
+        index>=kept.size-WorkSegments.STEP_BUDGET || entry in pins || entry===latestRead || !goalStepCanStayInSource(entry.step)
+    }
+    if(compact.size>=GoalSegmentBinding.PHASE_TOOL_CALLS||!goalLedgerFits(compact))
+        throw GoalAutopilotPaused(GoalAutopilotPauseReason.TOOL_BUDGET)
+    val compactSet=compact.toHashSet()
+    kept.filterNot {it in compactSet}.forEach {archiveGoalStep(it.step,archive)}
+    return compact
 }
 
 /** Checks original Room rows during the same scope/cancellation check as a live write. */

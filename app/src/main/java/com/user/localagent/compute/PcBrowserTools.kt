@@ -76,17 +76,18 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
             val config=transport.available(waitForRestart=true)?:error("PC에 연결하지 못했습니다. 집 밖이면 휴대폰의 Tailscale을 켜주세요.")
             return transport.jsonWithStatus(config,"/v1/browser/$operation",body,85_000).second
         }
-        internal suspend fun releasePairedWork(context:Context,workKey:String,revision:Long?) {
+        internal suspend fun releasePairedWork(context:Context,workKey:String,revision:Long?):Boolean {
             val settings=PcComputeSettings.get(context)
-            if(revision==null||settings.captureTextAuthority().revision!=revision)return
+            if(revision==null||settings.captureTextAuthority().revision!=revision)return true
             val transport=PcTransport(context)
-            val config=transport.available()?:return
+            val config=transport.available()?:return false
             repeat(3) {
-                if(settings.captureTextAuthority().revision!=revision)return
-                val reply=transport.jsonWithStatus(config,"/v1/browser/release",buildJsonObject {put("work",workKey)},4_000)
-                if(reply.second["error"]!=JsonPrimitive("BROWSER_WORK_BUSY"))return
+                if(settings.captureTextAuthority().revision!=revision)return true
+                val (status,body)=transport.jsonWithStatus(config,"/v1/browser/release",buildJsonObject {put("work",workKey)},4_000)
+                if(body["error"]!=JsonPrimitive("BROWSER_WORK_BUSY"))return status in 200..299 && body["closed"]==JsonPrimitive(true)
                 delay(500)
             }
+            return false
         }
         internal data class PairedPdf(val bytes:ByteArray,val sourceSha256:String?,val officialKairbCoursePdf:Boolean=false)
 

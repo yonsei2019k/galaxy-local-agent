@@ -28,7 +28,7 @@ function HistoryRow({ task, onSelect }: { task: Task; onSelect?(id: string): voi
   </li>
 }
 
-export function WorkSheet({ task, enabled, steps, history, onSelect, onBack, onClose, onStopGoalWait }: {
+export function WorkSheet({ task, enabled, steps, history, onSelect, onBack, onClose, onStopGoalWait, onResumeGoalWait }: {
   task: Task | null
   enabled: boolean
   /** Replaces the steps derived from the task's evidence (website card live steps, shown verbatim). */
@@ -38,6 +38,7 @@ export function WorkSheet({ task, enabled, steps, history, onSelect, onBack, onC
   onBack?(): void
   onClose(): void
   onStopGoalWait(runId: string): void
+  onResumeGoalWait?(runId: string): void
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [character] = useCharacter()
@@ -114,6 +115,8 @@ export function WorkSheet({ task, enabled, steps, history, onSelect, onBack, onC
           <p dir="auto"><StickerText text={item.detail} /></p>
         </li>)}</ul>
       </section>}
+      {task.phase === 'waiting_goal' && task.canResumeGoal && enabled && onResumeGoalWait &&
+        <button type="button" className="sheet-close" onClick={() => onResumeGoalWait(task.id)}>지금 이어가기</button>}
       {task.phase === 'waiting_goal' && task.canCancel && enabled &&
         <button type="button" className="work-stop" onClick={() => onStopGoalWait(task.id)}>예약 중지</button>}
       <button type="button" className="sheet-close" onClick={onClose}>닫기</button>

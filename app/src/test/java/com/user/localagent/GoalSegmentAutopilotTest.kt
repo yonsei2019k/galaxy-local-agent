@@ -170,6 +170,7 @@ class GoalSegmentAutopilotTest {
         }
         assertNull(mark(WakeEvent.MEDIA_STALLED))
         assertNull(mark(WakeEvent.PLAYER_GONE))
+        assertNull(mark(WakeEvent.CONDITIONS_UNMET))
         assertEquals("media-ended-v1:lesson-1",mark(WakeEvent.MEDIA_ENDED))
     }
 
@@ -635,18 +636,38 @@ class GoalSegmentAutopilotTest {
             assertTrue(runCatching {collectGoalLedger(goal(),listOf(source),"workspace","scope",renewBudget=true)}.isFailure)
         }
     }
-    @Test fun aRenewedWindowFreesSpaceOnlyByDroppingOldReadOnlyEntries() {
+    @Test fun aRenewedWindowPrefersDroppingOldReadsAndCanArchiveVerifiedWrites() {
         val writes=(0 until 14).map {GoalLedgerEntry("w-${it/18}",it%18,HarnessStep("save_note",buildJsonObject {put("content","QA $it")},StepEvidence("save_note",VerificationState.VERIFIED,"Saved")))}
         val reads=(0 until 130).map {GoalLedgerEntry("r-${it/18}",it%18,step("read-$it"))}
-        val pruned=goalLedgerForRenewedWindow(reads.take(65)+writes+reads.drop(65))
+        val pruned=goalLedgerForRenewedWindow(reads.take(65)+writes+reads.drop(65),goal=goal())
         assertEquals(GoalSegmentBinding.PHASE_TOOL_CALLS-WorkSegments.STEP_BUDGET,pruned.size)
         assertEquals(writes.map {it.json()},pruned.filter {it.step.tool=="save_note"}.map {it.json()})
         assertEquals(reads.takeLast(112).map {it.json()},pruned.filter {it.step.tool=="search_notes"}.map {it.json()}) // Oldest reads go first.
         val small=reads.take(10)+writes
-        assertEquals(small,goalLedgerForRenewedWindow(small))
+        assertEquals(small,goalLedgerForRenewedWindow(small,goal=goal()))
         val onlyWrites=(0 until 144).map {GoalLedgerEntry("m-${it/18}",it%18,HarnessStep("save_note",buildJsonObject {put("content","M $it")},StepEvidence("save_note",VerificationState.VERIFIED,"Saved")))}
-        assertEquals(GoalAutopilotPauseReason.TOOL_BUDGET,(runCatching {goalLedgerForRenewedWindow(onlyWrites)}.exceptionOrNull() as GoalAutopilotPaused).reason)
+        assertEquals(onlyWrites.takeLast(WorkSegments.STEP_BUDGET),goalLedgerForRenewedWindow(onlyWrites,goal=goal()))
     }
+    @Test fun largeVerifiedLedgerKeepsCriterionProofAndArchivesRedundantVerifiedWrites() {
+        val target=GoalProofTarget(GoalProofKind.PROJECT_FILE,"report.txt")
+        val criterion=GoalCriterion("file","actual saved file",proofTarget=target)
+        val work=goal().copy(criteria=listOf(criterion))
+        val writes=(0..600).map {index->
+            val tool="write_project_file"
+            GoalLedgerEntry("write-${index/18}",index%18,HarnessStep(tool,
+                buildJsonObject {put("path",if(index==0)"report.txt" else "file-$index.txt")},
+                StepEvidence(tool,VerificationState.VERIFIED,"Verified",
+                    auditId="audit-$index",outcomeProof=if(index==0)goalOutcomeDigest(target)else goalDigest("proof-$index"))))
+        }
+        val archive=GoalObservationIndex.decode("")
+        val retained=checkNotNull(compactGoalLedger(writes,archive,work))
+        assertEquals(WorkSegments.STEP_BUDGET+1,retained.size)
+        assertEquals(writes.first(),retained.first())
+        assertTrue(archive.contains(checkNotNull(goalMilestoneKey(writes[1].step))))
+        assertEquals(writes.takeLast(WorkSegments.STEP_BUDGET),retained.drop(1))
+        assertTrue(writes.first() in goalLedgerForRenewedWindow(writes,goal=work))
+    }
+
     @Test fun windowToolBudgetCountsOnlyCallsAfterTheWindowStartedAndTheWindowCountIsBounded() {
         val history=(0 until 120).map {GoalLedgerEntry("past-${it/18}",it%18,step("past-$it"))}
         val windowed=segment().copy(consumedToolCalls=120,budgetWindow=3,budgetBaseToolCalls=120)

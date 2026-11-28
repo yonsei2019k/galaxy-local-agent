@@ -2,17 +2,31 @@ package com.user.localagent.scheduling
 
 import com.user.localagent.core.GoalWaitRecord
 import com.user.localagent.core.GoalWaitStopReason
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /** Atomic read/replace under a process-wide lock; the backing store encrypts the records. */
 internal class GoalWaitStore(private val load: () -> String?, private val save: (String) -> Unit) {
     private val codec = ListSerializer(GoalWaitRecord.serializer())
+    private val visibleRecovery = MutableStateFlow<List<GoalWaitRecord>>(emptyList())
+    val foregroundRecoveries = visibleRecovery.asStateFlow()
+
+    private fun publish(records:List<GoalWaitRecord>) {
+        visibleRecovery.value=records.filter {it.foregroundRetry&&!it.ordinaryBrowserAuth&&
+            it.observedEvent!=null&&it.stopReason==null&&it.resumedOnceFor!=it.id}
+    }
+
+    private fun write(records:List<GoalWaitRecord>) {
+        save(Json.encodeToString(codec,records))
+        publish(records)
+    }
 
     private fun read(): List<GoalWaitRecord> =
         load()?.let { Json.decodeFromString(codec, it) }.orEmpty()
 
-    fun all(): List<GoalWaitRecord> = synchronized(lock) { read() }
+    fun all(): List<GoalWaitRecord> = synchronized(lock) { read().also(::publish) }
 
     fun get(goalId: String): GoalWaitRecord? = all().singleOrNull { it.goalId == goalId }
     fun ownerStoppedParent(goalId:String,parentRunId:String,threadId:String,branchId:String):Boolean =
@@ -28,7 +42,7 @@ internal class GoalWaitStore(private val load: () -> String?, private val save: 
             current.parentRunId!=expected.parentRunId||current.resumedOnceFor==current.id)return null
         if(current.stopReason!=null)return current to current
         val stopping=current.copy(id=newId,stopReason=GoalWaitStopReason.OWNER_CANCELLED)
-        save(Json.encodeToString(codec,records.map {if(it==current)stopping else it}))
+        write(records.map {if(it==current)stopping else it})
         current to stopping
     }
 
@@ -37,14 +51,14 @@ internal class GoalWaitStore(private val load: () -> String?, private val save: 
         if (records.singleOrNull { it.goalId == record.goalId } != expected) return false
         val next = records.filterNot { it.goalId == record.goalId || it in reclaim } + record
         if(next.size>MAX_RECORDS)return false
-        save(Json.encodeToString(codec, next))
+        write(next)
         true
     }
 
     fun remove(expected: GoalWaitRecord): Boolean = synchronized(lock) {
         val records=read()
         if(records.singleOrNull{it.goalId==expected.goalId}!=expected)return false
-        save(Json.encodeToString(codec, records.filterNot{it.goalId==expected.goalId}))
+        write(records.filterNot{it.goalId==expected.goalId})
         true
     }
 

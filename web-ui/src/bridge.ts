@@ -88,6 +88,7 @@ export interface Task {
   choices?: ReplyChoice[]
   goalOwnerReply?: boolean
   canReopenLogin?: boolean
+  canResumeGoal?: boolean
   startedAt?: number
   finishedAt?: number
 }
@@ -202,7 +203,7 @@ type Intent =
   | { action: 'characterPickerShown'; payload: { epoch: number } }
   | { action: 'draft'; payload: { text: string } }
   | { action: 'reopenOwnerLogin'; payload: { runId: string } }
-  | { action: 'stopGoalWait'; payload: { runId: string } }
+  | { action: 'stopGoalWait' | 'resumeGoalWait'; payload: { runId: string } }
   | { action: 'copy' | 'messageFiles' | 'openPdfEmail' | 'messageMenu' | 'toggleAnswerSpeech'; payload: { messageId: string } }
   | { action: 'stayPhoto'; payload: { messageId: string; index: number; kind?: 'map' } }
   | { action: 'send'; payload: { text: string; submitToken: string } }
@@ -320,6 +321,7 @@ function task(value: unknown): value is Task {
   return record(value) && strings(value, 'id', 'phase', 'label', 'detail') &&
     typeof value.canCancel === 'boolean' && (value.messageId === undefined || typeof value.messageId === 'string') &&
     (value.canReopenLogin === undefined || typeof value.canReopenLogin === 'boolean') &&
+    (value.canResumeGoal === undefined || (value.canResumeGoal === true && value.phase === 'waiting_goal')) &&
     (value.startedAt === undefined || taskTime(value.startedAt)) &&
     (value.finishedAt === undefined || taskTime(value.finishedAt)) &&
     (value.evidence === undefined || list(value.evidence, evidence)) &&
@@ -463,6 +465,8 @@ export function postIntent(scope: Snapshot | null, intent: Intent): boolean {
       (intent.action === 'checkBookingHistory' && !card.hasBookingHistory) ||
       (intent.action === 'openBookingPayment' ? card.state !== 'ready' : card.state === 'checking')) return false
   }
+  if (intent.action === 'resumeGoalWait' && (scope?.busy ||
+    !scope?.tasks.some(task => task.id === intent.payload.runId && task.phase === 'waiting_goal' && task.canResumeGoal))) return false
   if (intent.action === 'reopenOwnerLogin' && (scope?.busy || scope?.websiteCard?.inputHeight ||
     !scope?.tasks.some(task => task.id === intent.payload.runId && task.canReopenLogin &&
       scope.messages.some(message => message.id === task.messageId && message.role === 'user')))) return false

@@ -123,7 +123,7 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
             }
             val history=nextSegment?.ledger?:collectGoalLedger(goal,sources,binding,access.scopeKey,answered?.id,renewBudget)
             val archive=GoalObservationIndex.decode("")
-            val priorLedger=if(nextSegment!=null)history else if(renewBudget)goalLedgerForRenewedWindow(history,archive) else compactGoalLedger(history,archive)
+            val priorLedger=if(nextSegment!=null)history else if(renewBudget)goalLedgerForRenewedWindow(history,archive,goal) else compactGoalLedger(history,archive,goal)
                 ?:throw GoalAutopilotPaused(GoalAutopilotPauseReason.TOOL_BUDGET)
             if(entryBudget!=null&&!renewBudget&&history.size-entryBudget.phaseStartCalls>=GoalSegmentBinding.PHASE_TOOL_CALLS)throw GoalAutopilotPaused(GoalAutopilotPauseReason.TOOL_BUDGET)
             val active=withContext(NonCancellable) {

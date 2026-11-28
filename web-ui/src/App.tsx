@@ -187,6 +187,7 @@ export default function App() {
           onFiles={messageId => request({ action: 'messageFiles', payload: { messageId } })}
           onStayPhoto={(messageId, index, kind) => request({ action: 'stayPhoto', payload: { messageId, index, ...(kind ? {kind} : {}) } })}
           onStopGoalWait={runId => request({ action: 'stopGoalWait', payload: { runId } })}
+          onResumeGoalWait={runId => request({ action: 'resumeGoalWait', payload: { runId } })}
           onSpeak={messageId => request({ action: 'toggleAnswerSpeech', payload: { messageId } })}
           onMessageMenu={messageId => request({ action: 'messageMenu', payload: { messageId } })}
           onNavigate={panel => sidebarRequest({action:'navigate',payload:{panel}})}

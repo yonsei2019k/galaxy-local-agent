@@ -24,6 +24,18 @@ class GoalWaitStoreTest {
         assertEquals(listOf(next),store().all())
     }
 
+    @Test fun foregroundRecoverySurvivesReloadAndDisappearsWhenConsumed() {
+        var data:String?=null
+        fun store()=GoalWaitStore({data},{data=it})
+        val waiting=first.copy(foregroundRetry=true,observedEvent=WakeEvent.CONDITIONS_UNMET)
+        assertTrue(store().replace(waiting,null))
+        val reopened=store()
+        assertEquals(listOf(waiting),reopened.all())
+        assertEquals(listOf(waiting),reopened.foregroundRecoveries.value)
+        assertTrue(reopened.replace(waiting.copy(resumedOnceFor=waiting.id),waiting))
+        assertTrue(reopened.foregroundRecoveries.value.isEmpty())
+    }
+
     @Test fun corruptArchivedDataCannotBeOverwrittenByANewWait() {
         val store = GoalWaitStore({ "broken" },{ fail("existing waits were overwritten") })
         assertThrows(IllegalArgumentException::class.java) { store.replace(first,null) }

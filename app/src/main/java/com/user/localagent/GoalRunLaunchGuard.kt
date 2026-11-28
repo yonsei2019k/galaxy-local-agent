@@ -299,7 +299,7 @@ internal fun goalSegmentDecision(parent:ChatRunRecord,goal:GoalDefinition,scopeK
     if(limit!=null&&!renew)return if(complete)GoalSegmentDecision.Complete else pause(limit)
     val nextStart=if(renew)maxOf(budget.startedAtMs,parent.finishedAt?:parent.updatedAt) else budget.startedAtMs
     if(renew&&nextStart>nowMs)return pause(GoalAutopilotPauseReason.INVALID_CHECKPOINT)
-    val retained=compactGoalLedger(ledger,archive)?:return pause(GoalAutopilotPauseReason.TOOL_BUDGET)
+    val retained=compactGoalLedger(ledger,archive,goal)?:return pause(GoalAutopilotPauseReason.TOOL_BUDGET)
     val archivedCalls=totalCalls-retained.size
     return GoalSegmentDecision.Continue(budget.copy(parentRunId=request.runId,parentCheckpointDigest=goalDigest(parent.contextJson),
         segmentIndex=Math.incrementExact(segment.segmentIndex),totalSegments=Math.incrementExact(segment.totalSegments),consumedToolCalls=totalCalls,

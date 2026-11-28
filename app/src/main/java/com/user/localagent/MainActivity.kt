@@ -512,6 +512,7 @@ class MainActivity : ComponentActivity() {
         val roomGoal by chat.goalState.collectAsState()
         val composerReady by chat.selectionReady.collectAsState()
         val roomActivities by chat.workActivities.collectAsState()
+        val foregroundGoalRecoveries by app.goalWaits.store.foregroundRecoveries.collectAsState()
         var queueOpen by rememberSaveable{mutableStateOf(false)}
         var goalEditorThreadId by rememberSaveable{mutableStateOf<String?>(null)}
         LaunchedEffect(selectedThreadId){if(goalEditorThreadId!=selectedThreadId)goalEditorThreadId=null}
@@ -733,9 +734,12 @@ class MainActivity : ComponentActivity() {
                         activitiesByRun.values.filter{it.status !in setOf("queued","running","waiting_approval")&&activeExecutions.none{run->run.runId==it.runId}}
                             .sortedBy{it.updatedAt}.takeLast(12).forEach{activity->add(buildJsonObject{
                                 val latestQuestion=activity.waitingForReply&&runForRoom==null&&messages.lastOrNull()?.id==activity.assistantMessageId
+                                val foregroundRecovery=foregroundGoalRecoveries.any {
+                                    it.parentRunId==activity.runId&&it.threadId==composerThreadId&&it.branchId==currentBranchId
+                                }
                                 val phase=when{
                                     latestQuestion->"waiting_input"
-                                    activity.waitingForGoal->"waiting_goal"
+                                    activity.waitingForGoal||foregroundRecovery->"waiting_goal"
                                     activity.waitingForReply->"clarification_record"
                                     else->activity.status
                                 }
@@ -750,7 +754,14 @@ class MainActivity : ComponentActivity() {
                                     when(phase){"waiting_input"->"답변을 기다리고 있어요";"waiting_goal"->"조건이 되면 이어서 진행";"clarification_record"->"추가 질문";"completed"->"응답 종료";"paused"->"확인 후 이어가기";"cancelled"->"중단됨";"failed"->"실행 실패";else->"실행 종료"})
                                 activity.startedAt.takeIf{it>0}?.let{put("startedAt",it)}
                                 if(phase!="waiting_goal")activity.finishedAt?.takeIf{it>0}?.let{put("finishedAt",it)}
-                                put("detail",if(latestQuestion)"답 기다리는 중" else if(activity.waitingForGoal)visibleActivityText(activity.goalWaitDetail) else "");put("canCancel",activity.waitingForGoal)
+                                put("detail",when {
+                                    latestQuestion->"답 기다리는 중"
+                                    activity.waitingForGoal->visibleActivityText(activity.goalWaitDetail)
+                                    foregroundRecovery->"지금 이어가기 가능"
+                                    else->""
+                                })
+                                put("canCancel",activity.waitingForGoal||foregroundRecovery)
+                                if(phase=="waiting_goal"&&foregroundRecovery&&runForRoom==null)put("canResumeGoal",true)
                                 put("evidence",buildJsonArray{publicActivityWindow(activity.events).forEach{event->add(buildJsonObject{
                                     put("id",event.id);put("label",visibleActivityText(event.label));put("detail",visibleActivityText(event.detail))
                                     event.at.takeIf{it>0}?.let{put("at",it)}
@@ -852,10 +863,19 @@ class MainActivity : ComponentActivity() {
                                 }
                                 composerEpoch++
                             }
+                            "resumeGoalWait"->{
+                                val runId=payload.getValue("runId").jsonPrimitive.content
+                                if(runForRoom==null&&foregroundGoalRecoveries.any {
+                                    it.parentRunId==runId&&it.threadId==composerThreadId&&it.branchId==currentBranchId
+                                })this@MainActivity.lifecycleScope.launch {
+                                    app.goalWaits.resumeVisibleGoalWait(command.threadId,runId,command.branchId)
+                                }
+                            }
                             "stopGoalWait"->{
                                 val runId=payload.getValue("runId").jsonPrimitive.content
-                                if(roomActivities.values.any { it.runId==runId&&it.threadId==composerThreadId&&it.waitingForGoal })
-                                    this@MainActivity.lifecycleScope.launch { chat.cancelParkedGoal(composerThreadId,runId,currentBranchId) }
+                                if(roomActivities.values.any { it.runId==runId&&it.threadId==composerThreadId&&it.waitingForGoal }||
+                                    foregroundGoalRecoveries.any {it.parentRunId==runId&&it.threadId==composerThreadId&&it.branchId==currentBranchId})
+                                    this@MainActivity.lifecycleScope.launch { chat.cancelParkedGoal(command.threadId,runId,command.branchId) }
                             }
                             "stop","steer"->{
                                 val id=payload.getValue("runId").jsonPrimitive.content
