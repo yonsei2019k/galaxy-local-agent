@@ -121,9 +121,9 @@
       "title": "테스트·완료 검증",
       "description": "변경과 주장에 맞는 검증을 고르고 실제 증거에 맞춰 상태를 보고합니다.",
       "category": "development",
-      "version": "1",
+      "version": "2",
       "asset": "skills/test-verification/SKILL.md",
-      "sha256": "8df1fdad7db8b39b49f510b81f40d5bfd7ed250757a582f04bef89a628db37d0",
+      "sha256": "b61d67406fe02bd7c67730d98f9c0b653f2a39a1d46f4c15e3214cd5e8cab173",
       "tools": [
         "read_project_file",
         "list_project_files"
@@ -693,7 +693,7 @@
       "title": "장기 업무 이어가기",
       "description": "중단된 업무를 마지막 확인 지점에서 복구하고, 대기 조건과 완료 근거를 관리합니다.",
       "category": "planning",
-      "version": "1",
+      "version": "2",
       "asset": "skills/task-continuity/SKILL.md",
       "tools": [
         "get_goal",
@@ -710,16 +710,16 @@
         "기존 목표의 작업 범위와 승인 조건이 적용됩니다.",
         "재개 예약은 실제 완료 근거와 구분합니다."
       ],
-      "sha256": "81dac5ac6aba0055fe9aec4f872ec8eb75e8c91dd6d724a2c785abf9b43e5d91"
+      "sha256": "b4eb7cdb0c266a4eaa46285fe1901939d76094428d7e159ae889c30b3155ff67"
     },
     {
       "id": "task-reporting",
       "title": "장기 업무 상세 보고",
       "description": "업무 중에 확인 결과와 다음 행동을 알리고, 최종 결과를 근거와 산출물별로 정리합니다.",
       "category": "planning",
-      "version": "1",
+      "version": "2",
       "asset": "skills/task-reporting/SKILL.md",
-      "sha256": "ed027a72315dfd886ca19eae17efcbf15c285c263d1386e380f7f75e6f29755e",
+      "sha256": "46a2942c579fb1af3ab732eaeb22e3eb4ab69a57c30546d6445cfff58f4491c9",
       "tools": [
         "get_goal",
         "read_goal_progress",
