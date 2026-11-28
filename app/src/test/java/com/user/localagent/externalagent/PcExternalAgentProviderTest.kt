@@ -177,8 +177,15 @@ class PcExternalAgentProviderTest {
         // Malformed persona text is rejected on the phone before any upload.
         val launches=wire.calls.count{it.first.endsWith("/launch")}
         assertTrue(runCatching{client.launchProvider(request,officePersona="bad\u0000text")}.isFailure)
-        assertTrue(runCatching{client.launchProvider(request,officePersona="x".repeat(6001))}.isFailure)
         assertEquals(launches,wire.calls.count{it.first.endsWith("/launch")})
+        // A longer optional persona still carries a normal, unchanged request.
+        var starts=0
+        val result=client.launchProvider(request,officePersona="x".repeat(6001),onLaunchRequest={starts++})
+        assertNotNull(result["state"])
+        assertEquals(1,starts)
+        assertEquals(launches+1,wire.calls.count{it.first.endsWith("/launch")})
+        assertFalse(wire.calls.last().second!!.containsKey("officePersona"))
+        assertEquals(request,wire.calls.last().second!!.getValue("ownerRequest").jsonPrimitive.content)
     }
     @Test fun contextIsNegotiatedWithoutChangingTheCurrentOwnerRequest()=runBlocking {
         val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)

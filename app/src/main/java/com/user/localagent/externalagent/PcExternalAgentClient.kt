@@ -149,14 +149,16 @@ class PcExternalAgentClient(
      */
     private suspend fun supportedOfficePersona(persona:String?):String? {
         if(persona.isNullOrBlank())return null
-        require(persona==persona.trim()&&persona.length<=6000&&persona.none{it.isISOControl()&&it!='\n'}){"INVALID_OFFICE_PERSONA"}
+        require(persona==persona.trim()&&persona.none{it.isISOControl()&&it!='\n'}){"INVALID_OFFICE_PERSONA"}
+        // Optional guidance exceeding the hard wire limit is omitted as a whole.
+        if(persona.length>6000)return null
         val support=try{call("GET","/persona-capabilities")}catch(cancel:kotlinx.coroutines.CancellationException){throw cancel}catch(_:Exception){return null}
         val versions=support["officePersonaVersions"]?.let{runCatching{it.jsonArray}.getOrNull()}?:return null
         val max=support["maxOfficePersonaChars"]?.jsonPrimitive?.intOrNull?:return null
         return persona.takeIf{versions.any{it.jsonPrimitive.intOrNull==1}&&persona.length<=max}
     }
     suspend fun launchProvider(ownerRequest:String,conversationContext:JsonObject?=null,provider:String="codex",beforeLaunch:suspend ()->Unit={},
-        officePersona:String?=null):JsonObject {
+        officePersona:String?=null,onLaunchRequest:()->Unit={}):JsonObject {
         require(captured.allowExternalAgent&&ownerRequest.isNotBlank()&&ownerRequest.toByteArray(Charsets.UTF_8).size<=65_536&&
             ExternalAgentContract.sha(ownerRequest)==captured.requestDigest){"BRIDGE_OWNER_REQUEST_CHANGED"}
         if(!captured.allowCloudPersonalData){
@@ -186,6 +188,7 @@ class PcExternalAgentClient(
         repeat(3){attempt->
             beforeLaunch()
             try {
+                onLaunchRequest()
                 return provider(call("POST","/launch",request))
             }catch(error:PcAgentProviderBusy){
                 if(attempt==2)throw error

@@ -82,6 +82,14 @@ class PcExternalAgentClientTest {
         }
         override fun cancelNetwork(){}
     }
+    @Test fun launchRejectionsUseOnlyKnownCodesOrHttpStatus() {
+        assertEquals("PROVIDER_NOT_STARTED",PcAgentBridgeTransport.rejectionCode(404,
+            """{"error":"PROVIDER_NOT_STARTED"}""".toByteArray()))
+        assertEquals("PC_BRIDGE_HTTP_400",PcAgentBridgeTransport.rejectionCode(400,
+            """{"error":"private detail from server"}""".toByteArray()))
+        assertEquals("PC_BRIDGE_HTTP_503",PcAgentBridgeTransport.rejectionCode(503,ByteArray(129)))
+    }
+
     @Test fun retriesAReadTimeoutOnceWithoutReplayingAClaim()=runBlocking {
         val wire=Wire()
         val retries=mutableListOf<Pair<String,Int>>()

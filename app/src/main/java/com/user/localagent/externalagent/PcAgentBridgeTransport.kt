@@ -5,16 +5,20 @@ import com.user.localagent.compute.PcComputeSettings
 import com.user.localagent.compute.PcConnection
 import com.user.localagent.compute.PcTransport
 import com.user.localagent.compute.PcUnavailable
+import java.io.IOException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 internal class PcAgentBridgeTimeout(val stageCode:String,cause:SocketTimeoutException):
     java.io.IOException("PC 연결 응답 시간 초과 ($stageCode)",cause)
 
 internal class PcAgentProviderBusy:PcUnavailable("PC가 다른 요청을 정리하고 있습니다. 잠시 뒤 다시 시도해 주세요.")
+
+internal class PcAgentBridgeRejected(val code:String):PcUnavailable("PC가 요청을 받지 못했습니다.")
 
 /** Injection seam for source-only tests; it conveys raw JSON so duplicate keys stay detectable. */
 interface AgentBridgeTransport {
@@ -28,6 +32,20 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
 ):AgentBridgeTransport {
     companion object {
         const val PHONE_CAPABILITY_HEADER="X-ZipHap-Phone-Capability"
+        private val rejectionCodes=setOf("PROVIDER_NOT_STARTED","PROVIDER_NOT_CONFIGURED",
+            "PROVIDER_CONTEXT_UNSUPPORTED","PROVIDER_UNKNOWN","PROVIDER_BUSY","PROVIDER_REQUEST_CHANGED",
+            "PROVIDER_CONTEXT_CHANGED","PROVIDER_CHANGED","INVALID_OFFICE_PERSONA","INVALID_CONVERSATION_CONTEXT",
+            "SESSION_NOT_ACTIVE","SESSION_NOT_FOUND","PHONE_CONTROL_ONLY")
+
+        internal fun rejectionCode(status:Int,payload:ByteArray?):String {
+            val body=payload?.takeIf { it.size<=128 }?.let {
+                runCatching {ExternalAgentContract.parseObject(it.toString(Charsets.UTF_8))}.getOrNull()
+            }
+            val code=(body?.get("error") as? JsonPrimitive)?.takeIf {it.isString}?.content
+            return code?.takeIf {it in rejectionCodes&&body?.keys==setOf("error")}
+                ?:"PC_BRIDGE_HTTP_"+status
+        }
+
         internal fun acceptsPath(path:String)=path.matches(Regex("/v1/agent/sessions(?:/[a-f0-9-]{36}(?:/(?:claim|result|cancel|close|plan-ack|launch|provider|provider-cancel|evidence|context-capabilities|persona-capabilities))?)?"))
         internal fun timeoutStage(path:String,method:String):String {
             val operation=when {
@@ -70,22 +88,22 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
                     it.write(bytes)
                 }
                 val status=connection.responseCode
-                if(status==409&&path.endsWith("/launch")){
-                    val payload=connection.errorStream?.buffered()?.use{stream->
-                        val bytes=ByteArray(129)
-                        var size=0
-                        while(size<bytes.size){
-                            val count=stream.read(bytes,size,bytes.size-size)
-                            if(count<=0)break
-                            size+=count
+                if(status !in 200..299&&(path.endsWith("/launch")||path.endsWith("/provider"))){
+                    val payload=try {
+                        connection.errorStream?.use {stream->
+                            val buffer=ByteArray(129)
+                            var size=0
+                            while(size<buffer.size){
+                                val count=stream.read(buffer,size,buffer.size-size)
+                                if(count<=0)break
+                                size+=count
+                            }
+                            buffer.copyOf(size)
                         }
-                        bytes.copyOf(size)
-                    }
-                    if(payload!=null&&payload.size<=128&&
-                        runCatching{ExternalAgentContract.parseObject(payload.toString(Charsets.UTF_8))==
-                            JsonObject(mapOf("error" to kotlinx.serialization.json.JsonPrimitive("PROVIDER_BUSY")))}.getOrDefault(false)){
-                        throw PcAgentProviderBusy()
-                    }
+                    }catch(_:IOException){null}
+                    val code=rejectionCode(status,payload)
+                    if(status==409&&path.endsWith("/launch")&&code=="PROVIDER_BUSY")throw PcAgentProviderBusy()
+                    throw PcAgentBridgeRejected(code)
                 }
                 if(status !in 200..299)throw PcUnavailable("외부 에이전트 세션이 만료되었거나 현재 요청과 맞지 않습니다.")
                 val raw=transport.read(connection,ExternalAgentContract.MAX_WIRE_BYTES)

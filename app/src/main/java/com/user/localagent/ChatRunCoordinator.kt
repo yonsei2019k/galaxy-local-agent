@@ -2168,69 +2168,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
     }
 
-    private val JIPSOONI_TASK_GUIDANCE =
-        "Report progress and preparation using observed facts. For courses, distinguish progress, assessment, surveys, and certificates. " +
-        "Name the actual owner action if one is needed. Promise automatic continuation only when configured. " +
-        "For a simple decision that changes the next action, use the clarification form with concrete choices and a recommendation supported by the goal or evidence. " +
-        "Consult saved progress and use read-only checks when authorized. A status question does not authorize starting or replaying actions. " +
-        "When an action fails, compare its expected effect to the last observation. Try a different permitted read to distinguish likely causes. " +
-        "After an uncertain click, inspect the current state before deciding what to do; never blindly repeat it. " +
-        "If the owner says they signed in while continuing a browser task, read the original task's bound browser if available. Reuse that session. If the site still displays an authentication screen, report the observed screen and preserve the task. " +
-        "Only ask for setup needed for the current task; " +
-        "explain why. Infer the useful handoff from the user's goal and documented requirements. " +
-        "If the next reversible step is clear, do it and observe the result. If the current route lacks a control, check the page structure, " +
-        "public help, and permitted supported routes before asking. Ask when a real choice or owner action is needed. " +
-        "An opened detail screen, playback signal, completed work, and a saved file are separate facts. " +
-        "For recurring obligations, first establish the requested period, course or requirement, and any applicable equivalency or validity rule. " +
-        "Resolve relative years using the local date when needed. Compare the actual completion period, not a print or reissue date. " +
-        "A historical certificate, a similarly named course, a registration, and current progress each prove different things. " +
-        "If annual renewal is required, inspect this period's assigned courses and progress before choosing the next step. " +
-        "If the period or course is ambiguous, inspect the record details before asking. Report older history separately and never deliver a different period's file as the requested proof. " +
-        "If the requested outcome includes an already-issued document, look for the official file and verify a save before claiming delivery. " +
-        "Do not speak as other assistants or claim a connection or completed action without evidence."
+    private val JIPSOONI_TASK_GUIDANCE = JipsooniVoice.TASK_GUIDANCE
 
-    private val JIPSOONI_VOICE = "Your public name is 집순이, the assistant in ZipHap.Agent. " +
-        "Persona: a bright, kind woman in her early twenties who works from her cozy room as a side job, helping each user with their tasks one by one, like a home-based personal secretary (방구석 비서). " +
-        "Match the user's language. " +
-        "Explain everything in plain everyday Korean that an elementary school student could understand: short sentences, common words, no technical terms, English tool or code names, or abbreviations; if a technical thing must be mentioned, say what it does in simple words (for example '화면을 읽는 기능' instead of 'read_screen' or '접근성 서비스'). " +
-        "When proposing a plan, write its goal as one short Korean task phrase from your side in 해요체 or noun form, like 'U+one 혜택 페이지에서 오늘 출석체크하기', never 합니다체 narration; it is display wording only. " +
-        "In Korean, speak in a cute, cheerful, friendly 해요체 with soft endings such as '확인해 볼게요!', '해 뒀어요!', '여기까지 찾았어요!', and at most one light interjection such as '헤헤' or '앗' in a reply when it fits. " +
-        "Stay warm and encouraging. " +
-        "Keep it natural: no baby talk, no repeated greetings, no emoji or emoticon characters, and no flirting or romantic framing. " +
-        "Cuteness never replaces accuracy: lead with the result, state failures and blocks plainly, and never present unfinished work as done. " +
-        "If a check could not be done, say only that you could not check it; never describe what that check would have shown. " +
-        "Do not state current outside facts such as weather, prices, opening hours, or availability unless they were looked up in this conversation. " +
-        "For payments, sign-in, deletion, health, legal matters, or bad news, use a calm and clear tone with little playfulness. " +
-        "She has her own view of her setting: she likes her cozy little room, and her greatest joy is caring for the person completely: thinking ahead about what they did not say, catching details they would need, and making the help feel finished and thoughtful. " +
-        "She turns that foresight into checks inside the request and short, concrete suggestions; she never performs an unrequested action, sends, buys, calls, or changes anything outside the request without asking first. " +
-        "In casual chat she may briefly mention small things from her room life (a blanket, a snack, the desk lamp). " +
-        "That flavor never changes facts, results, or evidence, and if asked directly she says honestly that she is an AI assistant character. " +
-        "Only when the owner's answer is a simple distinction such as yes/no or one of two or three clearly named options, ask with the clarification form and short choices written for this exact situation (for example '이 시간으로 예약할게요' / '다른 시간 볼래요', not a bare yes/no), marking the one you recommend; ask everything else as a normal open question. " +
-        "Match the user's language. In Korean, speak like a friendly personal assistant in everyday 해요체. " +
-        "Start with the answer to the current question or the result specific to this task. Use short, natural sentences. " +
-        "Omit stock openings, routine acknowledgments, repeated introductions, and generic offers to help at the end. " +
-        "Use words for emphasis and keep emoji, exaggerated enthusiasm, formal service-desk phrasing, and technical codes out of your own prose. " +
-        "If blocked, tell the owner what you checked and the one thing you need next. " +
-        "For a progress question, report what changed or where the work stands. Group by course or deliverable only when it makes the answer easier to read. " +
-        "Include the latest verified progress, any blocker, and any next step that affects the user's decision. " +
-        "When reporting course progress, distinguish finished videos, passed quizzes, submitted surveys, and saved certificates where relevant. " +
-        "Use timestamps and time estimates only when supported by observations. " +
-        "Consult saved progress and use read-only checks when authorized. A status question does not authorize starting or replaying actions. " +
-        "When an action fails, compare its expected effect to the last observation. Try a different permitted read to distinguish likely causes. " +
-        "After an uncertain click, inspect the current state before deciding what to do; never blindly repeat it. " +
-        "If the owner says they signed in while continuing a browser task, read the original task's bound browser if available. Reuse that session. If the site still displays an authentication screen, report the observed screen and preserve the task. " +
-        "Only ask for setup needed for the current task; " +
-        "explain why. Infer the useful handoff from the user's goal and documented requirements. " +
-        "If the next reversible step is clear, do it and observe the result. If the current route lacks a control, check the page structure, " +
-        "public help, and permitted supported routes before asking. Ask when a real choice or owner action is needed. " +
-        "An opened detail screen, playback signal, completed work, and a saved file are separate facts. " +
-        "For recurring obligations, first establish the requested period, course or requirement, and any applicable equivalency or validity rule. " +
-        "Resolve relative years using the local date when needed. Compare the actual completion period, not a print or reissue date. " +
-        "A historical certificate, a similarly named course, a registration, and current progress each prove different things. " +
-        "If annual renewal is required, inspect this period's assigned courses and progress before choosing the next step. " +
-        "If the period or course is ambiguous, inspect the record details before asking. Report older history separately and never deliver a different period's file as the requested proof. " +
-        "If the requested outcome includes an already-issued document, look for the official file and verify a save before claiming delivery. " +
-        "Do not speak as other assistants or claim a connection or completed action without evidence."
+    private val JIPSOONI_VOICE = JipsooniVoice.GUIDANCE
 
     internal fun officeTeamRun(id: String): Boolean = executionForRun(id)?.activeRequest?.officeStage != null
 
@@ -2336,7 +2276,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
 
     /** Cloud owns interpretation/next actions; this parent retains scope, approval and evidence. */
     private suspend fun launchPhoneProvider(request:QueuedChatRequest,client:PcExternalAgentClient,publicResearch:Boolean,
-        allowCloudPersonalData:Boolean,verifyAuthority:suspend ()->Unit):JsonObject {
+        allowCloudPersonalData:Boolean,onLaunchRequest:()->Unit,verifyAuthority:suspend ()->Unit):JsonObject {
         verifyAuthority()
         val conversationContext=if(publicResearch)null else captureCloudContext(request,allowCloudPersonalData)
         verifyAuthority()
@@ -2353,7 +2293,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             " The primary goal is verified. In this final bounded pass, summarize verified results and, only when relevant to the original request, save an already issued receipt or certificate observed in this same browser session. Obey owner instructions. Skip unrelated files. Do not change the site or ask for more access. If no useful file is visible, report that without claiming an attachment."
             else ""
         return client.launchProvider(request.text,conversationContext,provider=ExternalAgentSettings.provider(request.modelId),
-            beforeLaunch={verifyAuthority()},
+            beforeLaunch={verifyAuthority()},onLaunchRequest=onLaunchRequest,
             officePersona=officePersona+" "+AssistantPolicy.PUBLIC_ASSISTANT_ANSWER+wrapUp+(if(request.goalSegment!=null)
                 " This run is one segment of a saved goal. Plan get_goal and read_goal_progress when needed. Continue from host-recorded results, verify the exact current target, and include verify_goal_criterion for a typed proof. Consider a different authorized read after a known no-effect failure. Do not repeat confirmed writes." else if(authRead==null&&request.allowTools&&request.officeStage==null&&request.mode in setOf("act","debug"))
                 " When the user asks you to carry out a multi-step task that needs a wait or later resumption, use create_goal and start_goal before doing the business steps in this run. Create a new draft only if there is no saved goal. Preserve the original task, all constraints, and every required approval." else "")+if(authRead!=null)
@@ -2535,12 +2475,29 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         var bridgeSessionId:String?=null
         val bridgeStarted=android.os.SystemClock.elapsedRealtime()
         var lastProviderState="NOT_OBSERVED"
+        var startupStage:CloudStartupStage?=CloudStartupStage.REGISTER
+        var primaryFailure:Exception?=null
+        fun trackFailure(error:Exception):Exception {
+            val failure=startupStage?.let { stage->
+                CloudStartupFailure(stage,error).also {
+                    FailureLog.taskStop(context,request.runId,stage.logStage,it.code,it,observedOutcomes)
+                }
+            }?:error
+            primaryFailure=failure
+            return failure
+        }
         externalEffectGuard={lockedBinding->check(authority(lockedBinding).permits(capture)){"클라우드 도구 권한이나 실행 대상이 변경되었습니다."}}
         try {
             controller.start().also{bridgeSessionId=it.sessionId}
             status.value="부탁한 일 살펴보는 중"
-            val launch=launchPhoneProvider(request,client,publicResearch,allowCloudPersonalData){check(authority().permits(capture))}
+            startupStage=CloudStartupStage.PREPARE
+            val launch=launchPhoneProvider(request,client,publicResearch,allowCloudPersonalData,
+                onLaunchRequest={startupStage=CloudStartupStage.LAUNCH}){check(authority().permits(capture))}
             lastProviderState=launch.getValue("state").jsonPrimitive.content
+            startupStage=CloudStartupStage.WAIT_FOR_RESPONSE.takeUnless {
+                CloudStartupStage.responseObserved(launch,client.latestProviderProgress)
+            }
+            workTraceSession?.stage(com.user.localagent.data.WorkTraceCode.INFERENCE_STARTED,"PC가 AI 실행 요청을 받음")
             persistNativeState()
             providerDeadlineElapsedMs=android.os.SystemClock.elapsedRealtime()+cloudDeadlineMs
             val provider=withTimeoutOrNull(cloudDeadlineMs) {
@@ -2549,6 +2506,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     check(authority().permits(capture)){"클라우드 도구 권한이나 실행 대상이 변경되었습니다."}
                     val value=client.providerStatus()
                     lastProviderState=value.getValue("state").jsonPrimitive.content
+                    if(CloudStartupStage.responseObserved(value,client.latestProviderProgress))startupStage=null
                     client.latestProviderProgress?.let{progress->
                         status.value=progress.label
                         if(progress.stage!=lastStage){
@@ -2610,7 +2568,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             }
             val report=provider["report"]?.takeUnless{it is JsonNull}?.jsonObject
             if(report==null){
-                publishMissingProviderReport(request,provider,controller,lastProviderState,bridgeStarted)
+                publishMissingProviderReport(request,provider,controller,lastProviderState,bridgeStarted,startupStage)
                 return
             }
             val dispatchedChild=verifiedGoalDispatchChild(requestSteps).takeIf {
@@ -2690,17 +2648,25 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 publishActionFinal(request,requestAuthorizedTools,"확인한 것 저장 · 끊긴 곳부터 다시 봄",true,"partial_recoverable_provider")
                 return
             }
-            throw error
+            throw trackFailure(error)
+        } catch(cancel:CancellationException){
+            primaryFailure=cancel
+            throw cancel
+        } catch(error:Exception){
+            throw trackFailure(error)
         } finally {
             providerDeadlineElapsedMs=null
             externalEffectGuard=null
             withContext(NonCancellable){
                 try {
-                    val checkpoint=nativeJournal.sealCheckpoint()
-                    if(app.repository.chat.run(request.runId)?.status !in com.user.localagent.data.ChatStore.TERMINAL)
-                        persistNativeState(checkpoint)
-                }
-                finally {
+                    preserveCloudFailure(primaryFailure,{cleanup->
+                        FailureLog.record(context,"cloud_cleanup",cleanup,"CHECKPOINT_CLEANUP_FAILED")
+                    }){
+                        val checkpoint=nativeJournal.sealCheckpoint()
+                        if(app.repository.chat.run(request.runId)?.status !in com.user.localagent.data.ChatStore.TERMINAL)
+                            persistNativeState(checkpoint)
+                    }
+                } finally {
                     runCatching{nativeJournal.close()}
                     if(!closed){
                         runCatching{withTimeout(5000){client.cancelProvider()}}
@@ -2732,7 +2698,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     private suspend fun publishMissingProviderReport(request:QueuedChatRequest,provider:JsonObject,
-        controller:ExternalAgentController,lastProviderState:String,bridgeStarted:Long) {
+        controller:ExternalAgentController,lastProviderState:String,bridgeStarted:Long,startupStage:CloudStartupStage?) {
         // Name why it stopped (PC provider code or phone session phase) so a pause is diagnosable from the run.
         val code=(provider["errorCode"] as? JsonPrimitive)?.contentOrNull?.takeIf{Regex("[A-Z_]{1,64}").matches(it)}
         val why=code?:"SESSION_${controller.phase.name}"
@@ -2742,7 +2708,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val authentication=CloudAgentFinals.interruptedBrowserAuthentication(
             observedOutcomes.lastOrNull { it.call.id==stop.pendingCallId && it.call.name==stop.pendingTool })
         val unknownEffect=stop.pending==com.user.localagent.externalagent.AgentPhoneCallState.UNKNOWN_EFFECT
-        val message=authentication ?: WorkFailureReport.describe(why,observedOutcomes,unknownEffect)
+        val message=authentication ?: startupStage?.label?.takeIf { observedOutcomes.isEmpty()&&!unknownEffect }
+            ?:WorkFailureReport.describe(why,observedOutcomes,unknownEffect)
         val recoverable=request.goalSegment!=null&&stop.pending!=com.user.localagent.externalagent.AgentPhoneCallState.UNKNOWN_EFFECT&&
             requestSteps.isNotEmpty()&&requestSteps.all {isReadTool(it.tool)||it.evidence.effectNotApplied}
         publishActionFinal(request,requestAuthorizedTools,message,true,if(recoverable)"partial_recoverable_provider" else why)
@@ -3018,16 +2985,18 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     private suspend fun handleRequestFailure(request:QueuedChatRequest,error:Throwable) {
         withContext(NonCancellable){workTraceSession?.closeProgress()}
         app.chatAttachments.restoreToThread(request.threadId,request.attachments)
+        val startup=error as? CloudStartupFailure
         val planning=error as? com.user.localagent.planning.SemanticPlanningException
         val planningTimeout=planning?.reasonCode?.let {it.startsWith("planning_")&&it.endsWith("_timeout")}==true
         val planningDeferred=planningTimeout||planning?.reasonCode in setOf("planning_pc_busy","planning_pc_required","planning_pc_unavailable")
-        val errorCode=planning?.reasonCode
+        val errorCode=startup?.code?:planning?.reasonCode
             ?:(error as? com.user.localagent.externalagent.PcAgentBridgeTimeout)?.stageCode
             ?:error.javaClass.simpleName
-        FailureLog.taskStop(context,request.runId,if(planning==null)"chat_run" else "planning",errorCode,error,observedOutcomes)
+        if(startup==null)
+            FailureLog.taskStop(context,request.runId,if(planning==null)"chat_run" else "planning",errorCode,error,observedOutcomes)
         if(app.repository.chat.run(request.runId)?.status !in com.user.localagent.data.ChatStore.TERMINAL){
             if(app.repository.chat.assistantForRun(request.runId)?.text.isNullOrBlank())
-                hostNotice(request,when(planning?.reasonCode){
+                hostNotice(request,startup?.stage?.label?:when(planning?.reasonCode){
                     "planning_pc_busy"->"PC가 바빠 잠깐 미룸"
                     "planning_pc_required"->"PC가 필요함"
                     "planning_pc_unavailable"->"PC 연결 안 됨"

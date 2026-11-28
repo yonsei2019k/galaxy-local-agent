@@ -4,7 +4,7 @@
   python -X utf8 scripts/voice-eval/run_eval.py --answers a.jsonl    # score answers you already have
   python -X utf8 scripts/voice-eval/run_eval.py --compare .local/voice-eval/<older run>
 
-The system text is extracted from JIPSOONI_VOICE in ChatRunCoordinator.kt at run time, so the
+The system text is extracted from the shared JipsooniVoice guidance at run time, so the
 eval follows the source. Scenarios are synthetic: no owner data is sent anywhere.
 """
 import argparse, concurrent.futures as cf, json, os, re, shutil, statistics, subprocess, sys, tempfile, time
@@ -13,7 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-COORD = ROOT / "app/src/main/java/com/user/localagent/ChatRunCoordinator.kt"
+VOICE = ROOT / "app/src/main/java/com/user/localagent/JipsooniVoice.kt"
 
 FIXED_PHRASES = ["잠시만 기다려", "좋아요, 이렇게", "좋아요, ", "확인해 드릴게요", "정리해 드릴게요", "도움이 필요하시면",
                  "언제든지", "궁금한 점", "더 필요한 것", "진행하겠습니다", "안내합니다", "안내해 드리겠습니다",
@@ -30,16 +30,18 @@ OPEN_WORDS = 2
 
 
 def extract_voice() -> str:
-    lines = COORD.read_text(encoding="utf-8").split("\n")
-    start = next(i for i, l in enumerate(lines) if "val JIPSOONI_VOICE" in l)
-    parts, i = [], start
+    lines = VOICE.read_text(encoding="utf-8").splitlines()
+    i = next(i for i, line in enumerate(lines) if "const val GUIDANCE =" in line) + 1
+    parts = []
     while True:
-        for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', lines[i].split("=", 1)[-1] if i == start else lines[i]):
+        for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', lines[i]):
             parts.append(m.group(1))
         if not lines[i].rstrip().endswith("+"):
             break
         i += 1
     text = "".join(parts)
+    if not text:
+        raise ValueError("Jipsooni voice guidance is empty")
     return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m.group(1), m.group(1)), text)
 
 

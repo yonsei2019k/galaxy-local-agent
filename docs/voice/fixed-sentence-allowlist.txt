@@ -24,7 +24,6 @@ app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	이미 한 일이 �
 app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	클라우드로 할 허락이 없거나 아직 못 하는 조건	상태 카드 필드(RunNotice 사유·설정 경로): 카드의 굵은 이름표와 회색 줄로만 보이고 채팅 글로 저장되지 않음
 app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	휴대폰 설정에서 이 앱의 백그라운드 사용 허용 확인	상태 카드 필드(RunNotice 사유·설정 경로): 카드의 굵은 이름표와 회색 줄로만 보이고 채팅 글로 저장되지 않음
 app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	로그인한 페이지를 볼 브라우저가 꺼져 있음	상태 카드 필드(RunNotice 사유·설정 경로): 카드의 굵은 이름표와 회색 줄로만 보이고 채팅 글로 저장되지 않음
-app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	목표 시작은 이미 확인함 · 다음 일은 목표 차례에서	모델에게 주는 도구 결과·실행 기록 라벨(ToolResult/StepEvidence/감사 기록): 채팅 글로 게시되지 않음
 app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	로그인한 브라우저에서 이어갈 페이지 보는 중	앱 상태 줄·토스트(status/Toast/loginNotice): 채팅 메시지가 아님
 app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	화면이 바뀌어 허락받은 동작을 안 함	상태 카드 필드(RunNotice 사유·설정 경로): 카드의 굵은 이름표와 회색 줄로만 보이고 채팅 글로 저장되지 않음
 app/src/main/java/com/user/localagent/ChatRunCoordinator.kt	확인한 것 저장 · 남은 단계부터 이어감	상태 카드 필드(RunNotice 사유·설정 경로): 카드의 굵은 이름표와 회색 줄로만 보이고 채팅 글로 저장되지 않음
