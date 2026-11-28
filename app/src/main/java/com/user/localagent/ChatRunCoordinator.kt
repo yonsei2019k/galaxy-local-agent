@@ -3094,7 +3094,17 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             (pcAuthOrigin?.let { mapOf(BrowserAuthContinuation.PC_LOGIN_ORIGIN_KEY to JsonPrimitive(it)) }.orEmpty())+
             (pcAuthTask?.let {mapOf(BrowserAuthContinuation.PC_LOGIN_TASK_PAGE_KEY to JsonPrimitive(it))}.orEmpty())
         val report=ChatExecutionReport.checkpoint(request,original,observedOutcomes.lastOrNull(),requestSteps.size) { app.repository.chat.run(it) }
-        val withReport=updatedContext+(ChatExecutionReport.KEY to report.json())
+        val observedCards = ObservedResultCards.collect(observedOutcomes)
+        val progress = try {
+            observedRunProgress(request)
+        } catch (cancel: CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            null
+        }
+        val withReport = (updatedContext - "hostRunProgressV1") + (ChatExecutionReport.KEY to report.json()) +
+            (progress?.let { mapOf("hostRunProgressV1" to it) }.orEmpty()) +
+            (observedCards.takeIf { it.isNotEmpty() }?.let { mapOf(ObservedResultCards.KEY to it) }.orEmpty())
         val base=if(naverReturnPage==null)withReport else
             withReport+(BrowserAuthContinuation.NAVER_RETURN_PAGE_KEY to JsonPrimitive(naverReturnPage))
         val merged=if(verifiedFile==null)JsonObject(base) else {
@@ -3118,6 +3128,32 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
         app.repository.chat.updateRunContext(run.id,next.toString())
     }
+    private suspend fun observedRunProgress(request: QueuedChatRequest): JsonObject? {
+        val capture = request.goal ?: return null
+        val access = app.repository.chat.accessScope(request.threadId)
+        val live = goals.loadGuarded(access) ?: return null
+        if (!sameGoalWork(capture, live) || request.runId !in live.linkedRunIds) return null
+        val lectures = withContext(Dispatchers.IO) {
+            try {
+                app.goalProgress.lectureProgress(goalDigest(live.id + ":" + request.branchId + ":" + access.scopeKey), live.id)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val total = lectures?.second ?: live.criteria.size
+        if (total !in 1..300) return null
+        val done = lectures?.first ?: live.criteria.count {
+            it.status in setOf(GoalCriterionStatus.VERIFIED, GoalCriterionStatus.USER_CONFIRMED)
+        }
+        return buildJsonObject {
+            put("done", done)
+            put("total", total)
+            put("unit", if (lectures != null) "lecture" else "criterion")
+        }
+    }
+
     private var requestFeedbackGeneration:Long?=null
     private data class ResolvedReview(val toolJson:String?,val summary:String,val decision:AutonomousReviewPolicy.Decision)
     /** Keep the bounded review adapter outside the JVM's large execution coroutine method. */
@@ -4088,7 +4124,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
      * the no-false-success check against the proven state ([finished] and every required step verified).
      */
     private suspend fun publishReceipts(required:Set<String>,modelText:String?=null,finished:Boolean=true){
-        val report=com.user.localagent.core.ActionCompletionReport.compose(required,observedOutcomes)
+        val cards = ObservedResultCards.collect(observedOutcomes)
+        val replacePlain = mapOf("get_current_datetime" to "clock", "search_contacts" to "contacts").filter { (tool, kind) ->
+            observedOutcomes.count { it.call.name == tool } == 1 &&
+                cards.any { (it as? JsonObject)?.get("kind") == JsonPrimitive(kind) }
+        }.keys
+        val report=com.user.localagent.core.ActionCompletionReport.compose(required,observedOutcomes,replacePlain)
         val request=activeRequest
         val stored=request?.let {
             runCatching {app.repository.chat.beginAssistant(it.runId)}.onFailure {failure->if(failure is CancellationException)throw failure}
@@ -4098,7 +4139,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             answer(com.user.localagent.core.ActionCompletionReport.render(required,observedOutcomes))
             return
         }
-        app.repository.chat.updateRunContext(request.runId,ActionReceiptCard.write(stored,report).toString())
+        val withCards = if(cards.isEmpty()) stored else JsonObject(stored + (ObservedResultCards.KEY to cards))
+        app.repository.chat.updateRunContext(request.runId,ActionReceiptCard.write(withCards,report).toString())
         report.text.takeIf {it.isNotBlank()}?.let {answer(it)}
         ModelStatusText.choose(modelText,completed=finished&&report.complete)?.let {answer(it)}
     }

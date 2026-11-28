@@ -126,6 +126,9 @@ function measure() {
 
 // expect: 렌더되어야 하는 .message 수와 가장 바깥 카드 수. 첫 실행 결과를 스크린샷으로 확인해 정한 값.
 const expectations = {
+  progressVerified: { messages: 1, cards: 1 },
+  ...Object.fromEntries(Object.keys(fixtures).filter(name => name.startsWith('observed_'))
+    .map(name => [name, { messages: 2, cards: 0 }])),
   empty: { messages: 0, cards: 0 }, chatShort: { messages: 2, cards: 0 }, chatLong: { messages: 20, cards: 0 },
   taskRunning: { messages: 1, cards: 1 }, taskPaused: { messages: 1, cards: 1 }, taskWaitingGoal: { messages: 1, cards: 1 },
   taskFailed: { messages: 1, cards: 1 }, taskCompleted: { messages: 2, cards: 1 }, unanchoredTasks: { messages: 1, cards: 3 },
@@ -202,6 +205,14 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
           assert.equal(await page.locator('.run-status-card .run-status-instruction').count(), 1);
           assert.equal(await page.locator('.run-status-card button.run-status-action').innerText(), '설정 열기');
           assert.equal(await page.locator('.rich-answer').count(), 0);
+        }
+        if (!customDist && name.startsWith('observed_')) {
+          assert.equal(await page.locator('.observed-results--' + name.slice(9)).count(), 1);
+        }
+        if (!customDist && name === 'progressVerified') {
+          const bar = page.getByRole('progressbar', { name: '기록한 강의' });
+          assert.equal(await bar.getAttribute('aria-valuenow'), '2');
+          assert.equal(await bar.getAttribute('aria-valuemax'), '3');
         }
         if (name === 'receipts') {
           assert.deepEqual(await page.locator('.receipt-card .receipt-item > strong').allInnerTexts(), ['문자 준비', '메모 저장']);

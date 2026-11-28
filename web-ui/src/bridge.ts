@@ -29,6 +29,7 @@ export interface ConversationMessage {
   runStatus?: RunStatus
   /** Host action receipts (exact values and proof state); shown as a card, never as chat text. */
   receipt?: Receipt
+  resultCards?: ObservedResultCard[]
   authorLabel?: string
   sentAt?: number
 }
@@ -77,7 +78,22 @@ export interface ReplyChoice {
   recommended: boolean
 }
 
+export const RESULT_KINDS = ['calendar', 'free_time', 'contacts', 'clock', 'web', 'shopping',
+  'youtube', 'reminders', 'note', 'storage'] as const
+export type ResultKind = typeof RESULT_KINDS[number]
+export interface ObservedResultCard {
+  kind: ResultKind
+  partial?: boolean
+  rows: { title: string; detail?: string; excerpt?: string; group?: string; link?: string }[]
+}
+export interface RunProgress {
+  done: number
+  total: number
+  unit: 'lecture' | 'criterion'
+}
+
 export interface Task {
+  progress?: RunProgress
   id: string
   phase: string
   label: string
@@ -272,7 +288,9 @@ function message(value: unknown): value is ConversationMessage {
       value.authorLabel.trim().length > 0 && value.authorLabel.length <= 80 &&
       !/[\u0000-\u001f\u007f]/.test(value.authorLabel))) &&
     (value.runStatus === undefined || (value.role === 'assistant' && runStatus(value.runStatus))) &&
-    (value.receipt === undefined || (value.role === 'assistant' && receipt(value.receipt)))
+    (value.receipt === undefined || (value.role === 'assistant' && receipt(value.receipt))) &&
+    (value.resultCards === undefined || (value.role === 'assistant' && Array.isArray(value.resultCards) &&
+      value.resultCards.length > 0 && value.resultCards.length <= 6 && value.resultCards.every(resultCard)))
 }
 
 function shortLine(value: unknown, max: number) {
@@ -298,6 +316,26 @@ function receipt(value: unknown): value is Receipt {
       (item.link === undefined || (typeof item.link === 'string' && /^https:\/\/\S{1,2040}$/.test(item.link))))
 }
 
+function resultCard(value: unknown): value is ObservedResultCard {
+  return record(value) && RESULT_KINDS.includes(value.kind as ResultKind) &&
+    (value.partial === undefined || typeof value.partial === 'boolean') &&
+    Array.isArray(value.rows) && value.rows.length > 0 && value.rows.length <= 12 &&
+    value.rows.every(row => record(row) && shortLine(row.title, 240) &&
+      (row.detail === undefined || shortLine(row.detail, 240)) &&
+      (row.group === undefined || shortLine(row.group, 40)) &&
+      (row.excerpt === undefined || (typeof row.excerpt === 'string' && row.excerpt.length <= 1200 &&
+        !/[\u0000-\u0008\u000b-\u001f\u007f]/.test(row.excerpt))) &&
+      (row.link === undefined || (typeof row.link === 'string' && row.link.length <= 2048 &&
+        /^https:\/\/[^@\s]+$/u.test(row.link))))
+}
+
+function runProgress(value: unknown): value is RunProgress {
+  return record(value) && typeof value.done === 'number' && typeof value.total === 'number' &&
+    Number.isSafeInteger(value.done) && Number.isSafeInteger(value.total) &&
+    value.total > 0 && value.total <= 300 && value.done >= 0 && value.done <= value.total &&
+    (value.unit === 'lecture' || value.unit === 'criterion')
+}
+
 function thread(value: unknown): value is Thread {
   return record(value) && strings(value, 'id', 'title') && typeof value.selected === 'boolean' &&
     (value.working === undefined || typeof value.working === 'boolean')
@@ -321,6 +359,7 @@ function task(value: unknown): value is Task {
   return record(value) && strings(value, 'id', 'phase', 'label', 'detail') &&
     typeof value.canCancel === 'boolean' && (value.messageId === undefined || typeof value.messageId === 'string') &&
     (value.canReopenLogin === undefined || typeof value.canReopenLogin === 'boolean') &&
+    (value.progress === undefined || runProgress(value.progress)) &&
     (value.canResumeGoal === undefined || (value.canResumeGoal === true && value.phase === 'waiting_goal')) &&
     (value.startedAt === undefined || taskTime(value.startedAt)) &&
     (value.finishedAt === undefined || taskTime(value.finishedAt)) &&

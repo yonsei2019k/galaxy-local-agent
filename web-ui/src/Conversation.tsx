@@ -5,6 +5,7 @@ import type { IconName } from './Icon'
 import { StickerText, withStickers } from './icons/Sticker'
 import { RichAnswer } from './RichAnswer'
 import { ReceiptCard, RunStatusCard } from './RunCards'
+import { ObservedResults } from './ObservedResults'
 
 /** Existing UI actions for runStatus action ids; an id without one shows no button. */
 export type RunStatusActions = Partial<Record<string, () => void>>
@@ -19,7 +20,7 @@ const LIVE_STATUS_PHASES = new Set(['queued', 'running', 'waiting_approval'])
 export function statusCardFor(message: ConversationMessage) {
   const status = message.runStatus
   if (message.role !== 'assistant' || message.text.trim() || !status || LIVE_STATUS_PHASES.has(status.phase)) return undefined
-  if (status.phase === 'completed' && message.receipt && !status.reason && !message.executionReport?.length) return undefined
+  if (status.phase === 'completed' && (message.receipt || message.resultCards?.length) && !status.reason && !message.executionReport?.length) return undefined
   return status
 }
 import type { BookingPaymentAction, ConversationMessage, Panel, ResultPreview, Snapshot, Task } from './bridge'
@@ -185,6 +186,7 @@ function Message({ message, previous, previousHasCards, previews, enabled, onCop
             <ol>{earlierReport.map((line, index) => <li key={index}>{line}</li>)}</ol>
           </details>}
         </details>}
+        {message.resultCards?.map(card => <ObservedResults key={card.kind} card={card} />)}
         {assistant && message.receipt && <ReceiptCard receipt={message.receipt} />}
         {!!message.fileFormats?.length && <button type="button" className="attachment answer-files" disabled={!enabled}
           onClick={() => onFiles(message.id)}><Icon name="file" />
@@ -266,7 +268,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const panelOpen = historyOpen ?? localHistoryOpen
   const setHistoryOpen = onHistoryChange ?? setLocalHistoryOpen
   const mood = useCharacterMood(snapshot)
-  const messages = snapshot?.ready ? snapshot.messages.filter(item => item.text.trim() || item.executionReport?.length || (item.role === 'assistant' && item.receipt) || statusCardFor(item)) : []
+  const messages = snapshot?.ready ? snapshot.messages.filter(item => item.text.trim() || item.executionReport?.length || (item.role === 'assistant' && (item.receipt || item.resultCards?.length)) || statusCardFor(item)) : []
   const website = snapshot?.websiteCard
   const approval = snapshot?.ready ? snapshot.approvalCard : undefined
   const payment = snapshot?.ready ? snapshot.bookingPayment : undefined

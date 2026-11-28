@@ -37,6 +37,16 @@ internal class GoalProgressStore(private val store: ConnectionStore) {
         }
     }
 
+    fun lectureProgress(key: String, goalId: String): Pair<Int, Int>? = synchronized(lock) {
+        store.read("goal.progress.v1.$key")?.let {
+            val ledger = GoalProgressLimits.json.decodeFromString<GoalProgressLedger>(it).validate()
+            if (ledger.goalId != goalId) return@synchronized null
+            val lectures = ledger.items.filter { item -> item.kind == com.user.localagent.core.LedgerKind.LECTURE }
+            if (lectures.isEmpty()) null else
+                lectures.count { item -> item.status == com.user.localagent.core.LedgerStatus.DONE } to lectures.size
+        }
+    }
+
     fun reportDetails(key:String,goalId:String):String? = synchronized(lock) {
         store.read("goal.progress.v1.$key")?.let {
             GoalProgressLimits.json.decodeFromString<GoalProgressLedger>(it).validate()

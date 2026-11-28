@@ -301,7 +301,8 @@ fun ZipInsetDivider(modifier: Modifier = Modifier, inset: Dp = ZipHapTokens.Spac
 internal fun ZipMenuIcon(@DrawableRes icon: Int, tone: ZipTone) {
     val clay = when (icon) {
         R.drawable.zi_link, R.drawable.zi_group -> R.drawable.zi_clay_contacts
-        R.drawable.zi_calendar, R.drawable.zi_search -> R.drawable.zi_clay_explore
+        R.drawable.zi_calendar -> R.drawable.zi_clay_calendar
+        R.drawable.zi_search -> R.drawable.zi_clay_explore
         R.drawable.zi_history, R.drawable.zi_download, R.drawable.zi_folder -> R.drawable.zi_clay_archive
         R.drawable.zi_microphone -> R.drawable.zi_clay_mic
         R.drawable.zi_settings, R.drawable.zi_shield -> R.drawable.zi_clay_settings

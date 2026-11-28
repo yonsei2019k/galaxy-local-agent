@@ -18,6 +18,9 @@ export function WorkCard({ task, onOpen }: { task: Task; onOpen(taskId: string):
   const presentation = workPresentation(task)
   const line = detailLine(task.detail ?? '')
   const elapsed = useWorkDuration(task)
+  const progress = task.progress
+  const unit = progress?.unit === 'lecture' ? '강' : '개'
+  const progressLabel = progress && `${progress.total}${unit} 중 ${progress.done}${unit}`
   const previous = useRef(task.phase)
   const [justFinished, setJustFinished] = useState(false)
   useEffect(() => {
@@ -37,7 +40,14 @@ export function WorkCard({ task, onOpen }: { task: Task; onOpen(taskId: string):
           {elapsed && <span className="work-duration"> · {elapsed}</span>}
           {line && <span className="work-detail" dir="auto"> · {withStickers(line)}</span>}
         </span>
-        {task.phase === 'running' && <span className="work-progress" role="progressbar" aria-label="작업 진행 중"><span /></span>}
+        {progress && <span className="work-progress-label">{progressLabel}
+          {progress.unit === 'lecture' ? ' · 기록한 강의' : ' · 완료 조건'}</span>}
+        {progress ? <span className="work-progress work-progress--known" role="progressbar"
+          aria-label={progress.unit === 'lecture' ? '기록한 강의' : '완료 조건'}
+          aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={progress.total}
+          aria-valuetext={progressLabel}>
+          <span style={{ width: `${progress.done / progress.total * 100}%` }} />
+        </span> : task.phase === 'running' && <span className="work-progress" role="progressbar" aria-label="작업 진행 중"><span /></span>}
       </span>
     </button>
   )

@@ -64,7 +64,7 @@ object ActionCompletionReport {
         }
     }
 
-    fun compose(required:Set<String>,outcomes:List<ObservedToolOutcome>):ComposedReport {
+    fun compose(required:Set<String>,outcomes:List<ObservedToolOutcome>,cardReads:Set<String> = emptySet()):ComposedReport {
         val managed=outcomes.filter{it.call.name in managedTools}
         var observationIncomplete=false
         val noteReadPages=NoteReadbackPages()
@@ -163,8 +163,8 @@ object ActionCompletionReport {
                             "알림이 떴는지" to "아직 모름")
                     }else section().append(result.content)
                 }
-                "get_current_datetime"->section().append("기기에서 조회한 시각: ").append(result.content)
-                "search_contacts"->section().append("연락처 조회 결과:\n").append(result.content)
+                "get_current_datetime"->if(call.name !in cardReads)section().append("기기에서 조회한 시각: ").append(result.content)
+                "search_contacts"->if(call.name !in cardReads)section().append("연락처 조회 결과:\n").append(result.content)
                 else->section().append(result.content)
             }
         }

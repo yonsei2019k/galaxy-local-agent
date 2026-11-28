@@ -70,6 +70,8 @@ data class UiRunActivity(
     val executionReportEndsWithStatus:Boolean=false,
     /** Structured action receipts for the chat card (`hostReceiptV1`); never prose. */
     val receipt:kotlinx.serialization.json.JsonObject?=null,
+    val resultCards:kotlinx.serialization.json.JsonArray?=null,
+    val progress:kotlinx.serialization.json.JsonObject?=null,
 )
 internal data class UiWorkEvidenceCounts(val tools:Int,val verified:Int,val prepared:Int,val failed:Int)
 

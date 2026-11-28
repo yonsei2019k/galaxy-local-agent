@@ -696,6 +696,7 @@ class MainActivity : ComponentActivity() {
                         }
                         activity?.runStatus?.let {put("runStatus",it)}
                         activity?.receipt?.let {put("receipt",it)}
+                        activity?.resultCards?.let {put("resultCards",it)}
                         pdfDrafts[message.id]?.let { put("pdfEmail",it) }
                         if (files.isNotEmpty()) put("fileFormats",buildJsonArray { files.forEach { add(it.substringAfterLast('.')) } })
                         put("text",shownText)
@@ -724,6 +725,7 @@ class MainActivity : ComponentActivity() {
                         put("label",run.userMessageId?.let(requestTitles::get)?.takeIf(String::isNotBlank)?:
                             when(phase){"approval"->"확인이 필요한 일";"waiting_resource"->"사용 가능한 실행 환경 대기";else->"맡은 일 진행 중"})
                         put("detail",run.status)
+                        activity?.progress?.let { put("progress", it) }
                         activity?.startedAt?.takeIf{it>0}?.let{put("startedAt",it)}
                         put("canCancel",run.runId==runForRoom)
                         put("evidence",buildJsonArray{publicActivityWindow(activity?.events.orEmpty()).forEach{event->add(buildJsonObject{
@@ -744,6 +746,7 @@ class MainActivity : ComponentActivity() {
                                     else->activity.status
                                 }
                                 put("id",activity.runId);put("phase",phase)
+                                activity.progress?.let { put("progress", it) }
                                 if(latestQuestion&&activity.goalOwnerReply)put("goalOwnerReply",true)
                                 if(latestQuestion&&activity.replyChoices.isNotEmpty())
                                     put("choices",JsonArray(activity.replyChoices.map{it.toJson()}))

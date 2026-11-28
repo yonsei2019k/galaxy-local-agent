@@ -135,7 +135,33 @@ const runningDraft = { ...conceptRunning, draft: '끝나면 알려 줘' };
 const approval = { ...base, messages: [user('ap1', '내일 오전 회의를 일정에 넣어 줘')],
   approvalCard: { id: '00000000-0000-4000-8000-000000000001', messageId: 'ap1' } };
 
+const fixtureResults = !process.env.CHAT_VISUAL_DIST
+const observedRows = {
+  calendar: { title: '예시 회의', group: '2026-11-28', detail: '10:00 ~ 11:00' },
+  free_time: { title: '14:00 ~ 15:00', group: '2026-11-28' },
+  contacts: { title: '예시 연락처', detail: '번호 끝 5678' },
+  clock: { title: '14:05:30', detail: '2026-11-28 · 서울 시간' },
+  web: { title: '공개 문서 예시', detail: 'example.com', link: 'https://example.com/document' },
+  shopping: { title: '예시 상품', detail: '12000 KRW · example.com', link: 'https://example.com/shop' },
+  youtube: { title: '영상 예시', detail: '예시 채널' },
+  reminders: { title: '우산 챙기기', detail: '2026-11-28 09:00' },
+  note: { title: '여행 준비', excerpt: '우산, 여벌 옷, 충전기' },
+  storage: { title: '확인한 파일', detail: '128개' },
+};
+const observedFixtures = Object.fromEntries(Object.entries(observedRows).map(([kind, row]) => [
+  'observed_' + kind, { ...base, messages: [
+    user('result-u', '확인한 내용 보여 줘'),
+    assistant('result-a', fixtureResults ? '' :
+      [row.group, row.title, row.detail, row.excerpt].filter(Boolean).join(' · '),
+      fixtureResults ? { resultCards: [{ kind, rows: [row] }] } : {}),
+  ] },
+]));
+
 module.exports = {
+  ...observedFixtures,
+  progressVerified: live([anchored(task('r-known', 'running', '강의 계속 보기', '', fixtureResults ? {
+    progress: { done: 2, total: 3, unit: 'lecture' },
+  } : {}))], { messages: [u] }),
   empty: { ...base },
   chatShort: { ...base, messages: [user('m1', '안녕하세요'), assistant('m2', '안녕하세요. 무엇을 도와드릴까요?')] },
   chatLong: chatLong(),
