@@ -109,8 +109,8 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
                         ZipIconTile(com.user.localagent.runtime.R.drawable.zi_calendar,tone=ZipTone.Sun)
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
                             ZipHapSectionTitle("휴대폰 캘린더")
-                            if (calendarReadGranted) ZipHapStatusTag("일정 읽기 허용됨", ZipHapColors.Mint, ZipHapColors.MintSoft)
-                            if(!calendarReadGranted)TextButton(onClick=onCalendarRead){Text("일정 읽기 허용")}
+                            if (calendarReadGranted) ZipStatusChip("일정 읽기 허용됨", ZipStatusTone.Positive)
+                            if(!calendarReadGranted)ZipPillButton("일정 읽기 허용",onCalendarRead,container=ZipPillStyle.OnCard)
                         }
                         }
                     }
@@ -127,7 +127,7 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
                 }
                 items(accounts,key={"account-"+it.id}){service->
                     ZipSection {
-                        ConnectionRow(service.label,serviceClayIcon(service),connectionStates[service]?.badge?:ConnectionBadge.CHECK){
+                        ConnectionRow(service.label,serviceClayIcon(service),(connectionStates[service]?.badge?:ConnectionBadge.CHECK).status()){
                             onConnections(service.id)
                         }
                     }
@@ -140,9 +140,9 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
                         ZipIconTile(com.user.localagent.runtime.R.drawable.zi_native,tone=ZipTone.Neutral)
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
                             ZipHapSectionTitle(item.label)
-                            if(verified)ZipHapStatusTag("휴대폰에서 이용 가능", ZipHapColors.Mint, ZipHapColors.MintSoft)
-                            else ZipHapStatusTag("휴대폰 앱 확인 필요")
-                            TextButton(onClick={draftPreserved=!onDraft("${item.label} 앱에서 할 일을 도와줘.")}){Text("채팅에서 요청하기")}
+                            if(verified)ZipStatusChip("휴대폰에서 이용 가능", ZipStatusTone.Positive)
+                            else ZipStatusChip("휴대폰 앱 확인 필요", ZipStatusTone.Attention)
+                            ZipPillButton("채팅에서 요청하기",{draftPreserved=!onDraft("${item.label} 앱에서 할 일을 도와줘.")},container=ZipPillStyle.OnCard)
                         }
                         }
                     }
