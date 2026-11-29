@@ -52,6 +52,18 @@ class WorkSessions(unittest.TestCase):
 
 
 class Policy(unittest.TestCase):
+    def test_public_korail_lookup_block_is_not_a_transaction_receipt(self):
+        known = 'https://www.korail.com/ticket/search/general'
+        agent = b.BrowserAgent(profile='unused')
+        agent.page = type('Page', (), {'evaluate':lambda *_args, **_kwargs: {
+            'url':known, 'text':'접속 안내\nCODE : -4003', 'elements':[]}})()
+        agent._settle = lambda: None
+        self.assertEqual(agent._read(), {'error':'KORAIL_LOOKUP_BLOCKED', 'dataOnly':True})
+        self.assertEqual(agent._observe_action('click', {'ref':'e1'}, {'label':'열차 조회'}, None, known)['error'],
+                         'KORAIL_LOOKUP_BLOCKED')
+        self.assertEqual(agent._observe_action('click', {'ref':'e1'}, {'label':'예약 확정', 'needsApproval':True}, None, known)['error'],
+                         'ACTION_OUTCOME_UNKNOWN')
+
     def test_only_unchanged_same_origin_link_target_proves_navigation_readback(self):
         from copy import deepcopy
         start = 'https://example.org/index'

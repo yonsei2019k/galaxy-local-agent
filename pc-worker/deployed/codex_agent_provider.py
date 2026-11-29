@@ -112,6 +112,8 @@ INSTRUCTIONS = (
     "read the current page again in the same approved scope and use a new reference. Do not loop stale controls. "
     "For public Korail train times and seats, the official lookup form is https://www.korail.com/ticket/search/general. "
     "If a different Korail page shows only the menu, open that lookup form before considering sign-in. "
+    "If Korail blocks its online lookup, do not repeat the blocked request. Use the official timetable index "
+    "https://www.korail.com/ticket/reserve/train-timeTable for a public alternative. Clearly distinguish the published schedule from live availability or seat direction. "
     "When the owner only asks why an earlier task paused or how far it got, explain the known previous results and what is still uncertain. "
     "Submit an empty tool plan and report the explanation as done. Preserve the earlier task state. Do not restart it or invent a cause. "
     "An accepted plan is intent only, not proof the task succeeded. "

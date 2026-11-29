@@ -948,6 +948,11 @@ class BrowserAgent:
             self.snapshot = None
             self.pending = None
             return {'error': f'HTTP_{http_status}', 'dataOnly': True}
+        if (browser_origin(value['url']) == 'https://www.korail.com' and
+                re.search(r'(?mi)^\s*CODE\s*:\s*-4003\s*$', value.get('text', ''))):
+            self.snapshot = None
+            self.pending = None
+            return {'error': 'KORAIL_LOOKUP_BLOCKED', 'dataOnly': True}
         # Compare renderer observations on both sides. Display-only labels must not change the fingerprint.
         snapshot_id = signature(value['url'], elements, approval_context(value))
         pdf_targets = {e['ref']: e['actionBinding'][0] for e in elements if e.get('sameSessionPdf')}
@@ -1200,6 +1205,12 @@ class BrowserAgent:
             self._follow_opened_page(prior_tabs, previous_url)
         result = self._read()
         error = result.get('error', '')
+        if error == 'KORAIL_LOOKUP_BLOCKED':
+            search = previous_url == 'https://www.korail.com/ticket/search/general' and action == 'click' and (
+                element and element.get('label') == '열차 조회' and not element.get('needsApproval'))
+            if search:
+                return result
+            return {'error': 'ACTION_OUTCOME_UNKNOWN', 'dataOnly': True}
         if error.startswith('HTTP_'):
             # A destination error after dispatch does not establish whether the action took effect.
             return {'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': error, 'dataOnly': True}
