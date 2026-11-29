@@ -18,9 +18,11 @@ const presentations: Record<string, WorkPresentation> = {
   waiting_goal: { title: '재개 대기', tone: 'waiting', icon: 'clock', characterState: 'wait' },
   approval: { title: '승인 필요', tone: 'review', icon: 'shield', characterState: 'alert' },
   waiting_approval: { title: '승인 필요', tone: 'review', icon: 'shield', characterState: 'alert' },
-  paused: { title: '일시 정지', tone: 'review', icon: 'pause', characterState: 'alert' },
+  waiting_login: { title: '로그인 대기', tone: 'waiting', icon: 'shield', characterState: 'wait' },
   waiting_input: { title: '답변 대기', tone: 'review', icon: 'chat', characterState: 'alert' },
   completed: { title: '응답 종료', tone: 'complete', icon: 'check', characterState: 'done' },
+  incomplete: { title: '작업 미완료', tone: 'failed', icon: 'alert', characterState: 'alert' },
+  handed_off: { title: '다음 실행으로 이어감', tone: 'neutral', icon: 'activity', characterState: 'none' },
   failed: { title: '실패', tone: 'failed', icon: 'alert', characterState: 'alert' },
   cancelled: { title: '중단됨', tone: 'neutral', icon: 'stop', characterState: 'none' },
   interrupted: { title: '재시작으로 중단됨', tone: 'neutral', icon: 'stop', characterState: 'none' },
@@ -30,7 +32,8 @@ const presentations: Record<string, WorkPresentation> = {
 const unknownPhase: WorkPresentation = { title: '작업 상태', tone: 'neutral', icon: 'clock', characterState: 'none' }
 
 export function workPresentation(task: Task): WorkPresentation {
-  return Object.hasOwn(presentations, task.phase) ? presentations[task.phase] : unknownPhase
+  const phase = task.phase === 'paused' ? 'incomplete' : task.phase
+  return Object.hasOwn(presentations, phase) ? presentations[phase] : unknownPhase
 }
 
 /** Kept for existing importers: same lookup under the old name. */

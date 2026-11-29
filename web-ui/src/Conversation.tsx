@@ -299,7 +299,7 @@ function ResultFigure({ preview }: { preview: ResultPreview }) {
   </figure>
 }
 
-const endedPhases = new Set(['completed', 'failed', 'cancelled', 'interrupted'])
+const endedPhases = new Set(['completed', 'failed', 'incomplete', 'cancelled', 'interrupted', 'handed_off'])
 
 export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, onMessageMenu, onStopGoalWait, onResumeGoalWait, onReopenLogin, onNavigate, onDismissOfficeGuide, onOfficeCalendar, hasDraft, onDraftExample, historyOpen, onHistoryChange, onStayPhoto, onChooseReply, onWriteOwnReply, onSendExample, onGoalAnswer, onBookingPayment, onPdfEmail, onSpeak, statusActions, onChangeCharacter }: {
   snapshot: Snapshot | null

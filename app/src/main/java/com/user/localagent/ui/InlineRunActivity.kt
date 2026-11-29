@@ -113,8 +113,10 @@ internal fun displayedWorkEvidence(event:UiRunActivityEvent):UiWorkEvidence =
     if(event.kind in setOf(UiWorkEventKind.RATIONALE,UiWorkEventKind.PLAN,UiWorkEventKind.CONTEXT,UiWorkEventKind.ANSWER)&&
         event.evidence in setOf(UiWorkEvidence.VERIFIED,UiWorkEvidence.PREPARED))UiWorkEvidence.NONE else event.evidence
 internal fun activityStatusLabel(status:String):String=when(status){
-    "queued"->"대기 중";"running"->"진행 중";"waiting_approval"->"승인 대기";"paused"->"일시 정지"
-    "completed"->"응답 종료";"cancelled"->"중단됨";"interrupted"->"재시작으로 중단됨";"failed"->"오류";else->"상태 확인 필요"
+    "queued"->"대기 중";"running"->"진행 중";"waiting_approval"->"승인 대기"
+    "waiting_reply"->"답변 대기";"waiting_login"->"로그인 대기";"waiting_time"->"재개 대기"
+    "handed_off"->"다음 실행으로 이어감";"paused","incomplete"->"작업 미완료"
+    "completed"->"응답 종료";"cancelled"->"중단됨";"interrupted"->"재시작으로 중단됨";"failed"->"실패";else->"상태 확인 필요"
 }
 internal fun workEvidenceLabel(evidence:UiWorkEvidence):String=when(evidence){
     UiWorkEvidence.NONE->"기록";UiWorkEvidence.PENDING->"진행 중";UiWorkEvidence.VERIFIED->"검증됨"
@@ -129,7 +131,7 @@ private fun activityTime(at:Long):String=if(at<=0)"시각 미기록"else runCatc
 }.getOrDefault("시각 미기록")
 private fun hashLabel(hash:String?):String=hash?.takeIf{Regex("[a-fA-F0-9]{64}").matches(it)}?.let{it.take(12)+"…"}?:"해시 미기록"
 
-internal fun activityInitiallyExpanded(status:String):Boolean = status in setOf("queued","running","waiting_approval","paused","failed","interrupted")
+internal fun activityInitiallyExpanded(status:String):Boolean = status in setOf("queued","running","waiting_approval","paused","incomplete","failed","interrupted")
 
 /** Select the plans, actions and verification results worth showing in the transcript. */
 internal fun transcriptEvents(events:List<UiRunActivityEvent>):List<UiRunActivityEvent> = events.filter {event->

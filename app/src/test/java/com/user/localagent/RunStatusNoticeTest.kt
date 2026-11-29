@@ -31,8 +31,8 @@ class RunStatusNoticeTest {
         val notice=RunNotice("화면 연결 설정 필요","open_screen_setup","휴대폰 설정 → 접근성 → 설치된 앱")
         val context=RunStatusLabels.write(JsonObject(emptyMap()),notice)
         val card=RunStatusLabels.card("paused","screen_setup_system",context)
-        assertEquals("paused",card.phase)
-        assertEquals("잠깐 멈춤",card.label)
+        assertEquals("incomplete",card.phase)
+        assertEquals("작업 미완료",card.label)
         assertEquals(notice.reason,card.reason)
         assertEquals("설정 열기",card.actionLabel)
         assertEquals(notice.instruction,card.instruction)
@@ -46,6 +46,23 @@ class RunStatusNoticeTest {
         assertEquals("waiting_reply",reply.phase);assertEquals("reply",reply.action)
         val goal=RunStatusLabels.card("paused",GoalAutopilotPauseReason.TOOL_BUDGET.code,JsonObject(emptyMap()))
         assertEquals(GoalAutopilotPauseReason.TOOL_BUDGET.label,goal.reason)
+    }
+
+    @Test fun endedRunsDoNotAppearToBeWaitingForAnAction(){
+        val empty=JsonObject(emptyMap())
+        val lookup=RunStatusLabels.card("paused","execution_not_verified",empty)
+        assertEquals("incomplete",lookup.phase)
+        assertEquals("맡은 일의 결과를 확인하지 못함",lookup.reason)
+        assertNull(lookup.action)
+        assertEquals("incomplete",RunStatusLabels.card("paused","partial_verified_browser_reads",empty).phase)
+        assertEquals("failed",RunStatusLabels.card("paused","tool_call_truncated",empty).phase)
+        assertEquals("incomplete",RunStatusLabels.card("paused","browser_auth_resume_expired",empty).phase)
+        assertEquals("waiting_login",RunStatusLabels.card("paused","waiting_browser_auth",empty).phase)
+        assertEquals("handed_off",RunStatusLabels.card("paused","browser_auth_resumed",empty).phase)
+        assertEquals("waiting_time",RunStatusLabels.card("paused","waiting_goal_condition",
+            buildJsonObject {put("hostGoalWaitKind","time")}).phase)
+        assertEquals("incomplete",RunStatusLabels.card("paused","waiting_goal_condition",
+            buildJsonObject {put("hostGoalWake",JsonObject(emptyMap()))}).phase)
     }
 
     @Test fun noCannedSentenceIsChosenWithoutModelText(){

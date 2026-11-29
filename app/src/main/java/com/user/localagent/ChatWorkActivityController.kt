@@ -184,15 +184,15 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
             ?:context["browserAuthParentRunId"]?.jsonPrimitive?.contentOrNull?:run.id
         val report=ChatExecutionReport.display(history,run.status,run.errorCode,context)
         val mode=runCatching{val value=Json.parseToJsonElement(run.contextJson).jsonObject["mode"]?.jsonPrimitive?.content?:"act";AgentWorkMode.parse(value).wireName}.getOrDefault("act")
-        val displayStatus=when {
+        val storedStatus=when {
             run.errorCode=="goal_verified_complete"->"completed"
             run.status=="completed"&&pause!=null->"paused"
             else->run.status
         }
-        put(target.messageId,UiRunActivity(run.id,threadId,target.messageId,displayStatus,mode,run.startedAt?:0L,
+        val card=RunStatusLabels.card(storedStatus,run.errorCode,context)
+        put(target.messageId,UiRunActivity(run.id,threadId,target.messageId,card.phase,mode,run.startedAt?:0L,
             maxOf(run.updatedAt,records.maxOfOrNull{it.atEpochMillis}?:0L),events,totalEvents=total,hasOlder=total>records.size,loadingOlder=run.id in loading,
-            waitingForReply=waitingForReply,replyChoices=choices,waitingForGoal=run.status=="paused"&&run.errorCode=="waiting_goal_condition"&&
-                ("hostGoalWake" !in context || "hostGoalRetryAt" in context || context["hostGoalForegroundRetry"]==JsonPrimitive(true)),
+            waitingForReply=waitingForReply,replyChoices=choices,waitingForGoal=card.phase=="waiting_time",
             goalWaitDetail=runCatching { Json.parseToJsonElement(run.contextJson).jsonObject["hostGoalWaitDetail"]?.jsonPrimitive?.content.orEmpty() }.getOrDefault(""),
             userMessageId=run.userMessageId,finishedAt=run.finishedAt,goalOwnerReply=waitingForReply&&run.errorCode==GOAL_OWNER_INPUT,
             executionReport=report,reportGroup=reportGroup,
@@ -200,7 +200,7 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
             receipt=ActionReceiptCard.read(context),
             resultCards=ObservedResultCards.read(context, includeClock = !waitingForReply),
             progress=context["hostRunProgressV1"] as? JsonObject,
-            runStatus=RunStatusLabels.card(displayStatus,run.errorCode,context).json(),
+            runStatus=card.json(),
             canOpenOwnerLogin=run.status=="paused" && (run.errorCode=="waiting_goal_condition"||run.errorCode in BrowserAuthContinuation.reopenablePauses) &&
                 runCatching { BrowserAuthContinuation.canReopenLogin(run.contextJson) || run.errorCode=="waiting_goal_condition" &&
                     Json.parseToJsonElement(run.contextJson).jsonObject["hostGoalOwnerLogin"]==JsonPrimitive(true) }.getOrDefault(false)))

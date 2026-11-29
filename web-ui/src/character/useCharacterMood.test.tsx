@@ -51,11 +51,10 @@ test('each app state picks its situation', () => {
   expect(lastingSituation(snapshot({ busy: true }))).toBe('thinking')
   expect(lastingSituation(snapshot({ tasks: [task('running')] }))).toBe('working')
   expect(lastingSituation(snapshot({ tasks: [task('waiting_goal')] }))).toBe('waiting')
-  expect(lastingSituation(snapshot({ tasks: [task('paused')] }))).toBe('blocked')
   expect(lastingSituation(snapshot({ tasks: [task('waiting_input')] }))).toBe('confirm')
   expect(lastingSituation(snapshot({ busy: true, approvalCard: { id: 'x'.repeat(36) } }))).toBe('confirm')
   // A finished or failed task in history is not news by itself.
-  expect(lastingSituation(snapshot({ tasks: [task('completed'), task('failed')] }))).toBe('idle')
+  expect(lastingSituation(snapshot({ tasks: [task('completed'), task('failed'), task('incomplete'), task('paused')] }))).toBe('idle')
   expect(['approval', 'failed', 'queued', 'waiting_goal', 'completed', 'cancelled'].map(situationForPhase))
     .toEqual(['confirm', 'blocked', 'working', 'waiting', 'done', 'idle'])
 })

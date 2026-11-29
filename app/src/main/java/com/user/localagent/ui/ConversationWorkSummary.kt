@@ -26,8 +26,12 @@ fun ConversationWorkSummary(activity:UiRunActivity?,busy:Boolean,status:String,n
     val state=activity?.status
     val heading=when(state){
         "waiting_approval"->"사용자 확인이 필요합니다"
-        "paused"->"작업이 일시 정지됐습니다"
-        "failed"->"작업 중 오류가 발생했습니다"
+        "paused","incomplete"->"작업 미완료"
+        "failed"->"작업 실패"
+        "waiting_reply"->"답변 대기"
+        "waiting_login"->"로그인 대기"
+        "waiting_time"->"재개 대기"
+        "handed_off"->"다음 실행으로 이어감"
         "interrupted"->"중단된 작업을 확인해주세요"
         "cancelled"->"작업을 중단했습니다"
         "completed"->"최근 응답이 끝났습니다"

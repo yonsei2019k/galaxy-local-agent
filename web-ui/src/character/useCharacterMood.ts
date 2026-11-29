@@ -6,7 +6,7 @@ import type { CharacterSituation } from './characterData'
  * How 집순이 reacts, derived only from what the snapshot already shows (no new behavior).
  * Lasting situations follow the current state; one-shot situations are short flashes that fire on a transition:
  * - confirm: an approval card, or a task asks for approval or an answer (beats every flash)
- * - blocked: a task is paused, or a task that was seen running failed (flash)
+ * - blocked: a task that was seen running ended without finishing (flash)
  * - working / waiting: a task is running, or is parked waiting to resume
  * - thinking: the app is busy interpreting or planning without a running task, or voice is preparing a reply
  * - listening: voice is listening, or the composer holds a draft
@@ -25,7 +25,6 @@ export function lastingSituation(snapshot: Snapshot | null): CharacterSituation 
   if (snapshot?.ready !== true) return 'idle'
   const phases = [...new Set(snapshot.tasks.map(task => task.phase))]
   if (snapshot.approvalCard || phases.some(phase => CONFIRM_PHASES.has(phase))) return 'confirm'
-  if (phases.includes('paused')) return 'blocked'
   if (phases.some(phase => WORK_PHASES.has(phase))) return 'working'
   if (phases.includes('waiting_goal')) return 'waiting'
   const voice = snapshot.voiceTalk?.stage
@@ -83,7 +82,7 @@ export function useCharacterMood(snapshot: Snapshot | null): CharacterMood {
     for (const task of snapshot.tasks) {
       if (task.phase === 'running') seenRunning.current.add(task.id)
       else if (task.phase === 'completed' && seenRunning.current.delete(task.id)) finished = true
-      else if (task.phase === 'failed' && seenRunning.current.delete(task.id)) failed = true
+      else if ((task.phase === 'failed' || task.phase === 'incomplete') && seenRunning.current.delete(task.id)) failed = true
     }
     if (failed) raise('blocked')
     else if (finished) raise('done')
@@ -104,9 +103,9 @@ export function useCharacterMood(snapshot: Snapshot | null): CharacterMood {
 /** Situation for one task's phase (work sheet); unknown or historical phases rest. */
 export function situationForPhase(phase: string): CharacterSituation {
   if (CONFIRM_PHASES.has(phase)) return 'confirm'
-  if (phase === 'paused' || phase === 'failed') return 'blocked'
+  if (phase === 'paused' || phase === 'failed' || phase === 'incomplete') return 'blocked'
   if (WORK_PHASES.has(phase)) return 'working'
-  if (phase === 'waiting_goal') return 'waiting'
+  if (phase === 'waiting_goal' || phase === 'waiting_login') return 'waiting'
   if (phase === 'completed') return 'done'
   return 'idle'
 }

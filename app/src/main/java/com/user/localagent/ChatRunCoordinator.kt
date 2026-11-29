@@ -4359,7 +4359,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         if(paused){
             persistStepEvidence()
             storeOwnerChoices(request,pauseCode,choices,verbatim)
-            status.value=if(pauseCode=="cloud_clarification_read_only")"답 기다리는 중" else "잠깐 멈춤"
+            status.value=RunStatusLabels.phases.getValue(RunStatusLabels.phaseId("paused",pauseCode))
         }
     }
     /**

@@ -44,7 +44,8 @@ describe('workPresentation', () => {
     const expected: Record<string, [string, string]> = {
       running: ['active', 'work'], queued: ['active', 'work'], waiting_resource: ['active', 'work'],
       waiting_goal: ['waiting', 'wait'],
-      approval: ['review', 'alert'], waiting_approval: ['review', 'alert'], paused: ['review', 'alert'], waiting_input: ['review', 'alert'],
+      approval: ['review', 'alert'], waiting_approval: ['review', 'alert'], waiting_input: ['review', 'alert'],
+      waiting_login: ['waiting', 'wait'], incomplete: ['failed', 'alert'],
       completed: ['complete', 'done'],
       failed: ['failed', 'alert'],
       cancelled: ['neutral', 'none'], interrupted: ['neutral', 'none'], clarification_record: ['neutral', 'none'],
@@ -57,7 +58,7 @@ describe('workPresentation', () => {
     expect(workPresentation(task({ phase: 'waiting_goal' })).title).toBe('재개 대기')
     expect(workPresentation(task({ phase: 'waiting_approval' })).title).toBe('승인 필요')
     expect(workPresentation(task({ phase: 'surprise_phase' })).title).toBe('작업 상태')
-    expect(taskPhase(task({ phase: 'paused' })).title).toBe('일시 정지')
+    expect(taskPhase(task({ phase: 'paused' })).title).toBe('작업 미완료')
   })
 
   it('friendlyStepRewritesKnownLabelsAndHidesInternal', () => {
@@ -207,14 +208,21 @@ describe('Conversation work cards', () => {
     expect(host.querySelector('.work-card')).toBeNull()
   })
 
-  it('websiteCardUsesReviewToneAndAnnouncesStatus', () => {
+  it('uses the terminal task status and reason even if the website is still marked working', () => {
     const website = { id: 'w2', runId: 'w2', messageId: 'u1', title: '한림에듀', status: '확인이 필요해요', steps: [], working: false }
     renderConversation({ ...base, messages: [{ id: 'u1', role: 'user', text: '이어듣기' }],
-      tasks: [task({ id: 'w2', messageId: 'u1', phase: 'paused', canCancel: true })], websiteCard: website })
-    expect(host.querySelector('#website-work .work-card--review')).not.toBeNull()
+      tasks: [task({ id: 'w2', messageId: 'u1', phase: 'incomplete', detail: '결과 확인 실패', canCancel: false })],
+      websiteCard: { ...website, working: true } })
+    const card = host.querySelector<HTMLButtonElement>('#website-work .work-card--failed')
+    expect(card?.textContent).toContain('작업 미완료')
+    expect(card?.textContent).toContain('결과 확인 실패')
+    expect(card?.textContent).not.toContain(website.status)
+    act(() => card!.click())
+    act(() => host.querySelector<HTMLButtonElement>('.work-history-row')!.click())
+    expect(host.querySelector('.work-sheet')?.textContent).toContain('작업 미완료')
+    expect(host.querySelector('.work-sheet')?.textContent).not.toContain('지금 이어가기')
     const live = host.querySelector('.conversation-wrap > [role="status"]')
     expect(live?.getAttribute('aria-live')).toBe('polite')
-    expect(live?.textContent).toContain('확인이 필요해요')
   })
 
   it('announcesTheActiveTaskDetail', () => {

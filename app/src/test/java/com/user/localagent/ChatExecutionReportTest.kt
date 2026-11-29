@@ -123,7 +123,7 @@ class ChatExecutionReportTest {
         val context=Json.parseToJsonElement(ChatExecutionReport.goalResult("{}",goal)).jsonObject
         val report=ChatExecutionReport.display(fresh,"completed",GoalAutopilotPauseReason.FAILED_STEP.code,context)
         assertTrue(report.first()=="목표 기준 3개 · 직접 확인 1개 · 주인이 확인 1개 · 아직 1개")
-        assertEquals(GoalAutopilotPauseReason.FAILED_STEP.label,report.last())
+        assertEquals("작업 미완료 · ${GoalAutopilotPauseReason.FAILED_STEP.label}",report.last())
         assertFalse(context.toString().contains("private"))
         assertEquals("목표 기준 모두 확인함",ChatExecutionReport.state("completed","goal_verified_complete",context))
     }
@@ -140,12 +140,12 @@ class ChatExecutionReportTest {
         assertEquals("화면 누르기 · 결과 못 봄",unverified)
         assertEquals(4,setOf(read,failed,stopped,unverified).size)
         listOf(read,failed,stopped,unverified).forEach {assertFalse(it,it.contains("_"))}
-        assertEquals(listOf("잠깐 멈춤"),ChatExecutionReport.display(fresh,"paused","execution_not_verified",
+        assertEquals(listOf("작업 미완료 · 맡은 일의 결과를 확인하지 못함"),ChatExecutionReport.display(fresh,"paused","execution_not_verified",
             buildJsonObject {put(ChatExecutionReport.KEY,fresh.json())}))
     }
     @Test fun hostNoticeIsShownAsAStatusLineInsteadOfAChatSentence() {
         val context=RunStatusLabels.write(empty,RunNotice("마지막 동작이 됐는지 아직 모름"))
-        assertEquals(listOf("잠깐 멈춤 · 마지막 동작이 됐는지 아직 모름"),ChatExecutionReport.display(fresh,"paused","execution_not_verified",context))
+        assertEquals(listOf("작업 미완료 · 마지막 동작이 됐는지 아직 모름"),ChatExecutionReport.display(fresh,"paused","execution_not_verified",context))
         assertEquals(listOf("끝남 · 바꾼 대상 다시 확인함"),ChatExecutionReport.display(fresh,"completed",null,
             RunStatusLabels.write(empty,RunNotice("바꾼 대상 다시 확인함"))))
         assertEquals(listOf("끝내지 못함 · 문제가 생겨 끝내지 못함"),ChatExecutionReport.display(fresh,"failed","IllegalStateException",

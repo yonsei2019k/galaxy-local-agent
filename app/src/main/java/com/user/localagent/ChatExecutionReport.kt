@@ -235,26 +235,27 @@ internal object ChatExecutionReport {
     }
     fun state(status:String,error:String?,context:JsonObject):String? {
         if(error=="goal_verified_complete")return "목표 기준 모두 확인함"
-        GoalAutopilotPauseReason.entries.find {it.code==error}?.let {return it.label}
-        val notice=RunStatusLabels.read(context)?.reason
+        val goalReason=GoalAutopilotPauseReason.entries.find {it.code==error}
+        val card=RunStatusLabels.card(if(status=="completed"&&goalReason!=null)"paused"else status,error,context)
+        val notice=card.reason
         val retry=(context["hostGoalRetryAt"] as? JsonPrimitive)?.longOrNull
         val due=(retry?:((context["hostGoalWaitAt"] as? JsonPrimitive)?.longOrNull))
             ?.takeIf {it in 946684800000L..7258118400000L}
             ?.let {Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("M월 d일 HH:mm"))}
-        return when {
-        status=="waiting_approval"->"허락 기다리는 중"
-        status=="paused"&&error=="waiting_goal_condition"&&retry!=null&&due!=null->"$due 이후 다시 확인"
-        status=="paused"&&context.str("hostGoalWaitKind")=="media"->"영상 끝나기 기다리는 중 · 끝나면 진도 확인"
-        status=="paused"&&(context.str("hostGoalWaitKind")=="auth" || "hostGoalOwnerLogin" in context || error in setOf("waiting_browser_auth","browser_auth_on_phone"))->"로그인 기다리는 중 · 공식 로그인 뒤 결과 다시 확인"
-        status=="paused"&&error==GOAL_OWNER_INPUT->"답 기다리는 중"
-            status=="paused"&&error=="waiting_goal_condition"&&due!=null->"$due 이후 다시 보기"
-        status=="paused"&&error=="waiting_goal_condition"->"정한 조건 기다리는 중"
-        status=="paused"->listOfNotNull("잠깐 멈춤",notice).joinToString(" · ")
-        status=="interrupted"->listOfNotNull("중간에 끊김",notice?:"마지막 결과 확인 필요").joinToString(" · ")
-        status=="cancelled"->"그만둠"
-        status=="failed"->listOfNotNull("끝내지 못함",notice?:"확인한 데까지 남겨 둠").joinToString(" · ")
-        status=="completed"->listOfNotNull("끝남",notice).joinToString(" · ")
-        else->null
+        return when(card.phase) {
+            "waiting_time"->when {
+                retry!=null&&due!=null->"$due 이후 다시 확인"
+                context.str("hostGoalWaitKind")=="media"->"영상 끝나기 기다리는 중 · 끝나면 진도 확인"
+                context.str("hostGoalWaitKind")=="auth"||"hostGoalOwnerLogin" in context->"로그인 기다리는 중 · 공식 로그인 뒤 결과 다시 확인"
+                due!=null->"$due 이후 다시 보기"
+                else->"정한 조건 기다리는 중"
+            }
+            "waiting_login"->"로그인 기다리는 중 · 공식 로그인 뒤 결과 다시 확인"
+            "waiting_approval","waiting_reply","cancelled","handed_off"->card.label
+            "interrupted"->"${card.label} · ${notice?:"마지막 결과 확인 필요"}"
+            "failed"->"${card.label} · ${notice?:"확인한 데까지 남겨 둠"}"
+            "incomplete","completed"->listOfNotNull(card.label,notice).joinToString(" · ")
+            else->null
         }
     }
     fun display(history:History,status:String,error:String?,context:JsonObject):List<String> {

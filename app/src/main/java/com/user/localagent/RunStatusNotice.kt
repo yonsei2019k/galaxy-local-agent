@@ -55,7 +55,9 @@ internal object RunStatusLabels {
         "waiting_reply" to "답 기다리는 중",
         "waiting_login" to "로그인 기다리는 중",
         "waiting_time" to "다시 볼 때까지 기다리는 중",
-        "paused" to "잠깐 멈춤",
+        "incomplete" to "작업 미완료",
+        "handed_off" to "다음 실행으로 이어감",
+        "status_unknown" to "상태 확인 필요",
         "failed" to "끝내지 못함",
         "interrupted" to "중간에 끊김",
         "cancelled" to "그만둠",
@@ -64,8 +66,7 @@ internal object RunStatusLabels {
 
     private val replyCodes=setOf(com.user.localagent.core.NextActionQuestion.PAUSE_CODE,
         com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,GOAL_OWNER_INPUT)
-    private val loginCodes=setOf("waiting_browser_auth","browser_auth_on_phone","remote_test_owner_login_required",
-        "browser_auth_resume_expired","browser_auth_resume_unavailable")
+    private val failedPauses=setOf("tool_call_truncated","reasoning_budget_exhausted","wait_deadline","wait_auth_expired")
 
     /** Reason labels for runs saved before the host stored a [RunNotice]. Unknown codes show the phase only. */
     private val legacyReasons=mapOf(
@@ -81,17 +82,25 @@ internal object RunStatusLabels {
         "goal_recovery_scope_changed" to RunNotice("이전에 받은 권한 변경"),
         "goal_wait_scope_changed" to RunNotice("대기 중 작업 권한 변경"),
         "goal_wait_checkpoint_unavailable" to RunNotice("이전 작업 기록 확인 필요"),
+        "execution_not_verified" to RunNotice("맡은 일의 결과를 확인하지 못함"),
         "wait_deadline" to RunNotice("작업 마감 시간 지남"),
         "wait_auth_expired" to RunNotice("로그인 확인 시간 지남"),
         "wait_cancelled" to RunNotice("요청하신 대기 취소"),
     )
 
-    fun phaseId(status:String,errorCode:String?):String = when {
-        status=="paused"&&errorCode in replyCodes->"waiting_reply"
-        status=="paused"&&errorCode in loginCodes->"waiting_login"
-        status=="paused"&&errorCode=="waiting_goal_condition"->"waiting_time"
-        status in phases->status
-        else->"paused"
+    fun waitingForGoal(status:String,errorCode:String?,context:JsonObject):Boolean =
+        status=="paused"&&errorCode=="waiting_goal_condition"&&
+            ("hostGoalWake" !in context || "hostGoalRetryAt" in context || context["hostGoalForegroundRetry"]==JsonPrimitive(true))
+
+    fun phaseId(status:String,errorCode:String?,context:JsonObject=JsonObject(emptyMap())):String = when {
+        status!="paused"->status.takeIf {it in phases}?:"status_unknown"
+        errorCode in replyCodes->"waiting_reply"
+        errorCode=="waiting_browser_auth"->"waiting_login"
+        waitingForGoal(status,errorCode,context)->"waiting_time"
+        errorCode=="browser_auth_resumed"->"handed_off"
+        errorCode=="wait_cancelled"->"cancelled"
+        errorCode in failedPauses->"failed"
+        else->"incomplete"
     }
 
     fun read(context:JsonObject):RunNotice? {
@@ -103,7 +112,7 @@ internal object RunStatusLabels {
     fun write(context:JsonObject,notice:RunNotice):JsonObject = JsonObject(context+(KEY to notice.json()))
 
     fun card(status:String,errorCode:String?,context:JsonObject):RunStatusCard {
-        val phase=phaseId(status,errorCode)
+        val phase=phaseId(status,errorCode,context)
         val notice=read(context)?:legacyReasons[errorCode]
             ?:GoalAutopilotPauseReason.entries.find {it.code==errorCode}?.let {RunNotice(it.label)}
         val action=notice?.action?:if(phase=="waiting_reply")"reply" else null

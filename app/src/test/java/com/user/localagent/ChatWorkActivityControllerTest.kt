@@ -31,15 +31,29 @@ class ChatWorkActivityControllerTest {
         assertFalse(project(ask.copy(status="running"),emptyList()).getValue("assistant-a").waitingForReply)
     }
 
-    @Test fun aCompletedSegmentOfAPausedGoalShowsAPausedCard(){
+    @Test fun aCompletedSegmentWithUnknownEffectsDoesNotPromiseAResume(){
         val pause=GoalAutopilotPauseReason.UNKNOWN_EFFECT
         val segment=run("completed").copy(errorCode=pause.code,finishedAt=5000)
         val activity=project(segment,emptyList()).getValue("assistant-a")
-        assertEquals("paused",activity.status)
+        assertEquals("incomplete",activity.status)
         assertEquals(pause.label,activity.events.single().detail)
-        assertEquals(kotlinx.serialization.json.JsonPrimitive("paused"),activity.runStatus?.get("phase"))
+        assertEquals(kotlinx.serialization.json.JsonPrimitive("incomplete"),activity.runStatus?.get("phase"))
         assertEquals("completed",project(segment.copy(errorCode="goal_verified_complete"),emptyList())
             .getValue("assistant-a").status)
+    }
+
+    @Test fun reopeningAnUnverifiedLookupKeepsItsEvidenceAndShowsItAsIncomplete(){
+        val actual=run("paused").copy(errorCode="execution_not_verified",finishedAt=5000)
+        val start=trace(actual,1,WorkTraceDraft("start",WorkTraceKind.TOOL,WorkTraceCode.TOOL_STARTED,
+            "open_pc_browser_page","call-a",argsHash="1".repeat(64),scopeHash="2".repeat(64)))
+        val activity=project(actual,listOf(start)).getValue("assistant-a")
+        assertEquals("incomplete",activity.status)
+        assertEquals(UiWorkEvidence.UNVERIFIED,activity.events.single().evidence)
+        assertFalse(activity.waitingForReply)
+        assertFalse(activity.waitingForGoal)
+        assertFalse(activity.canOpenOwnerLogin)
+        assertNull(activity.runStatus?.get("action"))
+        assertEquals(5000L,activity.finishedAt)
     }
 
     @Test fun canonicalAssistantAndActualRunScopeAreRequiredAndForeignTraceIsOmitted(){

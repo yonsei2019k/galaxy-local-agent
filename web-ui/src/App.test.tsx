@@ -466,14 +466,14 @@ describe('native conversation', () => {
     snapshot({ ...base, singleConversation: true,
       messages: [{ id: 'u1', role: 'user', text: '자료를 정리해줘.' },
         { id: 'a1', role: 'assistant', text: '', executionReport: ['read_screen 단계에서 멈췄어요.'] }],
-      tasks: [{ id: 'run-p', messageId: 'u1', phase: 'paused', label: '자료 정리', detail: '화면 연결을 기다려요', canCancel: true }] })
+      tasks: [{ id: 'run-p', messageId: 'u1', phase: 'incomplete', label: '자료 정리', detail: '화면 연결이 끊김', canCancel: false }] })
     expect(input().placeholder).toBe('추가로 말하기')
     const card = host.querySelector('#work-run-p')!
     expect(card.querySelector('.work-icon svg.character')?.getAttribute('data-situation')).toBe('blocked')
-    expect(card.querySelector('.work-state')?.textContent).toBe('일시 정지')
+    expect(card.querySelector('.work-state')?.textContent).toBe('작업 미완료')
     expect(card.querySelector('[role="progressbar"]')).toBeNull()
     // The header 집순이 keeps its motion state but never shows the worried face.
-    expect(host.querySelector('.character-button')?.getAttribute('data-mood')).toBe('blocked')
+    expect(host.querySelector('.character-button')?.getAttribute('data-mood')).toBe('idle')
     expect(host.querySelector('.character-button svg.character')?.getAttribute('data-situation')).toBe('idle')
     // The run report keeps its list and gains a decorative face only.
     const report = host.querySelector('.execution-report')!
@@ -1070,7 +1070,7 @@ describe('native conversation', () => {
       messages: [{ id: 'question', role: 'assistant', text: question }], tasks: [paused, completed] })
     snapshot(staleNativeTarget)
     expect(host.querySelector('.rich-answer')?.textContent).toBe(question)
-    expect(host.querySelector('#work-run-a .work-state')?.textContent).toBe('일시 정지')
+    expect(host.querySelector('#work-run-a .work-state')?.textContent).toBe('작업 미완료')
     expect(host.querySelector('#work-run-b .work-state')?.textContent).toBe('응답 종료')
     expect(host.querySelector('details.task-evidence')).toBeNull()
     expect(host.querySelector('.active-model, [aria-label="추가 지시"], [aria-label="현재 작업 중단"]')).toBeNull()

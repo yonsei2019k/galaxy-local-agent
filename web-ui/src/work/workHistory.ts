@@ -2,18 +2,20 @@ import { useSyncExternalStore } from 'react'
 import type { Snapshot, Task } from '../bridge'
 import { isLiveTaskPhase, isWorkingTaskPhase } from '../composer'
 
-const heldPhases = new Set(['waiting_goal', 'approval', 'waiting_approval', 'paused', 'waiting_input'])
+const heldPhases = new Set(['waiting_goal', 'approval', 'waiting_approval', 'waiting_login', 'waiting_input'])
+const endedWebsiteWork = new Set(['completed', 'failed', 'incomplete', 'interrupted', 'cancelled', 'handed_off', 'paused'])
 
 export function websiteWorkFor(snapshot: Snapshot | null): Task | null {
   const website = snapshot?.websiteCard
   if (!website || website.inputHeight) return null
   const work = snapshot.tasks.find(task => task.id === website.runId)
+  const ended = work && endedWebsiteWork.has(work.phase)
   return {
     id: website.runId ?? `website-${website.id}`,
-    phase: work && heldPhases.has(work.phase) ? work.phase
+    phase: work && (ended || heldPhases.has(work.phase)) ? work.phase
       : website.working ? 'running' : work && !isLiveTaskPhase(work.phase) ? work.phase : 'website',
     label: website.title,
-    detail: website.status,
+    detail: ended ? work.detail : website.status,
     canCancel: work?.canCancel ?? false,
     evidence: work?.evidence,
     liveReport: work?.liveReport,

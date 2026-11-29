@@ -830,13 +830,15 @@ class MainActivity : ComponentActivity() {
                                 if(activity.canOpenOwnerLogin&&inlineCredentials==null&&!connectionsOpen&&runForRoom==null)
                                     put("canReopenLogin",true)
                                 put("label",activity.userMessageId?.let(requestTitles::get)?.takeIf(String::isNotBlank)?:
-                                    when(phase){"waiting_input"->"답변을 기다리고 있어요";"waiting_goal"->"조건이 되면 이어서 진행";"clarification_record"->"추가 질문";"completed"->"응답 종료";"paused"->"확인 후 이어가기";"cancelled"->"중단됨";"failed"->"실행 실패";else->"실행 종료"})
+                                    when(phase){"waiting_input"->"답변을 기다리고 있어요";"waiting_goal"->"조건이 되면 이어서 진행";"clarification_record"->"추가 질문";"completed"->"응답 종료";"incomplete"->"끝내지 못한 일";"cancelled"->"중단됨";"failed"->"실행 실패";else->"실행 기록"})
                                 activity.startedAt.takeIf{it>0}?.let{put("startedAt",it)}
                                 if(phase!="waiting_goal")activity.finishedAt?.takeIf{it>0}?.let{put("finishedAt",it)}
                                 put("detail",when {
                                     latestQuestion->"답 기다리는 중"
                                     activity.waitingForGoal->visibleActivityText(activity.goalWaitDetail)
                                     foregroundRecovery->"지금 이어가기 가능"
+                                    phase in setOf("failed","incomplete","interrupted")->visibleActivityText(
+                                        (activity.runStatus?.get("reason") as? JsonPrimitive)?.contentOrNull.orEmpty())
                                     else->""
                                 })
                                 put("canCancel",activity.waitingForGoal||foregroundRecovery)
