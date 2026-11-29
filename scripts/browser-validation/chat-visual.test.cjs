@@ -230,6 +230,17 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
           assert.equal(await fill.evaluate(el => getComputedStyle(el).transitionDuration),
             reducedMotion === 'reduce' ? '0s' : '0.22s');
         }
+        if (!customDist && name === 'observed_web') {
+          const card = page.locator('.observed-results--web');
+          const excerpt = card.locator('.observed-excerpt');
+          const disclosure = card.locator('summary');
+          assert.equal(await excerpt.isVisible(), false);
+          assert.equal(await card.getByRole('link', { name: '원본 열기' }).isVisible(), true);
+          await disclosure.click();
+          assert.equal(await excerpt.isVisible(), true);
+          await disclosure.click();
+          assert.equal(await excerpt.isVisible(), false);
+        }
         if (!customDist && name === 'observed_clock') {
           const animation = await page.locator('.observed-results').evaluate(async (el, reduced) => {
             await document.fonts.ready;

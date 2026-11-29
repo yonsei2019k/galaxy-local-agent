@@ -307,5 +307,7 @@
 .observed-results .observed-date { color: var(--color-text-sub); font-size: 13px; }
 .observed-results .observed-detail { color: var(--color-text-sub); font-size: 13px; }
 .observed-results .observed-excerpt { margin: 0; white-space: pre-wrap; }
+.observed-source summary { min-height: 44px; padding-block: 10px; cursor: pointer; color: var(--color-text-sub); }
+.observed-source .observed-excerpt { margin-block-end: 8px; }
 .observed-results--clock li > strong { font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .observed-results .observed-link { display: inline-flex; align-items: center; justify-self: start; min-height: 48px; }
