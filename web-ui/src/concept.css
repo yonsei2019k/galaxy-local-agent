@@ -247,6 +247,13 @@
 .workspace--single .send-button:not(:has(span)) svg { width: 20px; height: 20px; }
 .workspace--single .send-button:disabled { background: var(--color-soft-strong); color: var(--color-text-faint); }
 .workspace--single .stop-button { background: var(--color-surface); }
+/* With the run controls in the field the six icons draw 40px wide on phones so the hint keeps room. */
+@media (max-width: 430px) {
+  .workspace--single .composer--compact:has(.stop-button) :is(.attach-button, .voice-button, .stop-button, .steer-button) {
+    width: 40px; min-width: 40px;
+  }
+  .workspace--single .composer--compact:has(.stop-button) .send-button:not(:has(span)) { width: 44px; min-width: 44px; }
+}
 
 /* S7. Bottom tabs: lighter and lower. Each tab has its own clay icon; the current tab shows it in full color with
    an ink bold label (no ink pill); the others are a little paler with a grey label; disabled icons turn grey. */
