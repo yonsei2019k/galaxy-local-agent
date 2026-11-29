@@ -47,6 +47,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -62,6 +63,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +99,39 @@ enum class ZipTone(val soft: Color, val content: Color) {
     Sun(ZipHapTokens.SunSoft, ZipHapTokens.SunText),
     Lilac(ZipHapTokens.LilacSoft, ZipHapTokens.LilacText),
     Neutral(ZipHapTokens.SurfaceSunken, ZipHapTokens.TextSub),
+}
+
+/**
+ * The one status chip palette (2026-11-29 polish). Positive: 연결됨/허용됨; Attention: 확인 필요 (soft amber, not an
+ * alarm); Neutral: 연결 안 됨/권한 필요 and plain labels. The neutral fill is a step darker than the grey cards so
+ * the chip stays visible on both white pages and grey section cards. Every pair carries text at >= 4.5:1.
+ */
+enum class ZipStatusTone(val background: Color, val content: Color) {
+    Positive(ZipHapTokens.MintSoft, ZipHapTokens.MintText),
+    Attention(ZipHapTokens.SunSoft, ZipHapTokens.SunText),
+    Neutral(ZipHapTokens.SoftStrong, ZipHapTokens.TextSub),
+}
+
+/** A short status label and how it should look. */
+data class ZipStatus(val label: String, val tone: ZipStatusTone = ZipStatusTone.Neutral)
+
+/** Compact list row metrics shared by settings, connections, menus and sheets. */
+object ZipRowStyle {
+    val MinHeight: Dp = ZipHapTokens.RowMinHeight
+    val IconSize: Dp = 36.dp
+    val TitleSize = 16.sp
+    const val TitleWeight = 600
+    /** Gap between rows inside one grey section card; rows are never separated by lines. */
+    val RowGap: Dp = 4.dp
+}
+
+/** Small secondary pill: 32dp drawn, 48dp touch target. [OnCard] is used inside grey section cards. */
+object ZipPillStyle {
+    val VisualHeight: Dp = 32.dp
+    val TouchTarget: Dp = ZipHapTokens.TouchMin
+    val OnPage: Color = ZipHapColors.SurfaceSunken
+    val OnCard: Color = ZipHapColors.Surface
+    val Content: Color = ZipHapColors.TextPrimary
 }
 
 /** WCAG 2.x relative luminance of an opaque sRGB color. */
@@ -193,16 +229,101 @@ fun ZipMetalLockTile(modifier: Modifier = Modifier, size: Dp = 36.dp) {
 // Screen, titles and sections
 // ---------------------------------------------------------------------------------------------------------------
 
-/** Large screen title, 24/700 tight, marked as a heading. */
+/** Screen title under the compact top bar: SUIT 800 at 22sp, marked as a heading. */
 @Composable
 fun ZipScreenTitle(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         modifier.semantics { heading() },
-        style = MaterialTheme.typography.headlineSmall,
+        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp, lineHeight = 28.sp),
         color = ZipHapColors.TextPrimary,
     )
 }
+
+/** Compact top bar: a 48dp back arrow icon button; [actions] sit on the right. */
+@Composable
+fun ZipTopBar(
+    onBack: () -> Unit,
+    backDescription: String,
+    modifier: Modifier = Modifier,
+    backModifier: Modifier = Modifier,
+    actions: @Composable RowScope.() -> Unit = {},
+) {
+    Row(
+        modifier.fillMaxWidth().heightIn(min = 52.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = onBack, modifier = backModifier) {
+            ZipIcon(R.drawable.zi_back, contentDescription = backDescription, tint = ZipHapColors.TextPrimary, size = 22.dp)
+        }
+        Spacer(Modifier.weight(1f))
+        actions()
+    }
+}
+
+/** The one status chip: short plain words in a soft pill. */
+@Composable
+fun ZipStatusChip(label: String, tone: ZipStatusTone = ZipStatusTone.Neutral, modifier: Modifier = Modifier) {
+    Text(
+        label,
+        modifier.clip(RoundedCornerShape(ZipHapTokens.RadiusPill)).background(tone.background)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        style = MaterialTheme.typography.labelMedium,
+        color = tone.content,
+        maxLines = 1,
+    )
+}
+
+@Composable
+fun ZipStatusChip(status: ZipStatus, modifier: Modifier = Modifier) = ZipStatusChip(status.label, status.tone, modifier)
+
+/**
+ * Visual-only secondary pill (32dp). Use it inside a row that is itself the button, so the row carries the touch
+ * target and the click label.
+ */
+@Composable
+fun ZipPillLabel(text: String, modifier: Modifier = Modifier, container: Color = ZipPillStyle.OnPage) {
+    Box(
+        modifier.heightIn(min = ZipPillStyle.VisualHeight).clip(RoundedCornerShape(ZipHapTokens.RadiusPill))
+            .background(container).padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, color = ZipPillStyle.Content, maxLines = 1)
+    }
+}
+
+/** Small secondary pill button: drawn 32dp high, light grey, with a 48dp minimum touch target. */
+@Composable
+fun ZipPillButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    container: Color = ZipPillStyle.OnPage,
+    contentDescription: String? = null,
+) {
+    val label = if (contentDescription == null) Modifier else Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
+    Box(
+        modifier.minimumInteractiveComponentSize()
+            .heightIn(min = ZipPillStyle.VisualHeight)
+            .clip(RoundedCornerShape(ZipHapTokens.RadiusPill))
+            .background(container)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 14.dp)
+            .alpha(if (enabled) 1f else 0.45f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text, label, style = MaterialTheme.typography.labelMedium, color = ZipPillStyle.Content, maxLines = 1)
+    }
+}
+
+/** Title style of compact rows: SUIT 600 at 16sp. */
+@Composable
+fun zipRowTitleStyle() = MaterialTheme.typography.bodyLarge.copy(
+    fontSize = ZipRowStyle.TitleSize,
+    fontWeight = FontWeight(ZipRowStyle.TitleWeight),
+    lineHeight = 22.sp,
+)
 
 /** Small grey bold section title (13/700, text-sub) placed above its card. */
 @Composable
@@ -279,7 +400,8 @@ fun ZipScreen(
 fun ZipSection(
     title: String? = null,
     modifier: Modifier = Modifier,
-    contentPadding: PaddingValues = PaddingValues(vertical = 4.dp),
+    contentPadding: PaddingValues = ZipSectionRowPadding,
+    rowGap: Dp = if (contentPadding == ZipSectionRowPadding) ZipRowStyle.RowGap else 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(ZipHapTokens.RadiusCard)
@@ -290,10 +412,14 @@ fun ZipSection(
                 .clip(shape)
                 .background(ZipHapColors.SurfaceSunken)
                 .padding(contentPadding),
+            verticalArrangement = Arrangement.spacedBy(rowGap),
             content = content,
         )
     }
 }
+
+/** Default padding of a [ZipSection] that holds rows. */
+val ZipSectionRowPadding = PaddingValues(vertical = 6.dp)
 
 /** Small visual gap between rows in a shared gray section. */
 @Composable
@@ -302,7 +428,7 @@ fun ZipInsetDivider(modifier: Modifier = Modifier, inset: Dp = ZipHapTokens.Spac
 }
 
 @Composable
-internal fun ZipMenuIcon(@DrawableRes icon: Int, tone: ZipTone) {
+internal fun ZipMenuIcon(@DrawableRes icon: Int, tone: ZipTone, size: Dp = ZipRowStyle.IconSize) {
     val clay = when (icon) {
         R.drawable.zi_link, R.drawable.zi_group -> R.drawable.zi_clay_contacts
         R.drawable.zi_calendar -> R.drawable.zi_clay_calendar
@@ -315,11 +441,9 @@ internal fun ZipMenuIcon(@DrawableRes icon: Int, tone: ZipTone) {
         else -> null
     }
     if (clay == null || tone == ZipTone.Coral) {
-        ZipIconTile(icon, tone = tone)
+        ZipIconTile(icon, tone = tone, size = size, iconSize = 20.dp)
     } else {
-        Box(Modifier.size(ZipHapTokens.IconTile), contentAlignment = Alignment.Center) {
-            ZipIllustration(clay, null, Modifier.size(32.dp))
-        }
+        ZipIllustration(clay, null, Modifier.size(size))
     }
 }
 
@@ -340,8 +464,8 @@ private fun ZipRowLayout(
     showChevron: Boolean,
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = ZipHapTokens.RowMinHeight)
-            .padding(horizontal = ZipHapTokens.Space4, vertical = 8.dp)
+        modifier.fillMaxWidth().heightIn(min = ZipRowStyle.MinHeight)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
             .alpha(if (enabled) 1f else 0.45f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ZipHapTokens.Space3),
@@ -350,7 +474,7 @@ private fun ZipRowLayout(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 title,
-                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight(ZipHapTokens.FwMedium), lineHeight = 22.sp),
+                style = zipRowTitleStyle(),
                 color = ZipHapColors.TextPrimary,
             )
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ZipHapColors.TextSecondary) }

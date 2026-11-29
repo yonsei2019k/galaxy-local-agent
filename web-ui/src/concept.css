@@ -22,7 +22,7 @@
 }
 .topbar--center .topbar-context { display: contents; }
 .topbar--center .menu-button { grid-column: 1; justify-self: start; }
-.topbar--center .topbar-who { grid-column: 2; display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 46vw; }
+.topbar--center .topbar-who { grid-column: 2; display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: min(52vw, 240px); }
 .topbar--center .topbar-actions { grid-column: 3; justify-self: end; gap: 8px; }
 /* Round grey 40px buttons; each keeps a 44px hit area through its pseudo-element. */
 .topbar--center .menu-button, .topbar--center .topbar-round, .header-work--round {
@@ -50,20 +50,27 @@
 .topbar--center .character-button { min-width: 44px; min-height: 40px; margin-bottom: -2px; }
 .topbar--center .character-button:hover { background: transparent; }
 /* A tiny pencil on the header 집순이 says it can be changed (owner request 2026-11-28). */
+/* A small white coin at the lower right, past the face, with a thin shadow so it reads on the white header. */
 .character-edit-badge {
-  position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px;
-  border-radius: 50%; background: var(--color-ink); color: var(--color-on-ink); box-shadow: 0 0 0 2px var(--color-surface);
+  position: absolute; right: -2px; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--color-surface); color: var(--color-ink);
+  box-shadow: 0 1px 3px rgba(20, 19, 24, .22), 0 0 0 .5px rgba(20, 19, 24, .08);
   pointer-events: none;
 }
-.character-edit-badge svg { width: 10px; height: 10px; }
+.character-edit-badge svg { width: 9px; height: 9px; }
 .welcome-character-change {
   margin-top: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px;
   background: var(--color-soft); color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold);
 }
 .welcome-character-change:hover { background: var(--color-soft-strong); }
 .topbar--center .topbar-title {
+  display: block;
   max-width: 100%;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
   font-size: 15px;
   font-weight: var(--fw-heavy);
   line-height: 1.2;
@@ -76,7 +83,15 @@
 .welcome-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .welcome-character { display: grid; place-items: center; }
 .welcome-character .character { display: block; }
-.welcome--plain { justify-content: flex-start; padding: 0 0 12px; }
+.welcome--plain { justify-content: flex-start; padding: 0 0 16px; }
+/* Short phones: a smaller 집순이 and tighter hero so the suggestions keep clear space above the composer. */
+@media (max-height: 700px) {
+  .welcome--plain .welcome-hero { gap: 6px; padding-block: 4px; }
+  .welcome--plain .welcome-character .character { width: 92px; height: 92px; }
+  .welcome--plain h1 { font-size: 20px; }
+  .welcome--plain .room-suggestions { gap: 6px; margin-top: 12px; }
+  .welcome--plain .suggestion-chip { min-height: 46px; padding-block: 10px; }
+}
 .welcome--plain .welcome-hero { flex: 1 1 auto; justify-content: center; padding-block: 12px; }
 .welcome h1 { font-size: 22px; font-weight: var(--fw-heavy); letter-spacing: -0.03em; color: var(--color-ink); }
 .welcome .welcome-hero p { margin: 0; color: var(--color-text-sub); font-size: 14px; }
@@ -119,8 +134,15 @@
 
 /* S4. 집순이's answer: plain body text, no bubble and no name label (the header already names her). */
 .workspace--single .message-label { display: none; }
-.workspace--single .messages { gap: 16px; }
+.workspace--single .messages { gap: 12px; }
+/* One even 12px step inside a turn (bubble, its work card, the answer); a new turn of the owner's adds 8px more. */
+.workspace--single .messages > .message--user:not(:first-child) { margin-top: 8px; }
+.workspace--single .assistant-text > :first-child { margin-top: 0; }
+.workspace--single .work-cards { margin-top: 12px; }
 .workspace--single .message--continued { margin-top: 0; }
+.workspace--single .message-actions { margin: 4px 0 0 -8px; gap: 0; }
+.workspace--single .message-actions .icon-button { color: var(--color-text-faint); }
+.workspace--single .message-actions .icon-button svg { width: 18px; height: 18px; }
 .workspace--single .assistant-text { font-size: 15px; line-height: 1.6; }
 .workspace--single .assistant-text .rich-answer > * { margin-bottom: .85rem; }
 .workspace--single .assistant-text .rich-answer > :last-child { margin-bottom: 0; }
@@ -146,27 +168,32 @@
 .workspace--single .work-card:hover { background: var(--color-soft-strong); box-shadow: none; }
 .workspace--single .work-icon { width: 40px; height: 40px; border-radius: 0; background: transparent; }
 .workspace--single .work-icon .character { display: block; width: 40px; height: 40px; }
-.workspace--single .work-title { font-size: 15px; font-weight: var(--fw-heavy); color: var(--color-ink); }
-.workspace--single .work-meta { margin-top: 2px; font-size: 13px; }
-.workspace--single .work-card--active .work-state, .workspace--single .work-card--complete .work-state,
-.workspace--single .work-card--waiting .work-state { color: var(--color-text-sub); font-weight: var(--fw-bold); }
+.workspace--single .work-title { font-size: 15px; font-weight: var(--fw-bold); line-height: 1.35; color: var(--color-ink); }
+/* One grey line under the title; only the phase word carries a color (진행 중 ink, 실패 and checks coral). */
+.workspace--single .work-meta {
+  margin-top: 2px; overflow: hidden; color: var(--color-text-sub); font-size: 13px; line-height: 1.4;
+  white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal;
+}
+.workspace--single .work-state { color: var(--color-text-sub); font-weight: var(--fw-bold); }
+.workspace--single .work-card--active .work-state { color: var(--color-ink); }
+.workspace--single :is(.work-card--failed, .work-card--review) .work-state { color: var(--color-coral-text); }
 /* Running: an ink bar on a pale track under the text (indeterminate: the run reports no amount done). */
 .workspace--single .work-progress {
   position: relative;
   inset: auto;
   display: block;
-  height: 6px;
+  height: 4px;
   margin-top: 8px;
-  border-radius: 9px;
+  border-radius: var(--radius-pill);
   background: var(--color-soft-strong);
   overflow: hidden;
 }
-.workspace--single .work-progress span { width: 35%; height: 100%; border-radius: 9px; background: var(--color-ink); }
+.workspace--single .work-progress span { width: 35%; height: 100%; border-radius: var(--radius-pill); background: var(--color-ink); }
 @media (prefers-reduced-motion: no-preference) {
   .workspace--single .work-progress span { animation: concept-progress 3s ease-in-out infinite alternate; }
 }
 @keyframes concept-progress { from { transform: translateX(-100%); } to { transform: translateX(190%); } }
-.workspace--single .work-cards { gap: 8px; }
+.workspace--single .work-cards { gap: 12px; }
 
 /* The progress report as the same grey card: face on the left, the report beside it. */
 .workspace--single .execution-report {
@@ -182,7 +209,7 @@
 .workspace--single .execution-report-face { display: block; grid-row: 1 / span 3; width: 40px; height: 40px; }
 .workspace--single .execution-report-face .character { display: block; width: 40px; height: 40px; }
 .workspace--single .execution-report > :not(.execution-report-face) { grid-column: 2; min-width: 0; }
-.workspace--single .execution-report > strong { font-size: 15px; font-weight: var(--fw-heavy); color: var(--color-ink); line-height: 1.4; }
+.workspace--single .execution-report > strong { font-size: 15px; font-weight: var(--fw-bold); color: var(--color-ink); line-height: 1.35; }
 .workspace--single .execution-report ol { margin-top: 4px; padding-inline-start: 1.3em; color: var(--color-text-sub); }
 .workspace--single .execution-report summary { color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold); }
 
@@ -197,12 +224,14 @@
 }
 .workspace--single .run-status-action:hover { background: var(--color-ink-hover); }
 .workspace--single .receipt-card .execution-report-face { grid-row: 1 / span 9; }
-.workspace--single .receipt-item + .receipt-item { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-soft-strong); }
-.workspace--single .receipt-item > strong { display: block; font-size: 15px; font-weight: var(--fw-heavy); color: var(--color-ink); line-height: 1.4; }
-.workspace--single .receipt-card dl { margin: 6px 0 0; display: grid; gap: 4px; }
-.workspace--single .receipt-field { display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr); gap: 8px; }
-.workspace--single .receipt-field dt { color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold); }
-.workspace--single .receipt-field dd { margin: 0; color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Sections are split by space, not lines. Labels sit in one 72px column so every value starts at the same edge. */
+.workspace--single .receipt-item + .receipt-item { margin-top: 16px; }
+.workspace--single .receipt-item > strong { display: block; font-size: 15px; font-weight: var(--fw-bold); color: var(--color-ink); line-height: 1.35; }
+.workspace--single .receipt-card dl { margin: 8px 0 0; display: grid; gap: 6px; }
+.workspace--single .receipt-field { display: grid; grid-template-columns: 72px minmax(0, 1fr); column-gap: 10px; align-items: baseline; }
+.workspace--single .receipt-field dt { color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold); line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
+.workspace--single .receipt-field dd { margin: 0; color: var(--color-ink); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
+.workspace--single .receipt-incomplete { margin-top: 12px; }
 .workspace--single .receipt-link { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: var(--fw-bold); color: var(--color-ink); }
 
 /* Approval slot and reply choices in the same tone. */
@@ -233,17 +262,31 @@
 .workspace--single .send-button:not(:has(span)) svg { width: 20px; height: 20px; }
 .workspace--single .send-button:disabled { background: var(--color-soft-strong); color: var(--color-text-faint); }
 .workspace--single .stop-button { background: var(--color-surface); }
+/* With the run controls in the field the six icons draw 40px wide on phones so the hint keeps room. */
+@media (max-width: 430px) {
+  .workspace--single .composer--compact:has(.stop-button) :is(.attach-button, .voice-button, .stop-button, .steer-button) {
+    width: 40px; min-width: 40px;
+  }
+  .workspace--single .composer--compact:has(.stop-button) .send-button:not(:has(span)) { width: 44px; min-width: 44px; }
+}
 
 /* S7. Bottom tabs: lighter and lower. Each tab has its own clay icon; the current tab shows it in full color with
    an ink bold label (no ink pill); the others are a little paler with a grey label; disabled icons turn grey. */
-.workspace--single .bottom-nav { padding: 0 var(--pad) calc(2px + env(safe-area-inset-bottom)); gap: 2px; box-shadow: none; }
-.workspace--single .bottom-nav button { min-height: 48px; gap: 1px; color: var(--color-text-sub); font-size: 11px; font-weight: var(--fw-medium); }
+/* White bar above the gesture area; labels 12px SUIT 600 in AA grey, the current tab ink bold. */
+.workspace--single .bottom-nav {
+  padding: 2px max(var(--pad), env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
+  gap: 2px; background: var(--color-surface); box-shadow: none;
+}
+.workspace--single .bottom-nav button {
+  min-height: 52px; gap: 2px; color: var(--color-text-sub); font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+  line-height: 1.2; letter-spacing: -0.01em;
+}
 .workspace--single .bottom-nav button[aria-current="page"] { color: var(--color-ink); font-weight: var(--fw-heavy); }
 
 /* S8. Clay icons (design/clay.json): colorful soft 3D icons in tabs, the composer and menu rows; the chrome stays
    white, grey and ink. Inactive = paler, disabled = grey; meaning is always in the label or the button name. */
 .workspace .bottom-nav button svg.clay {
-  box-sizing: border-box; width: 28px; height: 28px; padding: 0; border-radius: 0; background: none;
+  box-sizing: border-box; width: 30px; height: 30px; padding: 0; border-radius: 0; background: none;
   filter: saturate(.5) brightness(1.05); opacity: .8;
 }
 .workspace .bottom-nav button[aria-current="page"] svg.clay { background: none; filter: none; opacity: 1; }

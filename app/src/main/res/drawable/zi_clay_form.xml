@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from design/clay.json by scripts/gen-icons.py. Do not edit. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:pathData="M11 44.5 A13 2.2 0 1 0 37 44.5 A13 2.2 0 1 0 11 44.5 Z" android:fillColor="#2A1D14" android:fillAlpha="0.12" />
+    <path android:pathData="M16 9.2 H32 A7 7 0 0 1 39 16.2 V36.2 A7 7 0 0 1 32 43.2 H16 A7 7 0 0 1 9 36.2 V16.2 A7 7 0 0 1 16 9.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="6" android:endX="0" android:endY="46">
+                <item android:offset="0" android:color="#FF9877E0" />
+                <item android:offset="1" android:color="#FF7656C4" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M16 7 H32 A7 7 0 0 1 39 14 V34 A7 7 0 0 1 32 41 H16 A7 7 0 0 1 9 34 V14 A7 7 0 0 1 16 7 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="10" android:startY="6" android:endX="30" android:endY="42">
+                <item android:offset="0" android:color="#FFEFE6FF" />
+                <item android:offset="0.45" android:color="#FFC4AEF5" />
+                <item android:offset="1" android:color="#FF9271DD" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M20.5 5 H27.5 A2.5 2.5 0 0 1 30 7.5 V7.5 A2.5 2.5 0 0 1 27.5 10 H20.5 A2.5 2.5 0 0 1 18 7.5 V7.5 A2.5 2.5 0 0 1 20.5 5 Z" android:fillColor="#7656C4" />
+    <path android:pathData="M12 10.5 A3 1.3 0 1 0 18 10.5 A3 1.3 0 1 0 12 10.5 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.6" />
+    <path android:pathData="M15.6 14 H17.8 A1.6 1.6 0 0 1 19.4 15.6 V17.8 A1.6 1.6 0 0 1 17.8 19.4 H15.6 A1.6 1.6 0 0 1 14 17.8 V15.6 A1.6 1.6 0 0 1 15.6 14 Z" android:fillColor="#FBF7FF" />
+    <path android:pathData="M16.7 15.5 H16.7 A1.2 1.2 0 0 1 17.9 16.7 V16.7 A1.2 1.2 0 0 1 16.7 17.9 H16.7 A1.2 1.2 0 0 1 15.5 16.7 V16.7 A1.2 1.2 0 0 1 16.7 15.5 Z" android:fillColor="#6E4DC0" />
+    <path android:pathData="M23.2 15.5 H32.8 A1.2 1.2 0 0 1 34 16.7 V16.7 A1.2 1.2 0 0 1 32.8 17.9 H23.2 A1.2 1.2 0 0 1 22 16.7 V16.7 A1.2 1.2 0 0 1 23.2 15.5 Z" android:fillColor="#6E4DC0" />
+    <path android:pathData="M15.6 21.5 H17.8 A1.6 1.6 0 0 1 19.4 23.1 V25.3 A1.6 1.6 0 0 1 17.8 26.9 H15.6 A1.6 1.6 0 0 1 14 25.3 V23.1 A1.6 1.6 0 0 1 15.6 21.5 Z" android:fillColor="#FBF7FF" />
+    <path android:pathData="M16.7 23 H16.7 A1.2 1.2 0 0 1 17.9 24.2 V24.2 A1.2 1.2 0 0 1 16.7 25.4 H16.7 A1.2 1.2 0 0 1 15.5 24.2 V24.2 A1.2 1.2 0 0 1 16.7 23 Z" android:fillColor="#6E4DC0" />
+    <path android:pathData="M23.2 23 H32.8 A1.2 1.2 0 0 1 34 24.2 V24.2 A1.2 1.2 0 0 1 32.8 25.4 H23.2 A1.2 1.2 0 0 1 22 24.2 V24.2 A1.2 1.2 0 0 1 23.2 23 Z" android:fillColor="#6E4DC0" />
+    <path android:pathData="M15.6 29 H17.8 A1.6 1.6 0 0 1 19.4 30.6 V32.8 A1.6 1.6 0 0 1 17.8 34.4 H15.6 A1.6 1.6 0 0 1 14 32.8 V30.6 A1.6 1.6 0 0 1 15.6 29 Z" android:fillColor="#FBF7FF" />
+    <path android:pathData="M23.2 30.5 H32.8 A1.2 1.2 0 0 1 34 31.7 V31.7 A1.2 1.2 0 0 1 32.8 32.9 H23.2 A1.2 1.2 0 0 1 22 31.7 V31.7 A1.2 1.2 0 0 1 23.2 30.5 Z" android:fillColor="#6E4DC0" />
+</vector>

@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,8 +16,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -76,17 +73,15 @@ internal fun SettingsDisclosure(
     } else {
         ZipCard(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 16.dp, end = 8.dp, top = 8.dp),
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 14.dp, end = 6.dp, top = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                icon?.let { ZipIconTile(it, tone = tone) }
-                Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium,
+                icon?.let { ZipMenuIcon(it, tone) }
+                Text(title, Modifier.weight(1f).semantics { heading() }, style = zipRowTitleStyle(),
                     color = ZipHapColors.TextPrimary)
-                TextButton(onClick = { expanded = false }) {
-                    Text("접기", Modifier.clearAndSetSemantics { contentDescription = "$title 접기" },
-                        color = ZipHapTokens.CobaltText)
-                }
+                ZipPillButton("접기", { expanded = false }, container = ZipPillStyle.OnCard,
+                    contentDescription = "$title 접기")
             }
             Column(
                 Modifier.fillMaxWidth().padding(

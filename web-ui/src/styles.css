@@ -515,6 +515,12 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 .answer-menu-list button { min-height: 44px; padding: 0 14px; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--color-text); font: inherit; font-size: var(--fs-body); font-weight: var(--fw-medium); text-align: start; cursor: pointer; }
 .answer-menu-list button:hover, .answer-menu-list button:focus-visible { background: var(--color-surface-sunken); }
 .message--user .message-actions { margin: 0; }
+/* Only the newest answer shows its action row. Every other message keeps its actions in the page for keyboard and
+   screen readers, out of sight until they take focus or a long-press / right-click opens them. */
+.message-actions--quiet:not(:focus-within) {
+  position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.message { -webkit-touch-callout: none; }
 
 /* Work cards live in work/work.css; .task-card remains only as the empty slot for native chat cards. */
 .messages > .task-card { align-self: flex-start; width: min(100%, 37rem); }

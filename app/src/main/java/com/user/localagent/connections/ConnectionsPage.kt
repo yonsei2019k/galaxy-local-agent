@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -20,6 +21,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -97,56 +101,62 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
         }
     }
     fun back(){if(sheet||selected==null||selected==connectionStartPage(initialService))onClose() else selected=null}
+    // Open account groups survive a visit to a service detail and back (kept outside key(selected)).
+    var openGroups by rememberSaveable {mutableStateOf("")}
     val content:@Composable ()->Unit={
-        Column(modifier.fillMaxWidth().imePadding().padding(horizontal=18.dp)) {
-            TextButton(onClick=::back,modifier=Modifier.testTag("connections-back")) {
-                ZipIcon(R.drawable.zi_back,null,size=19.dp)
-                Spacer(Modifier.width(6.dp))
-                Text(if(!sheet&&selected!=null)CONNECTIONS_TITLE else "뒤로")
-            }
+        Column(modifier.fillMaxWidth().imePadding().padding(horizontal=16.dp)) {
+            ZipTopBar(::back,if(!sheet&&selected!=null)"$CONNECTIONS_TITLE 목록으로" else "뒤로",
+                Modifier.offset(x=(-12).dp),backModifier=Modifier.testTag("connections-back"))
             key(selected) {
                 Column(Modifier.fillMaxWidth().weight(1f,fill=!sheet).verticalScroll(rememberScrollState()).padding(bottom=24.dp),
-                    verticalArrangement=Arrangement.spacedBy(13.dp)){
+                    verticalArrangement=Arrangement.spacedBy(16.dp)){
                     when(val target=selected){
                         null->{
-                            ZipScreenTitle(CONNECTIONS_TITLE,Modifier.testTag("connections-home"))
-                            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                val ready=states.values.count { it.badge.linked }
-                                val check=states.values.count { it.badge==ConnectionBadge.CHECK||it.badge==ConnectionBadge.RECONNECT }
-                                ZipHapStatusTag("연결됨 $ready",ZipHapColors.Mint,ZipHapColors.MintSoft)
-                                ZipHapStatusTag("확인 필요 $check")
+                            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+                                ZipScreenTitle(CONNECTIONS_TITLE,Modifier.weight(1f,fill=false).testTag("connections-home"))
+                                ZipStatusChip(connectionHomeSummary(states))
                             }
-                            ZipSectionTitle("내 휴대폰")
-                            ZipSection {
-                                ConnectionRow("캘린더",R.drawable.zi_clay_calendar,null,caption=if(calendar)"허용됨" else "허용 필요",
+                            ZipSection("내 휴대폰") {
+                                ConnectionRow("캘린더",R.drawable.zi_clay_calendar,permissionStatus(calendar),
                                     action=if(calendar)"설정" else "허용"){if(calendar)openAppPermissions(context) else requestCalendar.launch(Manifest.permission.READ_CALENDAR)}
-                                ConnectionRow("연락처",R.drawable.zi_clay_contacts,null,caption=if(contacts)"허용됨" else "허용 필요",
+                                ConnectionRow("연락처",R.drawable.zi_clay_contacts,permissionStatus(contacts),
                                     action=if(contacts)"설정" else "허용"){if(contacts)openAppPermissions(context) else requestContacts.launch(Manifest.permission.READ_CONTACTS)}
-                                ConnectionRow("위치·지도",R.drawable.zi_clay_explore,ConnectionBadge.CHECK,action="지도 열기",onOpen=onMap)
-                                ConnectionRow("다른 앱 화면 접근",R.drawable.zi_clay_phone,null,caption=screenAccess,
+                                ConnectionRow("위치·지도",R.drawable.zi_clay_explore,ConnectionBadge.CHECK.status(),action="지도 열기",onOpen=onMap)
+                                ConnectionRow("다른 앱 화면 접근",R.drawable.zi_clay_phone,
+                                    ZipStatus(screenAccess,if(screenAccess=="허용됨")ZipStatusTone.Positive else ZipStatusTone.Attention),
                                     action="설정"){selected=SCREEN_ACCESS}
                             }
-                            ZipSectionTitle("계정 연결")
-                            serviceGroups.forEach { (name,services)->
-                                ZipSection {
-                                    Text(name,Modifier.padding(horizontal=14.dp,vertical=10.dp),style=MaterialTheme.typography.titleMedium)
-                                    services.forEach { service->
-                                        ConnectionRow(service.label,serviceClayIcon(service),states[service]?.badge?:ConnectionBadge.CHECK,
-                                            tag="connection-"+service.id){selected=service.id}
+                            Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                                ZipSectionTitle("계정 연결",Modifier.padding(horizontal=4.dp))
+                                serviceGroups.forEach { (name,services)->
+                                    if(name in collapsedServiceGroups){
+                                        val open=name in openGroups.split('|')
+                                        ServiceGroupCard(name,services,states,open,
+                                            onToggle={openGroups=toggleOpenGroup(openGroups,name)},
+                                            onOpen={selected=it.id}){
+                                            if(name=="Google")GoogleAccountOptions(hub){revision++}
+                                        }
+                                    } else ZipSection {
+                                        GroupLabel(name)
+                                        services.forEach { service->
+                                            ConnectionRow(service.label,serviceClayIcon(service),(states[service]?.badge?:ConnectionBadge.CHECK).status(),
+                                                tag="connection-"+service.id){selected=service.id}
+                                        }
                                     }
-                                    if(name=="Google")GoogleAccountOptions(hub){revision++}
+                                }
+                                ZipSection {
+                                    GroupLabel("여행·쇼핑")
+                                    ConnectionRow("야놀자(NOL)",R.drawable.zi_clay_travel,ConnectionBadge.CHECK.status(),tag="connection-nol"){selected=NOL_CONNECTION_ID}
+                                    listOf("티맵","쿠팡","쿠팡이츠").forEach { label->
+                                        ConnectionRow(label,R.drawable.zi_clay_travel,null,subtitle="휴대폰 앱") {selected=TOOLS}
+                                    }
                                 }
                             }
-                            ZipSection {
-                                Text("여행·쇼핑",Modifier.padding(horizontal=14.dp,vertical=10.dp),style=MaterialTheme.typography.titleMedium)
-                                ConnectionRow("야놀자(NOL)",R.drawable.zi_clay_travel,ConnectionBadge.CHECK,tag="connection-nol"){selected=NOL_CONNECTION_ID}
-                                listOf("티맵","쿠팡","쿠팡이츠").forEach { label->
-                                    ConnectionRow(label,R.drawable.zi_clay_travel,null,caption="휴대폰 앱") {selected=TOOLS}
-                                }
+                            ZipSection("컴퓨터와 도구") {
+                                ConnectionRow("내 컴퓨터",R.drawable.zi_clay_computer,pcBadge.status(),tag="connection-computer"){selected=COMPUTER}
+                                ConnectionRow("메신저 알림 받기",R.drawable.zi_clay_chat,null,tag="connection-messenger"){selected=MESSENGER}
+                                ConnectionRow("사진·파일 도구",R.drawable.zi_clay_image,null){selected=TOOLS}
                             }
-                            ZipSection {ConnectionRow("내 컴퓨터",R.drawable.zi_clay_computer,pcBadge,tag="connection-computer"){selected=COMPUTER}}
-                            ZipSection {ConnectionRow("메신저 알림 받기",R.drawable.zi_clay_chat,null,tag="connection-messenger"){selected=MESSENGER}}
-                            ZipTextButton("사진·파일 도구",{selected=TOOLS})
                         }
                         NOL_CONNECTION_ID->{
                             ConnectionTitle("야놀자(NOL)",R.drawable.zi_clay_travel,ConnectionBadge.CHECK)
@@ -209,21 +219,70 @@ internal fun ConnectionTitle(label:String,icon:Int,badge:ConnectionBadge?=null) 
     }
 }
 
+/**
+ * Compact connection row (56dp+): 36dp clay icon, 16/600 title, status chip, then either a white pill naming the
+ * direct action (설정, 허용, 지도 열기) or a chevron when the row opens a page. The whole row is the one button.
+ */
 @Composable
-internal fun ConnectionRow(label:String,icon:Int,badge:ConnectionBadge?,tag:String?=null,
-    caption:String?=null,action:String?=null,onOpen:()->Unit){
+internal fun ConnectionRow(label:String,icon:Int,status:ZipStatus?,tag:String?=null,
+    subtitle:String?=null,action:String?=null,onOpen:()->Unit){
     Row(Modifier.fillMaxWidth().then(if(tag==null)Modifier else Modifier.testTag(tag))
-        .clickable(role=Role.Button,onClickLabel=action,onClick=onOpen).heightIn(min=58.dp).padding(horizontal=14.dp,vertical=8.dp),
+        .clickable(role=Role.Button,onClickLabel=action,onClick=onOpen).heightIn(min=ZipRowStyle.MinHeight)
+        .padding(start=14.dp,end=10.dp,top=6.dp,bottom=6.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-        ZipIllustration(icon,null,Modifier.size(32.dp))
-        Text(label,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
-        badge?.let {ConnectionStatusChip(it)}
-        caption?.let {ZipHapStatusTag(it)}
-        action?.let {Text(it,style=MaterialTheme.typography.labelMedium,color=ZipHapColors.TextSecondary)}
-        if(action==null)ZipIcon(R.drawable.zi_chevron_right,null,size=15.dp,tint=ZipHapColors.TextSecondary)
+        ZipIllustration(icon,null,Modifier.size(ZipRowStyle.IconSize))
+        Column(Modifier.weight(1f)){
+            Text(label,style=zipRowTitleStyle(),color=ZipHapColors.TextPrimary)
+            subtitle?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=ZipHapColors.TextSecondary)}
+        }
+        status?.let {ZipStatusChip(it)}
+        if(action!=null)ZipPillLabel(action,container=ZipPillStyle.OnCard)
+        else ZipIcon(R.drawable.zi_chevron_right,null,size=18.dp,tint=ZipHapColors.TextSecondary)
     }
 }
 
+@Composable
+private fun GroupLabel(text:String){
+    Text(text,Modifier.padding(start=14.dp,end=14.dp,top=8.dp,bottom=2.dp),
+        style=MaterialTheme.typography.labelMedium,color=ZipHapColors.TextSecondary)
+}
+
+/** Opens or closes one account group in the saved "|"-joined list of open groups. */
+internal fun toggleOpenGroup(open:String,name:String):String {
+    val names=open.split('|').filter { it.isNotEmpty() }
+    return (if(name in names)names-name else names+name).joinToString("|")
+}
+
+/**
+ * One account card (Google, Microsoft): a header row with a summary chip opens the per-service rows in place.
+ * [extra] stays composed while the card is closed so an account sign-in started from it keeps its result.
+ */
+@Composable
+private fun ServiceGroupCard(name:String,services:List<ConnectedService>,states:Map<ConnectedService,ServiceConnectionState>,
+    open:Boolean,onToggle:()->Unit,onOpen:(ConnectedService)->Unit,extra:@Composable ()->Unit){
+    ZipSection {
+        Row(Modifier.fillMaxWidth().clickable(role=Role.Button,onClickLabel=if(open)"접기" else "펼치기",onClick=onToggle)
+            .semantics{stateDescription=if(open)"펼쳐짐" else "접힘"}
+            .heightIn(min=ZipRowStyle.MinHeight).padding(start=14.dp,end=10.dp,top=6.dp,bottom=6.dp),
+            verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
+            ZipIllustration(R.drawable.zi_clay_account,null,Modifier.size(ZipRowStyle.IconSize))
+            Text("$name 계정",Modifier.weight(1f),style=zipRowTitleStyle(),color=ZipHapColors.TextPrimary)
+            ZipStatusChip(serviceGroupStatus(services,states))
+            ZipIcon(R.drawable.zi_chevron_right,null,Modifier.rotate(if(open)270f else 90f),size=18.dp,tint=ZipHapColors.TextSecondary)
+        }
+        AnimatedVisibility(open){
+            Column(verticalArrangement=Arrangement.spacedBy(ZipRowStyle.RowGap)){
+                services.forEach { service->
+                    ConnectionRow(service.label,serviceClayIcon(service),(states[service]?.badge?:ConnectionBadge.CHECK).status(),
+                        tag="connection-"+service.id){onOpen(service)}
+                }
+            }
+        }
+        extra()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GoogleAccountOptions(hub:ConnectionHub,onChanged:()->Unit){
     val context=LocalContext.current
@@ -275,12 +334,14 @@ private fun GoogleAccountOptions(hub:ConnectionHub,onChanged:()->Unit){
             finally{busy=false}
         }
     }
-    Column(Modifier.padding(horizontal=14.dp)){
+    Column(Modifier.padding(start=10.dp,end=10.dp,bottom=4.dp)){
         if(result.isNotBlank())ZipHapStatusTag(result)
-        ZipTextButton("Google 서비스별 권한 확인",::startBatch,enabled=!busy&&!waiting)
-        ZipTextButton("Google 계정에서 권한 관리",{
-            context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://myaccount.google.com/connections")))
-        })
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            ZipPillButton("Google 서비스별 권한 확인",::startBatch,enabled=!busy&&!waiting,container=ZipPillStyle.OnCard)
+            ZipPillButton("Google 계정에서 권한 관리",{
+                context.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://myaccount.google.com/connections")))
+            },container=ZipPillStyle.OnCard)
+        }
     }
 }
 

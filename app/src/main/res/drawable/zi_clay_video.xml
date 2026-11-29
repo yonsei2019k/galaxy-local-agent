@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from design/clay.json by scripts/gen-icons.py. Do not edit. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:pathData="M11 44.5 A13 2.2 0 1 0 37 44.5 A13 2.2 0 1 0 11 44.5 Z" android:fillColor="#2A1D14" android:fillAlpha="0.12" />
+    <path android:pathData="M15 12.2 H33 A9 9 0 0 1 42 21.2 V31.2 A9 9 0 0 1 33 40.2 H15 A9 9 0 0 1 6 31.2 V21.2 A9 9 0 0 1 15 12.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="6" android:endX="0" android:endY="46">
+                <item android:offset="0" android:color="#FFE56F61" />
+                <item android:offset="1" android:color="#FFC4503F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M15 10 H33 A9 9 0 0 1 42 19 V29 A9 9 0 0 1 33 38 H15 A9 9 0 0 1 6 29 V19 A9 9 0 0 1 15 10 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="10" android:startY="6" android:endX="30" android:endY="42">
+                <item android:offset="0" android:color="#FFFFE1DC" />
+                <item android:offset="0.45" android:color="#FFF7A497" />
+                <item android:offset="1" android:color="#FFE3685A" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M8 13.5 A5 1.5 0 1 0 18 13.5 A5 1.5 0 1 0 8 13.5 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.6" />
+    <path android:pathData="M20 17.5 Q20 16 21.3 16.8 L31.2 23 Q32.4 24 31.2 25 L21.3 31.2 Q20 32 20 30.5 Z" android:fillColor="#FFFFFF" />
+</vector>

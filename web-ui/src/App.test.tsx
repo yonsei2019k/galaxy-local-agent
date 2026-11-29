@@ -703,6 +703,71 @@ describe('native conversation', () => {
     expect(requests().filter(r => r.action === 'copy')).toHaveLength(1)
   })
 
+  it('shows the action row only under the newest answer and keeps the others reachable', () => {
+    mount()
+    snapshot({ ...base, voiceDraftEpoch: 1, messages: [
+      { id: 'a1', role: 'assistant', text: '첫 답' }, { id: 'u1', role: 'user', text: '질문' },
+      { id: 'a2', role: 'assistant', text: '새 답' }, { id: 'p2', role: 'assistant', text: ' ' }] })
+    const rows = [...host.querySelectorAll<HTMLElement>('.message-actions')]
+    const shown = rows.filter(row => !row.classList.contains('message-actions--quiet'))
+    expect(shown).toHaveLength(1)
+    expect(shown[0].closest('.message')?.textContent).toContain('새 답')
+    expect(shown[0].querySelector('[aria-label="답변 읽어주기"]')).not.toBeNull()
+    expect(shown[0].querySelector('[aria-label="답변 메뉴"]')).not.toBeNull()
+    // Older answers and the owner's message keep their labeled actions for keyboard and screen readers.
+    expect(host.querySelectorAll('[aria-label="답변 메뉴"]')).toHaveLength(2)
+    expect(host.querySelectorAll('[aria-label="답변 읽어주기"]')).toHaveLength(2)
+    expect(host.querySelector('.message--user .message-actions')?.classList.contains('message-actions--quiet')).toBe(true)
+    expect(host.querySelector('.message--user [aria-label="메시지 메뉴"]')).not.toBeNull()
+  })
+
+  it('opens message actions on long-press and right-click with the same handlers', () => {
+    vi.useFakeTimers()
+    try {
+      mount()
+      snapshot({ ...base, messages: [
+        { id: 'a1', role: 'assistant', text: '첫 답' }, { id: 'u1', role: 'user', text: '질문' },
+        { id: 'a2', role: 'assistant', text: '새 답' }] })
+      const [older] = host.querySelectorAll<HTMLElement>('.message--assistant')
+      const text = older.querySelector<HTMLElement>('.rich-answer')!
+      const press = (type: string, x = 10, y = 10) =>
+        act(() => { text.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 })) })
+
+      // A short tap or a scroll does nothing.
+      press('pointerdown'); act(() => { vi.advanceTimersByTime(200) }); press('pointerup')
+      act(() => { vi.advanceTimersByTime(600) })
+      expect(host.querySelector('[role="menu"]')).toBeNull()
+      press('pointerdown'); press('pointermove', 10, 60); act(() => { vi.advanceTimersByTime(600) })
+      expect(host.querySelector('[role="menu"]')).toBeNull()
+
+      // A held press opens this answer's menu, in view, and copies this answer.
+      press('pointerdown'); act(() => { vi.advanceTimersByTime(600) })
+      expect(older.querySelector('[role="menu"]')).not.toBeNull()
+      expect(older.querySelector('.message-actions')?.classList.contains('message-actions--quiet')).toBe(false)
+      expect(document.activeElement?.textContent).toBe('복사')
+      act(() => { (document.activeElement as HTMLElement).click() })
+      expect(requests().at(-1)).toMatchObject({ action: 'copy', payload: { messageId: 'a1' } })
+      expect(host.querySelector('[role="menu"]')).toBeNull()
+
+      // Right-click opens the same menu; on the owner's message it opens the existing message menu.
+      act(() => { vi.advanceTimersByTime(1000) })
+      act(() => { text.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })) })
+      expect(older.querySelector('[role="menu"]')).not.toBeNull()
+      act(() => { (older.querySelectorAll('[role="menuitem"]')[1] as HTMLElement).click() })
+      expect(requests().at(-1)).toMatchObject({ action: 'messageMenu', payload: { messageId: 'a1' } })
+      const bubble = host.querySelector<HTMLElement>('.message--user .message-text')!
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+      act(() => { bubble.dispatchEvent(event) })
+      expect(event.defaultPrevented).toBe(true)
+      expect(requests().at(-1)).toMatchObject({ action: 'messageMenu', payload: { messageId: 'u1' } })
+      act(() => { bubble.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, button: 0 })) })
+      act(() => { vi.advanceTimersByTime(600) })
+      expect(requests().filter(r => r.action === 'messageMenu' && r.payload.messageId === 'u1')).toHaveLength(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('closesAnswerMenuOnEscapeAndOutsideTap', () => {
     mount()
     snapshot({ ...base, messages: [{ id: 'a1', role: 'assistant', text: '답' }] })
