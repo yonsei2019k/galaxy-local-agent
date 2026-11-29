@@ -23,28 +23,34 @@ ROOM_KEY = re.compile(r"[a-f0-9]{64}\Z")
 NATIVE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 
 
-def room_home(config):
+def inspect_room_home(config):
     if getattr(config, "room_codex_home", None) is None:
-        return None
+        return None, "ROOM_HOME_UNCONFIGURED"
     folder = Path(config.room_codex_home)
     if not folder.is_absolute() or not folder.is_dir():
-        return None
+        return None, "ROOM_HOME_MISSING"
     folder = folder.resolve()
     default_home = Path.home() / ".codex"
     interactive = Path(os.environ.get("CODEX_HOME", default_home)).resolve()
-    if folder in (interactive, default_home.resolve()) or not (folder / ".ziphap-room-runtime-v1").is_file():
-        return None
+    if folder in (interactive, default_home.resolve()):
+        return None, "ROOM_HOME_INTERACTIVE"
+    if not (folder / ".ziphap-room-runtime-v1").is_file():
+        return None, "ROOM_HOME_MARKER_MISSING"
     # Codex materializes its bundled catalog on the first real turn. Keep custom skill roots out.
     if any((folder / name).exists() for name in ("config.toml", "rules", "plugins", "hooks.json")):
-        return None
+        return None, "ROOM_HOME_CUSTOM_CONFIG"
     skills = folder / "skills"
     bundled = skills / ".system"
     if skills.exists() and (skills.is_symlink() or skills.resolve() != skills or not skills.is_dir() or
             any(entry != bundled for entry in skills.iterdir()) or
             (bundled.exists() and (bundled.is_symlink() or bundled.resolve() != bundled or not bundled.is_dir() or
                                    not (bundled / ".codex-system-skills.marker").is_file()))):
-        return None
-    return folder
+        return None, "ROOM_HOME_CUSTOM_SKILLS"
+    return folder, None
+
+
+def room_home(config):
+    return inspect_room_home(config)[0]
 
 
 class RoomIndex:

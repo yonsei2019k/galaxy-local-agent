@@ -23,7 +23,7 @@ def _event(outcome, calls=None, elapsed_ms=None):
 
 from agent_bridge import BridgeError
 from codex_agent_provider import ProviderConfig, ProviderError, owner_choices, run
-from codex_room_provider import ROOM_KEY, room_home, run_room
+from codex_room_provider import ROOM_KEY, inspect_room_home, run_room
 from claude_agent_provider import run as run_claude
 from provider_conversation_context import (ConversationContextError, conversation_context_digest,
                                            has_conversation_context, validate_conversation_context)
@@ -229,8 +229,11 @@ class AgentProviderSupervisor:
                 return self._public(existing)
             if config is None:
                 raise BridgeError("PROVIDER_NOT_CONFIGURED", 503)
-            if room is not None and room_home(config) is None:
-                raise BridgeError("ROOM_CODEX_UNAVAILABLE", 503)
+            if room is not None:
+                home, reason = inspect_room_home(config)
+                if home is None:
+                    _event(reason)
+                    raise BridgeError("ROOM_CODEX_UNAVAILABLE", 503)
             # An explicit keyword declaration acknowledges the new data contract.
             # A generic **kwargs legacy stub may silently discard it, so is insufficient.
             if has_conversation_context(context) and not self._supports_keyword(runner, "conversation_context", variadic=False):
