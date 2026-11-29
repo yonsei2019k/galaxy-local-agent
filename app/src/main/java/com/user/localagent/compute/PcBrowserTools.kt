@@ -340,7 +340,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
             }
             val commitError = result["error"]?.jsonPrimitive?.contentOrNull
             pcApprovalOutcomeUncertain = commitError != null &&
-                commitError !in setOf("SNAPSHOT_STALE", "APPROVAL_MISMATCH", "ELEMENT_UNAVAILABLE")
+                commitError !in setOf("SNAPSHOT_STALE", "APPROVAL_MISMATCH", "ELEMENT_UNAVAILABLE", "ELEMENT_OBSCURED")
             if (pcApprovalOutcomeUncertain && commitError != "ACTION_OUTCOME_UNKNOWN")
                 result = buildJsonObject { put("error", "ACTION_OUTCOME_UNKNOWN") }
             if(result["status"]?.jsonPrimitive?.contentOrNull=="approval_required")return refused(call,"APPROVAL_MISMATCH")
@@ -693,7 +693,8 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         "URL_NOT_ALLOWED"->"공개 http(s) 웹페이지만 열 수 있습니다."
         "APPROVAL_MISMATCH"->"승인한 대상과 현재 페이지가 다릅니다. 다시 읽고 다시 요청하세요."
         "ELEMENT_OBSCURED"->"다른 화면 요소가 버튼을 가리고 있거나 버튼을 누를 수 없는 상태입니다. 페이지를 다시 읽고 팝업이나 가림 상태를 확인하세요."
-        "ELEMENT_UNAVAILABLE","OPTION_UNKNOWN"->"그 요소를 사용할 수 없습니다. 다시 읽어 ref와 선택지를 확인하세요."
+        "ELEMENT_UNAVAILABLE"->"그 항목을 사용할 수 없어요. 현재 화면을 다시 확인해 주세요."
+        "OPTION_UNKNOWN"->"선택지를 하나로 확인할 수 없어요. 같은 이름이 여러 개거나 선택할 수 없는 상태일 수 있어요."
         "PAGE_TIMEOUT"->"페이지 응답이 늦습니다. 다시 읽어 보세요."
         "PUBLIC_SEARCH_LOGIN_WALL"->"이 검색 페이지가 로그인 화면으로 이동했어요. 사용자에게 로그인을 요청하지 말고, 허용된 search_web(국내 장소는 naver_places) 또는 상품의 search_shopping과 다른 공개 출처로 이어가세요."
         "BROWSER_WORK_PAGE_CHANGED"->"이 작업의 페이지가 닫혔거나 다른 화면으로 바뀌었어요. 저장된 원래 주소에서 다시 확인해 주세요."

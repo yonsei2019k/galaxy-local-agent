@@ -6,6 +6,15 @@ import browser_agent as b
 
 
 class WorkSessions(unittest.TestCase):
+    def test_element_identity_and_context_are_part_of_the_snapshot(self):
+        url = 'https://fixture.example/'
+        item = {'ref': 'e1', 'tag': 'button', 'label': 'Details',
+                'identity': 'document:1', 'nearby': 'Row A', 'disabled': False}
+        digest = b.signature(url, [item])
+        for change in ({'identity': 'document:2'}, {'nearby': 'Row B'}, {'disabled': True}):
+            with self.subTest(change=change):
+                self.assertNotEqual(digest, b.signature(url, [{**item, **change}]))
+
     def test_missing_optional_session_marker_preserves_captured_pdf(self):
         target = 'https://www.kairb.org/cme/sample.pdf'
         encoded_pdf = b.base64.b64encode(b'%PDF-1.7 fixture').decode()
@@ -62,7 +71,7 @@ class Policy(unittest.TestCase):
         agent.page = type('Page', (), {'evaluate':lambda self, expression, **kwargs: deepcopy(observed)})()
         agent._settle = lambda: None
         clicks = []
-        agent._click = clicks.append
+        agent._click = lambda ref, _identity: clicks.append(ref)
         read = agent._read()
         self.assertEqual(read['elements'][0]['label'], 'search_key')
         agent.act({'snapshotId':read['snapshotId'],'action':'click','ref':'e2'})
@@ -80,7 +89,7 @@ class Policy(unittest.TestCase):
                     'elements': [{'ref': 'e1', 'tag': 'button', 'label': '결제하기'}]}
         agent.page = type('Page', (), {'evaluate': lambda *_args, **_options: observed})()
         clicks = []
-        agent._click = clicks.append
+        agent._click = lambda ref, _identity: clicks.append(ref)
         page = agent._read()
         action = {'snapshotId': page['snapshotId'], 'action': 'click', 'ref': 'e1'}
         approval = agent.act(action)
@@ -105,7 +114,7 @@ class Policy(unittest.TestCase):
                     'truncated': False, 'elements': [{'ref': 'e1', 'tag': 'button', 'label': 'Pay'}]}
         agent.page = type('Page', (), {'evaluate': lambda *_args, **_options: observed})()
         clicks = []
-        agent._click = clicks.append
+        agent._click = lambda ref, _identity: clicks.append(ref)
         def fail_readback():
             raise b.BrowserError('PAGE_TIMEOUT', 504)
         agent._settle = fail_readback

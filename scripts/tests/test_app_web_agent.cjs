@@ -81,7 +81,7 @@ test('observes content controls ahead of noisy menus and binds the row to its ac
   const next = new Input('Continue');
   const row = {innerText: 'Process fixture A     29.3%'};
   const content = {};
-  next.closest = selector => selector === 'tr,[role=row]' ? row : selector.startsWith('main') ? content : null;
+  next.closest = selector => selector === 'tr,[role=row],li' ? row : selector.startsWith('main') ? content : null;
   next.getBoundingClientRect = () => ({width: 80, height: 28, left: 10, right: 90, top: 670, bottom: 698});
   context.document.scrollingElement = {scrollTop: 20, scrollHeight: 1600};
   context.document.nodes = [...nav, next];
@@ -120,6 +120,19 @@ test('reads the timeline of a static muted player without collecting audio or me
   context.document.nodes.push(Object.assign(new Input('Other','AUDIO'),{currentSrc:media.currentSrc}));
   assert.equal(invoke(options).media.status,'multiple_players');
   assert.deepEqual(effects,[]);
+});
+
+test('uses referenced labels without publishing the contents of a prefilled input', () => {
+  const {context, invoke, Input} = fixture();
+  const field = new Input('', 'INPUT');
+  field.attrs['aria-labelledby'] = 'label';
+  field.value = 'prefilled fixture text';
+  context.document.getElementById = id => id === 'label' ? {textContent: '검색 범위'} : null;
+  context.document.nodes = [field, new Input('', 'IFRAME')];
+  const page = invoke({action:'observe'});
+  assert.equal(page.elements[0].label, '검색 범위');
+  assert.equal(page.navigation.hasNestedContent, true);
+  assert.equal(JSON.stringify(page).includes(field.value), false);
 });
 
 test('a visible password form returns only authentication metadata', () => {
@@ -274,6 +287,18 @@ test('option values are private to the comparison and a changed value cannot be 
   assert.equal(JSON.stringify(snapshot).includes(option.value), false);
   option.value = 'different-queue-id';
   assert.equal(invoke({action:'select', text:'Newest'}).error, 'SNAPSHOT_STALE');
+  assert.deepEqual(effects, []);
+});
+
+test('leaves a selection unchanged when the label is ambiguous', () => {
+  const {context, effects, invoke, Input} = fixture();
+  const select = new Input('Filter', 'SELECT');
+  select.options = ['first','second'].map(value => ({text:'Same label', value, matches() { return false; }}));
+  select.selectedIndex = -1;
+  context.document.nodes = [select];
+  invoke({action:'observe'});
+  assert.equal(invoke({action:'select', text:'Same label'}).error, 'OPTION_UNKNOWN');
+  assert.equal(select.selectedIndex, -1);
   assert.deepEqual(effects, []);
 });
 

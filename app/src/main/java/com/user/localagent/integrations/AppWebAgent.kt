@@ -1325,7 +1325,7 @@ class AppWebAgent private constructor(private val context:Context) {
             put("elements",JsonArray(elements));put("truncated",value["truncated"]?:JsonPrimitive(false));put("dataOnly",true)
             (value["navigation"] as? JsonObject)?.let {navigation->
                 put("navigation",buildJsonObject{
-                    for(key in listOf("canScrollUp","canScrollDown","controlsIncomplete")){
+                    for(key in listOf("canScrollUp","canScrollDown","controlsIncomplete","hasNestedContent")){
                         (navigation[key] as? JsonPrimitive)?.booleanOrNull?.let{put(key,it)}
                     }
                 })

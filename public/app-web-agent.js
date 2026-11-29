@@ -7,9 +7,10 @@ function (request) {
   const maxScanned = 4096;
   const maxText = 12000;
   const fail = error => ({error});
-  const textOf = e => (e.getAttribute('aria-label') ||
+  const textOf = e => ((e.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean).slice(0, 12)
+      .map(id => ownerDocument.getElementById(id)?.textContent || '').join(' ').trim() || e.getAttribute('aria-label') ||
     (e.labels && e.labels.length ? Array.from(e.labels).map(l => l.innerText).join(' ') : '') ||
-    e.innerText || (e.value && e.type !== 'password' && e.type !== 'hidden' && e.value) ||
+    e.innerText || (['button', 'submit', 'reset'].includes(e.type) && e.value) ||
     e.placeholder || e.title || e.alt ||
     e.querySelector('img[alt]')?.getAttribute('alt') ||
     e.querySelector('img[title]')?.getAttribute('title') ||
@@ -22,7 +23,7 @@ function (request) {
     if (!view) return false;
     const s = view.getComputedStyle(e);
     return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' &&
-      r.bottom > 0 && r.top < view.innerHeight * 3;
+      r.bottom > 0 && r.top < view.innerHeight * 3 && r.right > 0 && r.left < view.innerWidth;
   };
 
 
@@ -105,7 +106,7 @@ function (request) {
         (!node.getAttribute('formtarget') && (!form.target || form.target === '_self'))) {
       item.assessmentForm = (node.getAttribute('formaction') ? node.formAction : form.action).slice(0,2049);
     }
-    const row = node.closest('tr,[role=row]');
+    const row = node.closest('tr,[role=row],li');
     const nearby = (row?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 144);
     if (nearby) item.nearby = nearby;
     if (tag === 'select') item.options = options.map(o => o.text.trim().slice(0, 60));
@@ -145,6 +146,8 @@ function (request) {
       canScrollUp: !!scroll && scroll.scrollTop > 2,
       canScrollDown: !!scroll && scroll.scrollHeight - scroll.scrollTop - viewport > 2,
       controlsIncomplete: omitted || ordered.length > maxElements,
+      hasNestedContent: document.querySelectorAll('iframe,frame').length > 0 ||
+        Array.prototype.slice.call(document.querySelectorAll('*'), 0, maxScanned).some(node => !!node.shadowRoot),
     };
     return {page: page(), controls, navigation};
   };
@@ -444,6 +447,7 @@ function (request) {
         }
         case 'select': {
           const index = control.item.options.indexOf(input.text);
+          if (index !== control.item.options.lastIndexOf(input.text)) return fail('OPTION_UNKNOWN');
           if (index < 0 || control.options[index].matches(':disabled')) return fail('OPTION_UNKNOWN');
           e.selectedIndex = index;
           e.dispatchEvent(new Event('change', {bubbles:true}));

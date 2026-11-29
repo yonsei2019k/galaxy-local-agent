@@ -88,7 +88,8 @@ object CloudAgentFinals {
             }
             if(isClick&&destinationFailure!=null)return "$target 누름 · $destinationFailure"
             return when((page?.get("error") as? JsonPrimitive)?.contentOrNull){
-                "ELEMENT_OBSCURED"->"다른 화면이 $target 가림 · 못 누름"
+                "ELEMENT_OBSCURED"->"다른 화면에 ${target}이 가려져서 누르지 못했어요. 가리고 있는 창부터 확인해야 해요."
+                "OPTION_UNKNOWN"->"고를 항목을 하나로 확인할 수 없었어요. 선택지의 이름을 다시 확인해야 해요."
                 "ELEMENT_UNAVAILABLE"->"$target 못 찾음 · 여기서 멈춤"
                 "SNAPSHOT_STALE"->"누르기 전에 화면이 바뀜 · 다음 버튼 못 봄"
                 "TRANSACTION_READBACK_REQUIRED"->"앞 거래 결과를 못 봄 · 주문이나 예약 내역 확인 필요"
@@ -111,8 +112,10 @@ object CloudAgentFinals {
             }
         }
         val title=label(page?.get("title"))
+        val nestedContent=(page?.get("navigation") as? JsonObject)?.get("hasNestedContent")==JsonPrimitive(true)
         return when {
             clicked!=null->"‘$clicked’ 누른 뒤 화면 확인함 · 다음 동작은 안 함"
+            nestedContent->"사이트는 열었지만 페이지 안에 따로 들어 있는 화면의 버튼까지는 읽지 못했어요. 그 화면에 필요한 버튼이 있는지 확인해야 해요."
             title!=null->"‘$title’ 화면까지 열어 봄 · 다음 동작이나 끝 표시 못 찾음"
             else->"사이트 화면까지 열어 봄 · 다음 동작이나 끝 표시 못 찾음"
         }
