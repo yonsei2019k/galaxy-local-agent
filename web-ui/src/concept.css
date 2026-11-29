@@ -83,7 +83,15 @@
 .welcome-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .welcome-character { display: grid; place-items: center; }
 .welcome-character .character { display: block; }
-.welcome--plain { justify-content: flex-start; padding: 0 0 12px; }
+.welcome--plain { justify-content: flex-start; padding: 0 0 16px; }
+/* Short phones: a smaller 집순이 and tighter hero so the suggestions keep clear space above the composer. */
+@media (max-height: 700px) {
+  .welcome--plain .welcome-hero { gap: 6px; padding-block: 4px; }
+  .welcome--plain .welcome-character .character { width: 92px; height: 92px; }
+  .welcome--plain h1 { font-size: 20px; }
+  .welcome--plain .room-suggestions { gap: 6px; margin-top: 12px; }
+  .welcome--plain .suggestion-chip { min-height: 46px; padding-block: 10px; }
+}
 .welcome--plain .welcome-hero { flex: 1 1 auto; justify-content: center; padding-block: 12px; }
 .welcome h1 { font-size: 22px; font-weight: var(--fw-heavy); letter-spacing: -0.03em; color: var(--color-ink); }
 .welcome .welcome-hero p { margin: 0; color: var(--color-text-sub); font-size: 14px; }
