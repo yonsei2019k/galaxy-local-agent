@@ -983,7 +983,13 @@ class MainActivity : ComponentActivity() {
                                     else->openPanel(when(panel){"chat"->0;"images"->7;"tools"->3;"projects"->10;"history"->6;else->4})
                                 }
                             }
-                            "copy"->{val id=payload.getValue("messageId").jsonPrimitive.content;if(messages.any{it.id==id&&(it.role=="assistant"||officeAuthor(it.role)!=null)})chat.copyMessage(id)}
+                            "copy"->{
+                                val id=payload.getValue("messageId").jsonPrimitive.content
+                                val message=messages.firstOrNull{it.id==id}
+                                if(message!=null&&(message.role=="user"||message.role=="assistant"||officeAuthor(message.role)!=null)){
+                                    chat.copyMessage(id,composerThreadId,currentBranchId,fromUser=message.role=="user")
+                                }
+                            }
                             "openPdfEmail"->{
                                 val id=payload.getValue("messageId").jsonPrimitive.content
                                 val preview=pdfDrafts[id]

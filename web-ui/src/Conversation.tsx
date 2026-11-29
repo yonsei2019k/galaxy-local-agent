@@ -194,8 +194,11 @@ function Message({ message, previous, previousHasCards, previews, enabled, onCop
         </button>}
         {previews.map(preview => <ResultFigure key={preview.kind + preview.src} preview={preview} />)}
       </div> : <div className="message-text" dir="auto"><StickerText text={message.text} /></div>}
-      {(assistant || user) && !!message.text.trim() && (
+      {(assistant || user) && hasText && (
         <div className="message-actions">
+          <button type="button" className="icon-button message-copy" disabled={!enabled}
+            aria-label={user ? '내 메시지 복사' : '답변 복사'} title={user ? '내 메시지 복사' : '답변 복사'}
+            onClick={() => onCopy(message.id)}><Icon name="copy" /></button>
           {assistant
             ? <>
                 {onSpeak && <button type="button" className="icon-button icon-button--compact"

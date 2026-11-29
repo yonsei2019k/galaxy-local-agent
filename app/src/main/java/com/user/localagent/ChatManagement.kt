@@ -258,13 +258,17 @@ fun ChatRunCoordinator.regenerate(messageId: String) = manage {
     status.value = "새 분기에서 답변을 다시 생성합니다. 기존 도구 작업을 재실행하지 않습니다."
 }
 
-fun ChatRunCoordinator.copyMessage(messageId: String) = manage {
-    val text = com.user.localagent.externalagent.CloudAgentFinals.visibleAnswer(app.repository.chat.fullMessageText(messageId))
-    val clip = ClipData.newPlainText("집순이 답변", text).apply {
+fun ChatRunCoordinator.copyMessage(messageId: String, threadId: String, branchId: String, fromUser: Boolean) = manage {
+    if (selectedThreadId.value != threadId || viewportState.value?.branchId != branchId) return@manage
+    val stored = app.repository.chat.fullMessageText(messageId)
+    if (selectedThreadId.value != threadId || viewportState.value?.branchId != branchId) return@manage
+    val text = if (fromUser) stored else com.user.localagent.externalagent.CloudAgentFinals.visibleAnswer(stored)
+    if (text.isBlank()) return@manage
+    val clip = ClipData.newPlainText(if (fromUser) "내 메시지" else "집순이 답변", text).apply {
         description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
     }
     (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(clip)
-    status.value = "답변 전체를 복사했습니다."
+    status.value = if (fromUser) "내 메시지를 복사했습니다." else "답변 전체를 복사했습니다."
 }
 
 fun ChatRunCoordinator.exportMessage(messageId: String) = manage {
