@@ -119,7 +119,11 @@
 
 /* S4. 집순이's answer: plain body text, no bubble and no name label (the header already names her). */
 .workspace--single .message-label { display: none; }
-.workspace--single .messages { gap: 16px; }
+.workspace--single .messages { gap: 12px; }
+/* One even 12px step inside a turn (bubble, its work card, the answer); a new turn of the owner's adds 8px more. */
+.workspace--single .messages > .message--user:not(:first-child) { margin-top: 8px; }
+.workspace--single .assistant-text > :first-child { margin-top: 0; }
+.workspace--single .work-cards { margin-top: 12px; }
 .workspace--single .message--continued { margin-top: 0; }
 .workspace--single .message-actions { margin: 4px 0 0 -8px; gap: 0; }
 .workspace--single .message-actions .icon-button { color: var(--color-text-faint); }
@@ -169,7 +173,7 @@
   .workspace--single .work-progress span { animation: concept-progress 3s ease-in-out infinite alternate; }
 }
 @keyframes concept-progress { from { transform: translateX(-100%); } to { transform: translateX(190%); } }
-.workspace--single .work-cards { gap: 8px; }
+.workspace--single .work-cards { gap: 12px; }
 
 /* The progress report as the same grey card: face on the left, the report beside it. */
 .workspace--single .execution-report {
