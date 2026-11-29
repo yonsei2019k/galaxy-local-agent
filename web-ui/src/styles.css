@@ -465,7 +465,8 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
   background: var(--color-surface-sunken);
 }
 .main-column--chat-design .conversation-bubble:has(section, figure, table) { max-width: 100%; }
-.main-column--chat-design .message--user { max-width: 80%; border-radius: 20px 20px 6px 20px; }
+.main-column--chat-design .message--user { max-width: 80%; }
+.main-column--chat-design .message--user .message-text { border-radius: 20px 20px 6px 20px; }
 .main-column--chat-design .assistant-text, .main-column--chat-design .message-text { font-weight: 450; line-height: 1.55; }
 .main-column--chat-design .message--user .message-text { font-weight: 600; }
 .main-column--chat-design .message-label { font-size: var(--fs-small); }
@@ -473,10 +474,14 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 .message--continued { margin-top: -6px; }
 /* The owner's own words: an ink bubble with white text and a small tail corner. */
 .message--user {
-  position: relative;
+  display: grid;
+  justify-items: end;
   justify-self: end;
   width: fit-content;
   max-width: 82%;
+}
+.message--user .message-text {
+  min-width: 0;
   padding: 10px 14px;
   border: 0;
   border-radius: var(--radius-card) var(--radius-card) 6px var(--radius-card);
@@ -485,8 +490,10 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 }
 .message--system, .message--tool { color: var(--color-muted); }
 .message--system .message-text, .message--tool .message-text { font-size: var(--fs-small); line-height: 1.4; color: var(--color-muted); }
-.message-actions { display: flex; gap: 3px; margin: 0 0 0 -6px; }
+.message-actions { display: flex; align-items: center; gap: 3px; margin: 0 0 0 -6px; }
 .message-actions .icon-button { color: var(--color-text-sub); }
+.message-actions .message-copy { width: 44px; height: 44px; }
+.message-actions .message-copy svg { width: 17px; height: 17px; }
 /* The more button draws 28px tall but keeps a 44px hit area. */
 .message-actions .icon-button--compact { height: 28px; }
 .message-actions .icon-button--compact::after { inset: -8px -4px; }
@@ -507,7 +514,7 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 }
 .answer-menu-list button { min-height: 44px; padding: 0 14px; border: 0; border-radius: var(--radius-chip); background: transparent; color: var(--color-text); font: inherit; font-size: var(--fs-body); font-weight: var(--fw-medium); text-align: start; cursor: pointer; }
 .answer-menu-list button:hover, .answer-menu-list button:focus-visible { background: var(--color-surface-sunken); }
-.message--user .message-actions { position: absolute; right: 100%; bottom: 0; margin: 0 4px 0 0; }
+.message--user .message-actions { margin: 0; }
 
 /* Work cards live in work/work.css; .task-card remains only as the empty slot for native chat cards. */
 .messages > .task-card { align-self: flex-start; width: min(100%, 37rem); }

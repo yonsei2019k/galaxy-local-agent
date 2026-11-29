@@ -664,11 +664,24 @@ describe('native conversation', () => {
     expect(host.querySelector('.main-column--chat-design .message--assistant .assistant-text')?.textContent).toBe('답')
   })
 
-  it('keepsSingleMenuAndRemovesCopyIcon', () => {
+  it('copies a user message or assistant answer directly and omits work records and empty answers', () => {
     mount()
-    snapshot({ ...base, messages: [{ id: 'a1', role: 'assistant', text: '답' }] })
-    expect(host.querySelector('[aria-label="답변 복사"]')).toBeNull()
-    expect(host.querySelectorAll('.message-actions button')).toHaveLength(1)
+    snapshot({ ...base, messages: [
+      { id: 'u1', role: 'user', text: '질문' },
+      { id: 'a1', role: 'assistant', text: '답' },
+      { id: 's1', role: 'system', text: '작업 기록' },
+      { id: 'a2', role: 'assistant', text: ' ' },
+    ] })
+    click('내 메시지 복사')
+    click('답변 복사')
+    expect(requests().filter(r => r.action === 'copy')).toEqual([
+      { version: 1, threadId: 'thread-a', branchId: 'branch-a', action: 'copy', payload: { messageId: 'u1' } },
+      { version: 1, threadId: 'thread-a', branchId: 'branch-a', action: 'copy', payload: { messageId: 'a1' } },
+    ])
+    expect(host.querySelectorAll('.message-copy')).toHaveLength(2)
+    expect(host.querySelector('[role="menu"]')).toBeNull()
+    expect(postIntent({ ...base, messages: [{ id: 's1', role: 'system', text: '작업 기록' }] },
+      { action: 'copy', payload: { messageId: 's1' } })).toBe(false)
   })
 
   it('copiesThroughAnswerMenuPopover', () => {
