@@ -1094,22 +1094,15 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 androidx.activity.compose.BackHandler {returnToParent()}
-                Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically) {
-                    TextButton(onClick=::returnToParent,contentPadding=PaddingValues(start=4.dp,end=12.dp),
-                        modifier=Modifier.semantics(mergeDescendants=true){contentDescription=if(returnsToSettings)"설정으로 돌아가기"else"대화로 돌아가기"}){
-                        ZipIcon(com.user.localagent.runtime.R.drawable.zi_back,null,tint=ZipHapColors.TextPrimary,size=22.dp)
-                        Spacer(Modifier.width(4.dp))
-                        Text(if(returnsToSettings)"설정"else"대화",color=ZipHapColors.TextPrimary)
-                    }
-                    Spacer(Modifier.weight(1f))
-                    if(tab==4 && !manualSettings) TextButton(onClick={showManual(SettingsLink.MANUAL)}){Text("수동 설정",color=ZipHapTokens.CobaltText)}
+                ZipTopBar(::returnToParent,if(returnsToSettings)"설정으로 돌아가기"else"대화로 돌아가기",Modifier.offset(x=(-8).dp)){
+                    if(tab==4 && !manualSettings) ZipPillButton("수동 설정",{showManual(SettingsLink.MANUAL)},Modifier.offset(x=8.dp))
                 }
                 run {
                     val title=if(tab==4&&settingsPage==SettingsPage.HOME&&!manualSettings)"나의 집순이"
                         else if(tab==4)settingsPage.title
                         else if(tab==DISCOVER_TAB&&showServiceCatalog)"앱과 서비스"
                         else listOf("","음성을 글로 바꾸기","","파일 작업","설정","","보관함","이미지 작업실","","웹·쇼핑 검색","프로젝트","연락처","둘러보기","대화 검색")[tab]
-                    ZipScreenTitle(title,Modifier.padding(start=4.dp,top=2.dp,bottom=12.dp))
+                    ZipScreenTitle(title,Modifier.padding(start=4.dp,bottom=12.dp))
                 }
                 val panelStatus=if(tab==7)imageStudioStatus else state
                 if(panelStatus.isNotBlank() && (tab!=4 || manualSettings))Text(panelStatus,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=12.dp))
@@ -1406,16 +1399,11 @@ class MainActivity : ComponentActivity() {
                     item {ZipSection {
                         SettingsRow(com.user.localagent.connections.CONNECTIONS_TITLE,"휴대폰, 계정, 컴퓨터의 연결을 확인해요.",
                             com.user.localagent.runtime.R.drawable.zi_link,onOpen=onConnections)
-                        ZipInsetDivider()
                         SettingsRow("음성을 글로 바꾸기","녹음에 쓸 언어와 휴대폰의 음성 인식을 설정해요.",com.user.localagent.runtime.R.drawable.zi_microphone,ZipTone.Lilac){onOpen(1)}
-                        ZipInsetDivider()
                         SettingsRow("개인정보와 권한","화면 접근이나 전에 허용한 작업을 확인해요.",com.user.localagent.runtime.R.drawable.zi_shield,ZipTone.Mint){onPage(SettingsPage.PRIVACY)}
-                        ZipInsetDivider()
                         SettingsRow("자동으로 도와주기","통화 뒤 정리하거나 사용 중에 도움을 받도록 설정해요.",com.user.localagent.runtime.R.drawable.zi_sparkle,ZipTone.Sun){onPage(SettingsPage.AUTOMATION)}
-                        ZipInsetDivider()
                         SettingsRow("앱 업데이트","새 버전을 확인하고 설치해요.",com.user.localagent.runtime.R.drawable.zi_download){onPage(SettingsPage.UPDATES)}
                         if(showChatRecoveryLinks){
-                            ZipInsetDivider()
                             SettingsRow("대화 기록","저장한 대화를 찾아요.",com.user.localagent.runtime.R.drawable.zi_history,ZipTone.Neutral){onOpen(6)}
                         }
                     }}
