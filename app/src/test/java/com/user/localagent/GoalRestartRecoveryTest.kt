@@ -36,6 +36,54 @@ class GoalRestartRecoveryTest {
     private fun decide(row:ChatRunRecord)=goalSegmentDecision(row,goal,"scope",started+100,goalRunEffectsUnresolved(row,"scope"))
     private fun restart(row:ChatRunRecord)=goalRestartDecision(row,goal,"scope",started+100,goalRunEffectsUnresolved(row,"scope"))
 
+    @Test fun admittedGoalCanResumeBeforeFirstDispatchButLegacyMissingEvidenceCannot() {
+        val queued=row(null,status="queued",errorCode=null).copy(contextJson=request.toJson())
+        val interrupted=queued.copy(status="interrupted",startedAt=started,finishedAt=started+20,errorCode="process_restarted",
+            contextJson=recordGoalAdmission(queued))
+        assertTrue(restart(interrupted) is GoalSegmentDecision.Continue)
+        assertTrue(goalRunEffectsUnresolved(interrupted,"different-scope"))
+        assertTrue(goalRunEffectsUnresolved(interrupted.copy(contextJson=request.toJson()),"scope"))
+        val evidence=Json.parseToJsonElement(interrupted.contextJson).jsonObject
+        val inFlight=JsonObject(evidence+("sharedEngineState" to Json.parseToJsonElement(checkpoint(finish=false))))
+        assertTrue(goalRunEffectsUnresolved(interrupted.copy(contextJson=inFlight.toString()),"scope"))
+    }
+
+    @Test fun savedLocalApprovalCanBeRestoredOnlyBeforeDispatchAndWithoutOwnerStop()=runBlocking {
+        val empty=FakeGoalExecutionJournal(goalJournalBinding(request,"scope").toString()).use {it.checkpoint()}
+        val candidate=GoalSavedApproval(call,"Review exact synthetic action")
+        val original=Json.parseToJsonElement(row(empty,status="running",errorCode=null).contextJson).jsonObject
+        val context=JsonObject(original+mapOf(
+            GOAL_SAVED_APPROVAL to candidate.json(),
+            "localGoalJournal" to buildJsonObject {
+                put("scopeKey","scope");put("pending",true);put("uncertain",false)
+            }))
+        val waiting=row(empty,status="running",errorCode=null).copy(contextJson=context.toString())
+        assertEquals(call.arguments,GoalSavedApproval.read(context)?.call?.arguments)
+        assertTrue(goalApprovalCanPark(waiting))
+        assertFalse(goalRunEffectsUnresolved(waiting.copy(status="paused",errorCode=GOAL_OWNER_INPUT),"scope"))
+        assertFalse(goalApprovalCanPark(waiting.copy(errorCode=GOAL_STOP_REQUESTED)))
+        assertFalse(goalApprovalCanPark(waiting.copy(contextJson=JsonObject(context+
+            ("sharedEngineState" to Json.parseToJsonElement(checkpoint(finish=false)))).toString())))
+    }
+
+    @Test fun aClaimedApprovalCanBeParkedAfterItsExactNoEffectReceipt() {
+        val write=ToolCall("call-file","write_project_file",buildJsonObject {put("path","x.txt");put("content","synthetic")})
+        val bound=goalJournalBinding(request,"scope").toString()
+        val journal=FakeGoalExecutionJournal(bound)
+        journal.begin(bound,write)
+        val saving=GoalSavedApproval(write,"Synthetic preview").json()
+        fun withApproval(checkpoint:String,approval:JsonObject):ChatRunRecord {
+            val parent=row(checkpoint,status="running",errorCode=null)
+            val context=Json.parseToJsonElement(parent.contextJson).jsonObject
+            return parent.copy(contextJson=JsonObject(context+(GOAL_SAVED_APPROVAL to approval)).toString())
+        }
+        assertFalse(goalApprovalCanPark(withApproval(journal.checkpoint(),saving)))
+        journal.outcome(write,ToolResult(write.id,false,"",VerificationState.FAILED,effectNotApplied=true))
+        val settled=journal.sealCheckpoint()
+        assertTrue(goalApprovalCanPark(withApproval(settled,saving)))
+        assertFalse(goalApprovalCanPark(withApproval(settled,GoalSavedApproval(write.copy(id="different"),null).json())))
+    }
+
     @Test fun aRestartedParentWithAResolvedRecordIsAContinuableCheckpoint() {
         val parent=row(checkpoint())
         assertFalse(goalRunEffectsUnresolved(parent,"scope"))

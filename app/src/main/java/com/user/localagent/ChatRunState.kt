@@ -35,6 +35,7 @@ data class QueuedChatRequest(
     val browserWorkRootRunId:String?=null,
     val goalOwnerReplyParentId:String?=null,
     val goalOwnerReplyParentDigest:String?=null,
+    val goalWorkObservations:JsonArray=JsonArray(emptyList()),
 ) {
     init {
         AgentWorkMode.parse(mode)
@@ -82,6 +83,13 @@ data class QueuedChatRequest(
             require(goalLedger.all {it.sourceRunId in goal.linkedRunIds})
         }
         require(goalSegment!=null||goalLedger.isEmpty())
+        if(goalWorkObservations.isNotEmpty()){
+            require(goalSegment!=null)
+            require(GoalWorkContext.parse(goalWorkObservations).all {
+                val source=it.jsonObject.getValue("sourceRunId").jsonPrimitive.content
+                source==runId||source in checkNotNull(goal).linkedRunIds
+            })
+        }
         browserWorkRootRunId?.let {
             require(if(browserAuthParentRunId!=null)it.isNotBlank()&&it.length<=128&&it!=runId&&it.none(Char::isISOControl)
                 else goalSegment!=null&&it in checkNotNull(goal).linkedRunIds)
@@ -112,6 +120,7 @@ data class QueuedChatRequest(
         screenVisualBinding?.let {put("screenVisualBinding",it)}
         browserAuthParentRunId?.let {put("browserAuthParentRunId",it)}
         if(goalReadbackSeedCount!=0)put("goalReadbackSeedCount",goalReadbackSeedCount)
+        if(goalWorkObservations.isNotEmpty())put("goalWorkObservations",goalWorkObservations)
         browserWorkRootRunId?.let {put("browserWorkRootRunId",it)}
         goalOwnerReplyParentId?.let {put("goalOwnerReplyParentId",it);put("goalOwnerReplyParentDigest",goalOwnerReplyParentDigest)}
         put("previousSteps",buildJsonArray {previousSteps.forEach {step->add(buildJsonObject {put("tool",step.tool);put("arguments",step.arguments);put("state",step.evidence.state.name);put("summary",step.evidence.summary);put("effectNotApplied",step.evidence.effectNotApplied);step.evidence.continuationId?.let {put("continuationId",it)};step.evidence.observationDigest?.let {put("observationDigest",it)};step.evidence.progressDigest?.let {put("progressDigest",it)};step.evidence.auditId?.let {put("auditId",it)};step.evidence.outcomeProof?.let {put("outcomeProof",it)}})}})
@@ -158,7 +167,8 @@ data class QueuedChatRequest(
                 o["goalReadbackSeedCount"]?.let {require(it is JsonPrimitive&&!it.isString);it.int}?:0,
                 o["browserWorkRootRunId"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
                 o["goalOwnerReplyParentId"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
-                o["goalOwnerReplyParentDigest"]?.let {require(it is JsonPrimitive&&it.isString);it.content})
+                o["goalOwnerReplyParentDigest"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
+                o["goalWorkObservations"]?.let(GoalWorkContext::parse)?:JsonArray(emptyList()))
         }
     }
 }

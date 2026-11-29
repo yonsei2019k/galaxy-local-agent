@@ -1,8 +1,10 @@
 package com.user.localagent
 
 import com.user.localagent.core.ToolCall
+import com.user.localagent.core.ToolRegistry
 import com.user.localagent.core.ToolResult
 import com.user.localagent.core.WorkSegments
+import com.user.localagent.data.ChatRunRecord
 import com.user.localagent.externalagent.ExternalAgentContract
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
@@ -10,6 +12,68 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 
 internal const val GOAL_PRE_DISPATCH_APPROVAL="hostGoalPreDispatchApproval"
+internal const val GOAL_ADMISSION="hostGoalAdmittedBeforeDispatch"
+internal const val GOAL_SAVED_APPROVAL="hostGoalSavedApproval"
+
+internal class GoalApprovalWaiting:CancellationException()
+
+internal data class GoalSavedApproval(val call:ToolCall,val review:String?) {
+    fun json():JsonObject=buildJsonObject {
+        put("id",call.id);put("tool",call.name);put("arguments",call.arguments);put("review",review)
+    }
+    companion object {
+        fun read(context:JsonObject):GoalSavedApproval?=runCatching {
+            val saved=context[GOAL_SAVED_APPROVAL] as? JsonObject ?: return@runCatching null
+            require(saved.keys==setOf("id","tool","arguments","review"))
+            fun field(key:String)=(saved[key] as? JsonPrimitive)?.takeIf {it.isString}?.content
+            val id=checkNotNull(field("id"))
+            require(id.isNotBlank()&&id.length<=100)
+            val call=ToolCall(id,checkNotNull(field("tool")),saved.getValue("arguments").jsonObject)
+            ToolRegistry.validate(call)
+            val review=field("review")
+            require((review==null&&saved["review"]==JsonNull)||review!=null&&review.length<=12_000)
+            GoalSavedApproval(call,review)
+        }.getOrNull()
+    }
+}
+
+/** A parked approval carries no reusable approval decision and cannot settle a dispatched effect. */
+internal fun goalApprovalCanPark(row:ChatRunRecord):Boolean = runCatching {
+    if(row.errorCode==GOAL_STOP_REQUESTED)return@runCatching false
+    val context=Json.parseToJsonElement(row.contextJson).jsonObject
+    if(GoalSavedApproval.read(context)==null)return@runCatching false
+    val request=QueuedChatRequest.fromJson(row.contextJson)
+    val segment=request.goalSegment?:return@runCatching false
+    !goalNativeEffectsUnresolved(row.copy(status="paused",errorCode=GOAL_OWNER_INPUT),segment.scopeKey,true)
+}.getOrDefault(false)
+
+internal fun goalApprovalNotDispatched(native:JsonObject,call:ToolCall):Boolean {
+    if(native["inFlight"]!=JsonNull||native["inFlightTool"]!=JsonNull)return false
+    val events=native["events"] as? JsonArray ?:return false
+    fun kind(index:Int)=(events.getOrNull(index) as? JsonObject)?.get("kind") as? JsonObject
+    return kind(events.lastIndex-1)==buildJsonObject {
+        put("type","tool_started");put("effect_id",call.id);put("tool",call.name)
+    }&&kind(events.lastIndex)==buildJsonObject {
+        put("type","tool_finished");put("effect_id",call.id);put("state","not_applied")
+    }
+}
+
+internal fun recordGoalAdmission(row:ChatRunRecord):String {
+    val request=QueuedChatRequest.fromJson(row.contextJson)
+    check(row.startedAt==null&&request.runId==row.id&&request.goalSegment!=null&&
+        request.continuation==null&&request.previousSteps.size==request.goalReadbackSeedCount)
+    val context=Json.parseToJsonElement(row.contextJson).jsonObject
+    check(GOAL_ADMISSION !in context && "sharedEngineState" !in context)
+    return JsonObject(context+mapOf(GOAL_ADMISSION to JsonPrimitive(row.id),"goalActiveMs" to JsonPrimitive(0L)))
+        .toString().also {check(it.length<=2_000_000)}
+}
+
+internal fun goalAdmissionProvesNoDispatch(row:ChatRunRecord,request:QueuedChatRequest,context:JsonObject,scopeKey:String):Boolean =
+    goalParentRestarted(row)&&row.startedAt!=null&&request.goalSegment?.scopeKey==scopeKey&&request.runId==row.id&&
+        context[GOAL_ADMISSION]==JsonPrimitive(row.id)&&
+        request.previousSteps.size==request.goalReadbackSeedCount&&
+        listOf("sharedEngineState","localGoalJournal",GOAL_PRE_DISPATCH_APPROVAL,
+            InterruptedGoalFileCheck.KEY,GOAL_LAUNCH_COMMIT).none {it in context}
 
 internal fun goalPreDispatchApproval(native:JsonObject,context:JsonObject):Pair<String,String>? {
     val marker=context[GOAL_PRE_DISPATCH_APPROVAL] as? JsonObject ?: return null

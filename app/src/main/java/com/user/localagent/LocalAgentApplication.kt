@@ -28,6 +28,11 @@ open class LocalAgentApplication : Application() {
             catch (error: Exception) { FailureLog.record(this@LocalAgentApplication,"goal_wait_restore",error) }
         }
         maintenance.launch {
+            try { container.scopedRuns.recoverGoalContinuations(background=true) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { FailureLog.record(this@LocalAgentApplication,"goal_background_recovery",error) }
+        }
+        maintenance.launch {
             com.user.localagent.compute.PcTransport.pairedReachable.collect { reachable ->
                 if (reachable) try { container.goalWaits.onPcAvailable() }
                 catch (cancel: CancellationException) { throw cancel }

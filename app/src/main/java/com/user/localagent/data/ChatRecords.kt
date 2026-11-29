@@ -549,9 +549,10 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         ChatRunRecord(id=runId,threadId=threadId,branchId=branchId,userMessageId=userMessageId,projectId=t.projectId,threadRevision=t.revision,
             projectRevision=p?.revision?:0,modelId=modelId,contextSize=contextSize,thinking=thinking,contextJson=contextJson).also {dao.run(it);if(userMessageId!=null&&reserveAssistant)beginAssistant(it.id)}
     }
-    suspend fun startRun(runId:String):ChatRunRecord=database.withTransaction {
+    suspend fun startRun(runId:String,recordGoalAdmission:Boolean=false):ChatRunRecord=database.withTransaction {
         val r=validRun(runId);check(r.status=="queued"){"대기 상태인 작업만 시작할 수 있습니다."}
-        r.copy(status="running",startedAt=now(),updatedAt=now()).also {dao.run(it)}
+        val envelope=if(recordGoalAdmission)com.user.localagent.recordGoalAdmission(r) else r.contextJson
+        r.copy(status="running",startedAt=now(),updatedAt=now(),contextJson=envelope).also {dao.run(it)}
     }
     /** User text and its restartable queue envelope commit together before submission is acknowledged. */
     suspend fun enqueueUserRun(threadId:String,branchId:String,text:String,modelId:String,thinking:Boolean,runId:String=UUID.randomUUID().toString(),
@@ -798,12 +799,22 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         dao.run(run.copy(contextJson=saved,updatedAt=now()))
     }
 
-    internal suspend fun recordInterruptedGoalFileMatch(expected:ChatRunRecord):ChatRunRecord=database.withTransaction {
+    internal suspend fun recordInterruptedGoalFileMatch(expected:ChatRunRecord,reconciled:String?=null):ChatRunRecord=database.withTransaction {
         val run=checkNotNull(dao.run(expected.id))
         check(run==expected&&run.status=="interrupted"&&run.errorCode=="goal_autopilot_unknown_effect")
         checkBinding(run)
         val context=Json.parseToJsonElement(run.contextJson).jsonObject
         check(context[com.user.localagent.InterruptedGoalFileCheck.KEY] is JsonObject)
+        if(reconciled!=null){
+            require(reconciled.length<=2_000_000)
+            val next=run.copy(contextJson=com.user.localagent.ChatExecutionReport.retain(run.contextJson,reconciled),
+                updatedAt=now(),errorCode="process_restarted")
+            val request=com.user.localagent.QueuedChatRequest.fromJson(next.contextJson)
+            val scope=checkNotNull(request.goalSegment).scopeKey
+            check(!com.user.localagent.goalRunEffectsUnresolved(next,scope))
+            dao.run(next)
+            return@withTransaction next
+        }
         val saved=JsonObject((context-com.user.localagent.InterruptedGoalFileCheck.KEY)+
             (com.user.localagent.InterruptedGoalFileCheck.MATCHED to JsonPrimitive(true))).toString()
         run.copy(contextJson=saved,updatedAt=now()).also {dao.run(it)}
@@ -1037,15 +1048,17 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         val stoppedByOwner=ScheduledReadPolicy.isId(r.id)&&r.errorCode==ScheduledReadPolicy.STOP_REQUESTED ||
             r.errorCode==com.user.localagent.GOAL_STOP_REQUESTED
         val stoppedAuth=r.errorCode==com.user.localagent.BrowserAuthContinuation.OWNER_CANCELLED
+        val parkedApproval=!stoppedByOwner&&!stoppedAuth&&com.user.localagent.goalApprovalCanPark(r)
         val browserAuth=!stoppedAuth&&r.status=="running"&&runCatching {
             val request=com.user.localagent.QueuedChatRequest.fromJson(r.contextJson)
             com.user.localagent.BrowserAuthContinuation.allowsOrdinaryHandoff(request)&&
                 com.user.localagent.BrowserAuthContinuation.canReopenLogin(r.contextJson)
         }.getOrDefault(false)
-        return r.copy(status=when {stoppedByOwner||stoppedAuth->"cancelled";browserAuth->"paused";else->"interrupted"},
+        return r.copy(status=when {stoppedByOwner||stoppedAuth->"cancelled";browserAuth||parkedApproval->"paused";else->"interrupted"},
             errorCode=when {
                 stoppedByOwner->r.errorCode
                 stoppedAuth->com.user.localagent.BrowserAuthContinuation.OWNER_CANCELLED
+                parkedApproval->com.user.localagent.GOAL_OWNER_INPUT
                 browserAuth->"waiting_browser_auth"
                 r.status=="waiting_approval"&&runCatching {
                     val stored=Json.parseToJsonElement(r.contextJson).jsonObject

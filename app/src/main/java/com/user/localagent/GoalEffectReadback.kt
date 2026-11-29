@@ -3,6 +3,8 @@ package com.user.localagent
 import com.user.localagent.core.ProjectPaths
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ToolResult
+import com.user.localagent.core.ToolRegistry
+import com.user.localagent.core.HarnessStep
 import com.user.localagent.core.VerificationState
 import kotlinx.serialization.json.*
 
@@ -43,10 +45,12 @@ internal data class GoalFileReadback(val path:String,val sha256:String,val size:
 internal object InterruptedGoalFileCheck {
     const val KEY="hostDispatchedGoalFileV1"
     const val MATCHED="hostInterruptedGoalFileMatches"
+    const val RECEIPT="hostRecoveredGoalFile"
     private val hashPattern=Regex("[a-f0-9]{64}")
 
-    fun marker(call:ToolCall,file:GoalFileReadback)=buildJsonObject {
+    fun marker(call:ToolCall,file:GoalFileReadback,stepCount:Int?=null)=buildJsonObject {
         put("callId",call.id);put("path",file.path);put("sha256",file.sha256);put("bytes",file.size)
+        if(stepCount!=null){put("arguments",call.arguments);put("stepCount",stepCount)}
     }
 
     fun activeCallMatches(native:JsonObject?,id:JsonElement?):Boolean =
@@ -57,11 +61,34 @@ internal object InterruptedGoalFileCheck {
         val native=context["sharedEngineState"] as? JsonObject?:return null
         if(native["binding"]!=binding||native["closed"]!=JsonPrimitive(false)||native["uncertain"]!=JsonPrimitive(false))return null
         val saved=context[KEY] as? JsonObject?:return null
-        if(saved.keys!=setOf("callId","path","sha256","bytes")||!activeCallMatches(native,saved["callId"]))return null
+        val fields=setOf("callId","path","sha256","bytes")
+        if(saved.keys !in setOf(fields,fields+setOf("arguments","stepCount"))||!activeCallMatches(native,saved["callId"]))return null
         fun field(key:String)=(saved[key] as? JsonPrimitive)?.takeIf {it.isString}?.content
         val path=field("path")?.takeIf {runCatching {ProjectPaths.segments(it).joinToString("/")==it}.getOrDefault(false)}?:return null
         val hash=field("sha256")?.takeIf(hashPattern::matches)?:return null
         val bytes=(saved["bytes"] as? JsonPrimitive)?.takeUnless{it.isString}?.longOrNull?.takeIf{it in 0..48_000L}?:return null
-        return GoalFileReadback(path,hash,bytes)
+        val file=GoalFileReadback(path,hash,bytes)
+        if("arguments" in saved&&dispatched(saved)?.let {GoalFileReadback.intended(it.first)}!=file)return null
+        return file
+    }
+
+    fun dispatched(saved:JsonObject):Pair<ToolCall,Int>? = runCatching {
+        val call=ToolCall(saved.getValue("callId").jsonPrimitive.content,"write_project_file",saved.getValue("arguments").jsonObject)
+        ToolRegistry.validate(call)
+        val count=saved.getValue("stepCount").jsonPrimitive.let {check(!it.isString);it.int}
+        check(count in 0 until com.user.localagent.core.WorkSegments.STEP_BUDGET)
+        call to count
+    }.getOrNull()
+
+    fun verifiedSteps(request:QueuedChatRequest,call:ToolCall,count:Int,result:ToolResult):List<HarnessStep> {
+        check(count in request.goalReadbackSeedCount..request.previousSteps.size)
+        val existing=request.previousSteps.drop(count).singleOrNull()
+        check(request.previousSteps.size==count||existing?.let {it.tool==call.name&&it.arguments==call.arguments}==true)
+        if(existing?.evidence?.state==VerificationState.VERIFIED)return request.previousSteps
+        val evidence=goalToolStepEvidence(call,result).copy(
+            progressDigest=observedGoalProgress(call,result),
+            auditId="file-readback:"+goalDigest(request.runId+":"+call.id),
+            outcomeProof=goalOutcomeProof(call,result))
+        return request.previousSteps.take(count)+HarnessStep(call,evidence)
     }
 }

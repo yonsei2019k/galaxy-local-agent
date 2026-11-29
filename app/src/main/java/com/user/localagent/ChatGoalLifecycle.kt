@@ -15,6 +15,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import java.util.UUID
@@ -169,6 +170,8 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
             val browserRoot=sources.lastOrNull()?.let {QueuedChatRequest.fromJson(it.contextJson)}?.takeIf {
                 it.goal?.let { capturedGoal->sameGoalWork(capturedGoal,goal) }==true
             }?.let {it.browserWorkRootRunId?:it.goalSegment?.rootRunId}
+            val workSource=(parent?.contextJson?:answered?.contextJson?:sources.lastOrNull()?.contextJson)
+                ?.let(QueuedChatRequest::fromJson)?.takeIf {old->old.goal?.let {sameGoalWork(it,goal)}==true}
             val readback=nextSegment?.readback?:ownerReadback
             var captured:QueuedChatRequest?=null
             app.repository.chat.enqueueUserRun(access.threadId,branchId,ownerInstruction,modelId,thinking,runId=runId,
@@ -181,7 +184,8 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
                     kakaoReadBinding=capturedKakaoReadBinding,pcImageRecoveryAllowed=capturedPcImageRecoveryAllowed,
                     goalSegment=segment,goalLedger=priorLedger,capturedPcTextDefault=capturedPcTextDefault,
                     browserWorkRootRunId=browserRoot?.takeUnless {it==segment.rootRunId},
-                    goalOwnerReplyParentId=answered?.id,goalOwnerReplyParentDigest=answered?.let {goalDigest(it.contextJson)}).also {request->
+                    goalOwnerReplyParentId=answered?.id,goalOwnerReplyParentDigest=answered?.let {goalDigest(it.contextJson)},
+                    goalWorkObservations=workSource?.goalWorkObservations?:JsonArray(emptyList())).also {request->
                         parent?.let {requireSameGoalAuthority(QueuedChatRequest.fromJson(it.contextJson),request)}
                         // Historical data cannot cross a changed cloud consent/model/branch boundary.
                         sources.forEach {

@@ -41,7 +41,7 @@ data class GoalLedgerEntry(val sourceRunId:String,val stepIndex:Int,val step:Har
 }
 
 internal fun goalDigest(text:String):String=MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8)).joinToString("") {"%02x".format(it)}
-private fun goalCanonical(value:JsonElement):String=when(value) {
+internal fun goalCanonical(value:JsonElement):String=when(value) {
     is JsonObject->value.keys.sorted().joinToString(prefix="{",postfix="}") {JsonPrimitive(it).toString()+":"+goalCanonical(value.getValue(it))}
     is JsonArray->value.joinToString(prefix="[",postfix="]") {goalCanonical(it)}
     else->value.toString()

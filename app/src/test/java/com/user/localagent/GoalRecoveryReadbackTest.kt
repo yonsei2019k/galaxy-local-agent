@@ -74,4 +74,23 @@ class GoalRecoveryReadbackTest {
         assertFalse(matchesCompletedMediaWait(wait,url,sample.copy(positionMs=100)))
         assertFalse(matchesCompletedMediaWait(wait,"https://example.org/lesson?id=8",sample))
     }
+
+    @Test fun matchingFileReplacesExactlyOneUncertainStepAndPreservesTheOriginalArguments() {
+        val call=ToolCall("file-call","write_project_file",buildJsonObject {
+            put("path","result.txt");put("content","synthetic fixture");put("expectedSha256","1".repeat(64))
+        })
+        val expected=checkNotNull(GoalFileReadback.intended(call))
+        val (restored,index)=checkNotNull(InterruptedGoalFileCheck.dispatched(InterruptedGoalFileCheck.marker(call,expected,0)))
+        val result=checkNotNull(expected.confirmed(restored,expected.path,expected.sha256,expected.size))
+        val pending=com.user.localagent.core.HarnessStep(call,
+            com.user.localagent.core.StepEvidence(call.name,VerificationState.UNVERIFIED,"unknown"))
+        val request=QueuedChatRequest("run","thread","branch",null,"fixture","local",false,emptyList(),"user",
+            previousSteps=listOf(pending))
+        val steps=InterruptedGoalFileCheck.verifiedSteps(request,restored,index,result)
+        assertEquals(call.arguments,steps.single().arguments)
+        assertEquals(VerificationState.VERIFIED,steps.single().evidence.state)
+        assertNotNull(steps.single().evidence.outcomeProof)
+        assertSame(steps,InterruptedGoalFileCheck.verifiedSteps(request.copy(previousSteps=steps),restored,index,result))
+        assertNull(InterruptedGoalFileCheck.dispatched(InterruptedGoalFileCheck.marker(call,expected)))
+    }
 }

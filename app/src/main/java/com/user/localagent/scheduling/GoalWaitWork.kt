@@ -118,7 +118,12 @@ internal class GoalWaitWork(private val context: Context) {
             it.foregroundRetry&&!it.ordinaryBrowserAuth&&it.threadId==threadId&&it.parentRunId==parentRunId&&
                 (branchId==null||it.branchId==branchId)&&
                 it.stopReason==null&&it.resumedOnceFor!=it.id
-        }?:return
+        }
+        if(record==null) {
+            val app=(context.applicationContext as? LocalAgentApplication)?.container?:return
+            app.scopedRuns.recoverVisibleGoal(parentRunId,threadId)
+            return
+        }
         val event=record.observedEvent?:return
         val app=(context.applicationContext as? LocalAgentApplication)?.container?:return
         if(app.scopedRuns.isGoalWaitReady(record))app.scopedRuns.wakeGoal(record,event)

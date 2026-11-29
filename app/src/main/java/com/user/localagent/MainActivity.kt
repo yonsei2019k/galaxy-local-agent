@@ -549,12 +549,14 @@ class MainActivity : ComponentActivity() {
                     value=null
                     return@collect
                 }
-                val question=goalOwnerQuestionText(metadata?.get(GOAL_OWNER_QUESTION_TEXT))
+                val savedApproval=metadata?.let(GoalSavedApproval::read)
+                val question=savedApproval?.review?:goalOwnerQuestionText(metadata?.get(GOAL_OWNER_QUESTION_TEXT))
                     ?:app.repository.chat.assistantForRun(id)?.let {app.repository.chat.fullMessageText(it.id).trim().takeLast(1000)}
                 val choices=com.user.localagent.core.NextActionQuestion.readChoices(metadata?.get(com.user.localagent.core.NextActionQuestion.CHOICES_KEY))
                 value=buildJsonObject {
                     put("id",id);put("phase","waiting_input");put("goalOwnerReply",true)
-                    put("label","답변을 기다리고 있어요");put("detail",question.orEmpty());put("canCancel",false)
+                    put("label",if(savedApproval==null)"답변을 기다리고 있어요"else"저장된 승인 · 이어서 검토")
+                    put("detail",question.orEmpty());put("canCancel",false)
                     if(choices.isNotEmpty())put("choices",JsonArray(choices.map {it.toJson()}))
                 }
             }
