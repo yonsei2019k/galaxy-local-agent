@@ -127,6 +127,16 @@ class CodexRoomProviderTests(unittest.TestCase):
         with self.assertRaisesRegex(ProviderError, "ROOM_CODEX_SCOPE"):
             run_room(self.config, {}, "다음 단계", room="a" * 64)
 
+    def test_native_bundled_skill_catalog_does_not_block_the_next_turn(self):
+        self.run_fixture()
+        bundled = self.home / "skills" / ".system"
+        bundled.mkdir(parents=True)
+        (bundled / ".codex-system-skills.marker").touch()
+        self.run_fixture()
+        self.assertIsNotNone(self.message("thread/resume"))
+        (bundled.parent / "custom").mkdir()
+        self.assertIsNone(room_home(self.config))
+
 
 if __name__ == "__main__":
     unittest.main()

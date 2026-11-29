@@ -34,8 +34,15 @@ def room_home(config):
     interactive = Path(os.environ.get("CODEX_HOME", default_home)).resolve()
     if folder in (interactive, default_home.resolve()) or not (folder / ".ziphap-room-runtime-v1").is_file():
         return None
-    # The dedicated home must never load another workspace's executable integrations.
-    if any((folder / name).exists() for name in ("config.toml", "rules", "skills", "plugins", "hooks.json")):
+    # Codex materializes its bundled catalog on the first real turn. Keep custom skill roots out.
+    if any((folder / name).exists() for name in ("config.toml", "rules", "plugins", "hooks.json")):
+        return None
+    skills = folder / "skills"
+    bundled = skills / ".system"
+    if skills.exists() and (skills.is_symlink() or skills.resolve() != skills or not skills.is_dir() or
+            any(entry != bundled for entry in skills.iterdir()) or
+            (bundled.exists() and (bundled.is_symlink() or bundled.resolve() != bundled or not bundled.is_dir() or
+                                   not (bundled / ".codex-system-skills.marker").is_file()))):
         return None
     return folder
 
@@ -85,6 +92,8 @@ def build_room_launch(config, bootstrap, home):
     args = [exe, "app-server", "--listen", "stdio://"]
     for feature in DISABLED_FEATURES:
         args.extend(["--disable", feature])
+    args.extend(["--enable", "skip_host_skill_discovery", "--disable", "skill_search",
+                 "--disable", "skill_mcp_dependency_install"])
     settings = {
         "approval_policy": "never", "sandbox_mode": "read-only", "web_search": "disabled",
         "project_doc_max_bytes": 0, "model_provider": "openai", "forced_login_method": "chatgpt",
