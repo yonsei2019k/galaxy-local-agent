@@ -243,14 +243,21 @@
 
 /* S7. Bottom tabs: lighter and lower. Each tab has its own clay icon; the current tab shows it in full color with
    an ink bold label (no ink pill); the others are a little paler with a grey label; disabled icons turn grey. */
-.workspace--single .bottom-nav { padding: 0 var(--pad) calc(2px + env(safe-area-inset-bottom)); gap: 2px; box-shadow: none; }
-.workspace--single .bottom-nav button { min-height: 48px; gap: 1px; color: var(--color-text-sub); font-size: 11px; font-weight: var(--fw-medium); }
+/* White bar above the gesture area; labels 12px SUIT 600 in AA grey, the current tab ink bold. */
+.workspace--single .bottom-nav {
+  padding: 2px max(var(--pad), env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
+  gap: 2px; background: var(--color-surface); box-shadow: none;
+}
+.workspace--single .bottom-nav button {
+  min-height: 52px; gap: 2px; color: var(--color-text-sub); font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+  line-height: 1.2; letter-spacing: -0.01em;
+}
 .workspace--single .bottom-nav button[aria-current="page"] { color: var(--color-ink); font-weight: var(--fw-heavy); }
 
 /* S8. Clay icons (design/clay.json): colorful soft 3D icons in tabs, the composer and menu rows; the chrome stays
    white, grey and ink. Inactive = paler, disabled = grey; meaning is always in the label or the button name. */
 .workspace .bottom-nav button svg.clay {
-  box-sizing: border-box; width: 28px; height: 28px; padding: 0; border-radius: 0; background: none;
+  box-sizing: border-box; width: 30px; height: 30px; padding: 0; border-radius: 0; background: none;
   filter: saturate(.5) brightness(1.05); opacity: .8;
 }
 .workspace .bottom-nav button[aria-current="page"] svg.clay { background: none; filter: none; opacity: 1; }
