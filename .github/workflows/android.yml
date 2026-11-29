@@ -8,8 +8,8 @@ permissions:
   contents: read
 env:
   # Run 53 published 2102. Local signed upgrades reserved 2103 through 2106.
-  # The signed room App Server canary reserved 2150. Skip that version for OTA releases.
-  RELEASE_VERSION_OFFSET: 2054
+  # Signed S26 canaries reserved 2150 and 2152. Keep OTA versions above both.
+  RELEASE_VERSION_OFFSET: 2055
   RELEASE_TRAIN_START_CODE: 2102
   ZIPHAP_OUTLOOK_CLIENT_ID: ${{ vars.ZIPHAP_OUTLOOK_CLIENT_ID }}
   ZIPHAP_OUTLOOK_TENANT: ${{ vars.ZIPHAP_OUTLOOK_TENANT }}
