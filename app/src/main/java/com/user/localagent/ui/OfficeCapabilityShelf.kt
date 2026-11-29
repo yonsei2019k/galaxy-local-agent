@@ -16,16 +16,13 @@ import com.user.localagent.AppContainer
 import com.user.localagent.core.CapabilityAvailability
 import com.user.localagent.core.ToolCapability
 import com.user.localagent.core.connections.ConnectedService
-import com.user.localagent.core.connections.ConnectionCatalog
 import com.user.localagent.core.connections.ConsumerApp
 import com.user.localagent.core.connections.ConsumerAppCatalog
 import com.user.localagent.core.connections.GovernmentService
 import com.user.localagent.core.connections.LifeServiceCatalog
-import com.user.localagent.connections.ConnectionHub
+import com.user.localagent.connections.*
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.withContext
 
 private data class Example(val title:String,val request:String)
 
@@ -65,7 +62,7 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val context=LocalContext.current
     var capabilities by remember{mutableStateOf<List<ToolCapability>?>(null)}
-    var usedAccounts by remember{mutableStateOf(emptySet<ConnectedService>())}
+    val connectionStates=rememberConnectionStates(context)
     var connectionOnly by rememberSaveable(startOnServices){mutableStateOf(startOnServices)}
     var query by rememberSaveable{mutableStateOf("")}
     var failure by remember{mutableStateOf(false)}
@@ -74,10 +71,6 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED){
             try{
                 capabilities=app.capabilitySnapshot()
-                usedAccounts=withContext(Dispatchers.IO){
-                    val verified=ConnectionHub.get(context).verifiedServiceIds()
-                    ConnectedService.entries.filterTo(mutableSetOf()){it.id in verified}
-                }
                 failure=false
             }
             catch(cancel:CancellationException){throw cancel}
@@ -87,15 +80,14 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
     }
     val detected=capabilities.orEmpty()
     val byId=detected.associateBy{it.id}
-    val accountTools=ConnectionCatalog.tools
     val consumerTools=ConsumerAppCatalog.appForTool
     val text=query.trim()
     fun matches(vararg fields:String)=text.isEmpty()||fields.any{it.contains(text,ignoreCase=true)}
     val showCalendar = matches("휴대폰 캘린더", "일정", "Android")
-    val showConnections = matches("앱과 서비스 연결", "메일", "캘린더", "야놀자", "NOL")
+    val showConnections = matches(CONNECTIONS_TITLE, "메일", "캘린더")
     val showContacts = matches("연락처", "주소록")
     val showMaps = matches("위치", "지도", "길찾기")
-    val accounts = ConnectedService.entries.filter { matches(it.label) }.sortedByDescending { it in usedAccounts }
+    val accounts = ConnectedService.entries.filter { matches(it.label) }.sortedByDescending { connectionStates[it]?.badge==ConnectionBadge.CONNECTED }
     val phoneApps = ConsumerApp.entries.filter { matches(it.label) }
     val publicSites = (GovernmentService.entries.map { it.label } + LifeServiceCatalog.serviceLabels).filter { matches(it) }
     Column(modifier.fillMaxWidth().imePadding(),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -124,8 +116,8 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
                     }
                 }
                 if(showConnections)item{
-                    SettingsEntry("앱과 서비스 연결",
-                        "야놀자(NOL)와 다른 서비스의 연결을 관리해요.",com.user.localagent.runtime.R.drawable.zi_link,onOpen={onConnections(null)})
+                    SettingsEntry(CONNECTIONS_TITLE,
+                        "휴대폰, 계정, 컴퓨터의 연결을 확인해요.",com.user.localagent.runtime.R.drawable.zi_link,onOpen={onConnections(null)})
                 }
                 if(showContacts)item{
                     SettingsEntry("휴대폰 연락처","연락처를 연결하거나 찾아요.",com.user.localagent.runtime.R.drawable.zi_person,onOpen=onContacts)
@@ -134,15 +126,11 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
                     SettingsEntry("위치·지도","현재 위치 권한은 지도 앱에서 설정해요.",com.user.localagent.runtime.R.drawable.zi_compass,onOpen=onMaps)
                 }
                 items(accounts,key={"account-"+it.id}){service->
-                    val all=accountTools.values.filter{it.service==service}.mapNotNull{byId[it.definition.name]}
-                    val reads=all.filterNot{accountTools[it.id]?.writes==true}
-                    val status=when{
-                        service in usedAccounts->"사용한 서비스"
-                        reads.any{it.availability==CapabilityAvailability.INSTALLED}->"읽기 연결 확인됨"
-                        all.any{it.availability==CapabilityAvailability.REQUIRES_PERMISSION}->"계정 연결 필요"
-                        else->"연결 상태 확인 필요"
+                    ZipSection {
+                        ConnectionRow(service.label,serviceClayIcon(service),connectionStates[service]?.badge?:ConnectionBadge.CHECK){
+                            onConnections(service.id)
+                        }
                     }
-                    SettingsEntry(service.label,status,com.user.localagent.runtime.R.drawable.zi_mail,ZipTone.Mint,onOpen={onConnections(service.id)})
                 }
                 items(phoneApps,key={"phone-"+it.id}){item->
                     val all=consumerTools.filterValues{it==item}.keys.mapNotNull(byId::get)

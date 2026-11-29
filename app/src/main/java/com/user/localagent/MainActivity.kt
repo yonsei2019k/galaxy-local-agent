@@ -343,6 +343,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
+        if(intent.getBooleanExtra("open_connections",false))requestedConnections.value=true
         cameraAttachmentName=savedInstanceState?.getString("camera-attachment-name")
         savedInstanceState?.let {saved->saved.getString("attachment-thread-id")?.let {id->saved.getString("attachment-branch-id")?.let {branch->attachmentScope=Triple(id,saved.getLong("attachment-thread-revision"),branch)}}}
         if(intent.hasExtra("open_tab"))requestedTab.value=intent.getIntExtra("open_tab",0).coerceIn(0,10)
@@ -380,7 +381,9 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
     override fun onStop(){if(voicePrompt?.stage!="permission")closeVoiceTalk();app.phoneMedia.cancelListening();RuntimeGate.foreground.set(false);app.scheduleIdleUnload();super.onStop()}
-    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);if(intent.hasExtra("open_tab"))requestedTab.value=intent.getIntExtra("open_tab",0).coerceIn(0,10);openCallReport(intent)}
+    private val requestedConnections=MutableStateFlow(false)
+
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);setIntent(intent);if(intent.getBooleanExtra("open_connections",false))requestedConnections.value=true;if(intent.hasExtra("open_tab"))requestedTab.value=intent.getIntExtra("open_tab",0).coerceIn(0,10);openCallReport(intent)}
 
     private fun openCallReport(intent:Intent) {
         val threadId=intent.getStringExtra("open_thread_id")?:return
@@ -473,7 +476,17 @@ class MainActivity : ComponentActivity() {
         val bookingPayment by webAgent.ownerPaymentCard.collectAsState()
         var connectionsOpen by rememberSaveable {mutableStateOf(false)}
         var connectionServiceId by rememberSaveable {mutableStateOf<String?>(null)}
-        var connectionStatus by remember {mutableStateOf<String?>(null)}
+        var connectionSheet by rememberSaveable {mutableStateOf(false)}
+        val connectionReturnState=androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+        fun openConnections(service:String?=null,contextual:Boolean=false){
+            connectionServiceId=service
+            connectionSheet=contextual&&service!=null
+            connectionsOpen=true
+        }
+        val openRequestedConnections by requestedConnections.collectAsState()
+        LaunchedEffect(openRequestedConnections){
+            if(openRequestedConnections){openConnections();requestedConnections.value=false;intent.removeExtra("open_connections")}
+        }
         LaunchedEffect(loginCard?.id){if(loginCard!=null){chatManagerOpen=false;openPanel(0)}}
         var composerEpoch by remember {mutableLongStateOf(0)}
         val submittedTokens=remember {linkedSetOf<String>()}
@@ -605,9 +618,33 @@ class MainActivity : ComponentActivity() {
         val attachments by app.chatAttachments.state.collectAsState()
         val steerRunId=chat.activeRunId
         val steerThreadId=chat.activeThreadId
+        val connectNol:suspend ()->Boolean = {
+            if(!composerReady||chat.selectedThreadId.value!=composerThreadId||currentBranchId.isBlank()||
+                !webAgent.canStartNolConnection())false
+            else {
+                val guide=com.user.localagent.integrations.NolConnectionGuide
+                val message=app.repository.chat.beginWebsiteConnection(composerThreadId,currentBranchId,guide.request,guide.intro)
+                val binding=com.user.localagent.integrations.AppWebAgent.WorkBinding(message.id,composerThreadId,currentBranchId)
+                val started=webAgent.startNolConnection(binding,message.id)
+                if(started){connectionsOpen=false;openPanel(0)}
+                else app.repository.chat.addMessage(composerThreadId,currentBranchId,"assistant",
+                    "다른 로그인 작업이 열려 있음 · 그 일을 마치고 다시 연결")
+                started
+            }
+        }
+        val assistantBusy by app.runs.busy.collectAsState()
+        val imageWork by app.imageStudio.state.collectAsState()
+        val onConnectionAsk:(String)->Unit={request->connectionsOpen=false;openPanel(0);send(request)}
         Scaffold(containerColor=if(tab==0&&!chatScreenUnavailable)ZipHapColors.Surface else Background,
             contentWindowInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)) {padding->
-            if(tab==0&&chatScreenUnavailable){
+            if(connectionsOpen&&!connectionSheet){
+                Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()){
+                    com.user.localagent.connections.ConnectionsPage(window,connectionServiceId,false,
+                        assistantBusy||imageWork.running||RuntimeGate.benchmark.get(),{connectionsOpen=false},connectNol,
+                        ::openDefaultMap,onConnectionAsk,{status.value=it})
+                }
+            }
+            else if(tab==0&&chatScreenUnavailable){
                 Column(Modifier.fillMaxSize().padding(padding).padding(24.dp),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
                     ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_error,"대화를 열지 못했어요.","다시 열어 보고, 계속 안 되면 앱을 종료한 뒤 다시 실행해 주세요."){
                         Column(horizontalAlignment=Alignment.CenterHorizontally){
@@ -657,7 +694,6 @@ class MainActivity : ComponentActivity() {
                     put("character",character.toJson())
                     characterPickerEpoch?.let {put("openCharacterPicker",it)}
                     put("inlineLogin",connectionsOpen)
-                    if(connectionsOpen)connectionStatus?.let{put("browserLoginStatus",it)}
                     if(inlineCredentials!=null||visibleWebsiteWork!=null)put("websiteCard",buildJsonObject{
                         val workRun=visibleWebsiteWork?.anchorRunId?:websiteBinding?.runId
                         put("id",websiteSlotId?:workRun.orEmpty())
@@ -938,14 +974,10 @@ class MainActivity : ComponentActivity() {
                                     "collab"->Unit
                                     "contacts"->openPanel(CONTACTS_TAB)
                                     "capabilities"->openPanel(DISCOVER_TAB)
-                                    "services"->{openPanel(DISCOVER_TAB);showServiceCatalog=true}
+                                    "services"->openConnections()
                                     "historySearch"->openPanel(HISTORY_SEARCH_TAB)
-                                    "connections","email"->{
-                                        openPanel(0)
-                                        connectionServiceId=if(panel=="email")"gmail" else null
-                                        connectionStatus=null
-                                        connectionsOpen=true
-                                    }
+                                    "connections"->openConnections("computer",contextual=true)
+                                    "email"->openConnections("gmail")
                                     "maps"->openDefaultMap()
                                     "privacy"->{openPanel(4);manualSettings=true;settingsPage=SettingsPage.PRIVACY}
                                     else->openPanel(when(panel){"chat"->0;"images"->7;"tools"->3;"projects"->10;"history"->6;else->4})
@@ -1031,25 +1063,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 }
-                if(connectionsOpen) {
-                    com.user.localagent.connections.ChatConnectionCard(this@MainActivity,window,
-                        initialServiceId=connectionServiceId,
-                        onClose={connectionsOpen=false},onStatus={connectionStatus=it},
-                        onConnectNol={
-                            if(!composerReady||chat.selectedThreadId.value!=composerThreadId||currentBranchId.isBlank()||
-                                !webAgent.canStartNolConnection())false
-                            else {
-                                val guide=com.user.localagent.integrations.NolConnectionGuide
-                                val message=app.repository.chat.beginWebsiteConnection(composerThreadId,currentBranchId,guide.request,guide.intro)
-                                val binding=com.user.localagent.integrations.AppWebAgent.WorkBinding(message.id,composerThreadId,currentBranchId)
-                                val started=webAgent.startNolConnection(binding,message.id)
-                                if(started){connectionsOpen=false;connectionStatus=null}
-                                else app.repository.chat.addMessage(composerThreadId,currentBranchId,"assistant",
-                                    "다른 로그인 작업이 열려 있음 · 그 일을 마치고 다시 연결")
-                                started
-                            }
-                        }, modifier=Modifier.fillMaxWidth().fillMaxHeight(0.68f).padding(horizontal=12.dp))
                 }
+                if(connectionsOpen&&connectionSheet){
+                    com.user.localagent.connections.ConnectionsPage(window,connectionServiceId,true,
+                        assistantBusy||imageWork.running||RuntimeGate.benchmark.get(),{connectionsOpen=false},connectNol,
+                        ::openDefaultMap,onConnectionAsk,{status.value=it})
                 }
                 if(launchIntroPending) LaunchIntro(launchIntroChatReady,{launchIntroPending=false},Modifier.matchParentSize())
                 }
@@ -1058,9 +1076,9 @@ class MainActivity : ComponentActivity() {
                 val returnsToSettings = panelFromSettings || (tab == 4 && manualSettings)
                 fun showManual(link:SettingsLink) {
                     if(link==SettingsLink.VOICE) {openPanel(1,fromSettings=true);return}
+                    if(link==SettingsLink.CONNECTIONS) {openConnections();return}
                     manualSettings = true
                     settingsPage = when(link) {
-                        SettingsLink.CONNECTIONS -> SettingsPage.CONNECTIONS
                         SettingsLink.PRIVACY -> SettingsPage.PRIVACY
                         SettingsLink.AUTOMATION -> SettingsPage.AUTOMATION
                         SettingsLink.UPDATES -> SettingsPage.UPDATES
@@ -1095,8 +1113,12 @@ class MainActivity : ComponentActivity() {
                 }
                 val panelStatus=if(tab==7)imageStudioStatus else state
                 if(panelStatus.isNotBlank() && (tab!=4 || manualSettings))Text(panelStatus,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=12.dp))
-                when(tab){1->VoiceSettingsScreen();3->Box(Modifier.weight(1f)){ToolShelfPanel(app,{status.value=it}){request->tab=0;send(request)}};4->if(manualSettings) key(settingsPage){
-                    SettingsScreen(settingsPage,chatScreenUnavailable,{settingsPage=it}){openPanel(it,fromSettings=true)}
+                when(tab){1->VoiceSettingsScreen();3->Box(Modifier.weight(1f)){
+                    connectionReturnState.SaveableStateProvider("tool-shelf"){
+                        ToolShelfPanel(app,{status.value=it},{openConnections()}){request->tab=0;send(request)}
+                    }
+                };4->if(manualSettings) key(settingsPage){
+                    SettingsScreen(settingsPage,chatScreenUnavailable,{settingsPage=it},{openConnections()}){openPanel(it,fromSettings=true)}
                 }else SettingsAssistantPanel(app,character,::showManual,shortcuts=remember{com.user.localagent.ui.AssistantShortcutActions {
                     characterPickerLast=com.user.localagent.ui.CharacterPickerFlag.next(characterPickerLast)
                     characterPickerEpoch=characterPickerLast
@@ -1112,9 +1134,10 @@ class MainActivity : ComponentActivity() {
                 },modifier=Modifier.weight(1f));6->Box(Modifier.weight(1f)){ConversationHistoryPanel(app){status.value=it}};7->Box(Modifier.weight(1f)){ImageStudioPanel(app,{imageStudioStatus=it})};9->Box(Modifier.weight(1f)){WebResearchPanel(app){status.value=it}};10->Box(Modifier.weight(1f)){ProjectWorkspacePanel(app,{status.value=it}){request->tab=0;send(request)}}
                     CONTACTS_TAB->ContactsDirectory(Modifier.weight(1f))
                     HISTORY_SEARCH_TAB->Box(Modifier.weight(1f)){ConversationHistoryPanel(app,searchOnly=true){status.value=it}}
-                    DISCOVER_TAB->OfficeCapabilityShelf(app,
+                    DISCOVER_TAB->connectionReturnState.SaveableStateProvider("discover") {
+                        OfficeCapabilityShelf(app,
                         startOnServices=showServiceCatalog,
-                        onConnections={serviceId->openPanel(0);connectionServiceId=serviceId;connectionStatus=null;connectionsOpen=true},
+                        onConnections={serviceId->openConnections(serviceId)},
                         onContacts={openPanel(CONTACTS_TAB)},
                         onMaps=::openDefaultMap,
                         onImages={openPanel(7)},
@@ -1125,6 +1148,7 @@ class MainActivity : ComponentActivity() {
                             if(!chat.selectionReady.value||chat.selectedThreadId.value!=composerThreadId||chat.draft.value.isNotBlank())false
                             else {chat.updateDraft(text,composerThreadId);openPanel(0);true}
                         },modifier=Modifier.weight(1f))
+                    }
                 }
                 if(tab in setOf(6,DISCOVER_TAB,CONTACTS_TAB) || tab==4&&!manualSettings){
                     val barShape=RoundedCornerShape(ZipHapTokens.RadiusCard)
@@ -1373,15 +1397,15 @@ class MainActivity : ComponentActivity() {
         page:SettingsPage,
         showChatRecoveryLinks:Boolean,
         onPage:(SettingsPage)->Unit,
+        onConnections:()->Unit,
         onOpen:(Int)->Unit,
     ) {
-        val assistantBusy by app.runs.busy.collectAsState()
-        val imageWork by app.imageStudio.state.collectAsState()
         LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)) {
             when(page){
                 SettingsPage.HOME->{
                     item {ZipSection {
-                        SettingsRow("앱과 컴퓨터 연결","메일·문서·메신저 또는 내 컴퓨터를 연결해요.",com.user.localagent.runtime.R.drawable.zi_link){onPage(SettingsPage.CONNECTIONS)}
+                        SettingsRow(com.user.localagent.connections.CONNECTIONS_TITLE,"휴대폰, 계정, 컴퓨터의 연결을 확인해요.",
+                            com.user.localagent.runtime.R.drawable.zi_link,onOpen=onConnections)
                         ZipInsetDivider()
                         SettingsRow("음성을 글로 바꾸기","녹음에 쓸 언어와 휴대폰의 음성 인식을 설정해요.",com.user.localagent.runtime.R.drawable.zi_microphone,ZipTone.Lilac){onOpen(1)}
                         ZipInsetDivider()
@@ -1401,17 +1425,6 @@ class MainActivity : ComponentActivity() {
                             ZipMenuRow("검색 기록",com.user.localagent.runtime.R.drawable.zi_search,{onOpen(9)},Modifier.padding(horizontal=12.dp),tone=ZipTone.Neutral)
                         }
                     }
-                }
-                SettingsPage.CONNECTIONS->{
-                    item {SettingsEntry("메일·일정·문서 연결","Google 계정으로 사용할 기능을 선택해요.",com.user.localagent.runtime.R.drawable.zi_mail){
-                        startActivity(Intent(this@MainActivity,com.user.localagent.connections.ConnectionsActivity::class.java))
-                    }}
-                    item {SettingsDisclosure("내 컴퓨터","컴퓨터를 추가하거나 연결 상태를 확인해요.",com.user.localagent.runtime.R.drawable.zi_chip,ZipTone.Lilac){
-                        PcComputePanel(assistantBusy||imageWork.running||RuntimeGate.benchmark.get(),showDiagnostics=false){status.value=it}
-                    }}
-                    item {SettingsDisclosure("메신저","카카오톡 등에서 받아볼 내용을 정해요.",com.user.localagent.runtime.R.drawable.zi_chat,ZipTone.Sun){
-                        com.user.localagent.integrations.MessengerPanel(this@MainActivity,onAsk={request->onOpen(0);send(request)}){status.value=it}
-                    }}
                 }
                 SettingsPage.AUTOMATION->{
                     item {SettingsDisclosure("통화 뒤 정리","통화 녹음으로 할 일과 메모를 제안받아요.",com.user.localagent.runtime.R.drawable.zi_phone,ZipTone.Mint){

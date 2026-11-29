@@ -25,7 +25,6 @@ import androidx.compose.ui.unit.dp
 
 internal enum class SettingsPage(val title: String) {
     HOME("설정"),
-    CONNECTIONS("앱과 컴퓨터 연결"),
     AUTOMATION("자동으로 도와주기"),
     PRIVACY("개인정보와 권한"),
     UPDATES("앱 업데이트"),

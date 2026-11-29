@@ -1,0 +1,184 @@
+package com.user.localagent.connections
+
+import android.app.Activity
+import android.content.Context
+import android.view.Window
+import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.user.localagent.ui.ZipHapCard
+import com.user.localagent.core.connections.ConnectedService
+import com.user.localagent.core.connections.ConnectionCatalog
+import kotlinx.coroutines.*
+import com.user.localagent.ui.ZipOutlinedButton
+import com.user.localagent.ui.ZipOutlinedTextField
+import com.user.localagent.ui.ZipFilledButton
+import com.user.localagent.ui.ZipHapTokens
+
+@Composable
+internal fun ConnectionServiceDetail(context:Context,window:Window,service:ConnectedService,
+    state:ServiceConnectionState,onChanged:()->Unit){
+    val hub=remember(context){ConnectionHub.get(context)}
+    val scope=rememberCoroutineScope()
+    var pendingToken by rememberSaveable {mutableStateOf<String?>(null)}
+    var busy by remember {mutableStateOf(false)}
+    var status by rememberSaveable {mutableStateOf("")}
+    var token by remember {mutableStateOf("")}
+    var telegramChat by remember {mutableStateOf("")}
+    var naverAccount by remember {mutableStateOf("")}
+    var replaceConnection by rememberSaveable {mutableStateOf(false)}
+    var disconnect by remember {mutableStateOf(false)}
+    val naverMail=service==ConnectedService.NAVER_MAIL
+    fun publish(message:String){status=message}
+    fun run(progress:String,action:suspend ()->String){
+        if(busy)return
+        busy=true
+        publish(progress)
+        scope.launch {
+            try{
+                val message=action()
+                replaceConnection=false
+                onChanged()
+                publish(message)
+            }catch(cancel:CancellationException){throw cancel}
+            catch(_:Exception){publish("연결 정보를 다시 확인해 주세요.")}
+            finally{busy=false}
+        }
+    }
+    val google=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){result->
+        val saved=pendingToken
+        pendingToken=null
+        val data=result.data
+        val request=if(result.resultCode==Activity.RESULT_OK&&data!=null)saved?.let{GoogleConsentRequests.store.claim(it)}
+            else {GoogleConsentRequests.store.cancel(saved);null}
+        val confirmedService=ConnectedService.entries.firstOrNull{it.id==request?.serviceId&&it.google}
+        if(result.resultCode!=Activity.RESULT_OK||data==null)publish("연결 취소")
+        else if(request==null||confirmedService==null)publish("권한 확인 시간 지남")
+        else run("Google 권한 확인 중"){
+            val authorization=hub.google.fromIntent(data)
+            withContext(Dispatchers.IO){hub.google.accept(confirmedService,request.write,authorization);hub.clearCache()}
+            "계정 연결 완료"
+        }
+    }
+    fun authorize(write:Boolean)=run("Google 권한 확인 중"){
+        val result=hub.google.authorize(service,write)
+        if(result.hasResolution()){
+            val request=GoogleConsentRequests.store.begin(service.id,write)
+            pendingToken=request.token
+            try{google.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())}
+            catch(error:Exception){GoogleConsentRequests.store.cancel(request.token);pendingToken=null;throw error}
+            "Google에서 권한 고르기"
+        }else{
+            withContext(Dispatchers.IO){hub.google.accept(service,write,result);hub.clearCache()}
+            "계정 연결 완료"
+        }
+    }
+    val available=!busy&&pendingToken==null&&state.loaded&&state.configured
+    val secretVisible=connectionSecretVisible(service,state,replaceConnection)
+    if(secretVisible){
+        val view=androidx.compose.ui.platform.LocalView.current
+        val secureWindow=generateSequence(view.parent) {it.parent}
+            .filterIsInstance<androidx.compose.ui.window.DialogWindowProvider>().firstOrNull()?.window?:window
+        DisposableEffect(secureWindow) {
+            val flag=WindowManager.LayoutParams.FLAG_SECURE
+            val alreadySecure=(secureWindow.attributes.flags and flag)!=0
+            if(!alreadySecure)secureWindow.addFlags(flag)
+            onDispose {if(!alreadySecure)secureWindow.clearFlags(flag)}
+        }
+    }
+    val tools=ConnectionCatalog.tools.values.filter { it.service==service }
+    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        ConnectionTitle(service.label,serviceClayIcon(service),state.badge)
+        ZipHapCard {
+            Text("집순이가 할 수 있는 일",style=MaterialTheme.typography.titleMedium)
+            if(tools.any {!it.writes})Text(readCapability(service))
+            if(tools.any {it.writes})Text(writeCapability(service))
+        }
+        if(state.connected)com.user.localagent.ui.ZipHapStatusTag(if(state.writeAllowed)"읽기와 쓰기" else "읽기만")
+        if(status.isNotBlank())com.user.localagent.ui.ZipHapStatusTag(status)
+        if(!state.configured&&state.loaded)Text("이 휴대폰에서 이 서비스의 로그인을 열 수 없어요.")
+            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+            if(state.connected&&!replaceConnection){
+                Text("저장된 계정을 다음 작업에도 사용해요.",style=MaterialTheme.typography.bodyMedium)
+                if(service.google&&!state.writeAllowed&&ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
+                    ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("쓰기 허용 추가")}
+                TextButton(onClick={replaceConnection=true},enabled=available){Text("다시 연결")}
+            }else if(service.google){
+                ZipFilledButton(onClick={authorize(false)},enabled=available){Text("연결 · 읽기만")}
+                if(ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
+                    ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("연결 · 읽기와 쓰기")}
+            }else if(service.outlook){
+                key(service){OutlookConnectCard(hub,service){
+                    run("연결 확인 중"){"Microsoft 연결 완료"}
+                }}
+            }else if(service==ConnectedService.X_BOOKMARKS){
+                ZipFilledButton(enabled=available,onClick={run("X 로그인 화면 여는 중"){
+                    context.startActivity(hub.privateReads.startX())
+                    "X에서 로그인 필요"
+                }}){Text("X 계정으로 연결")}
+            }else if(secretVisible)ConnectionSecurityCard {
+                ConnectionSecretHelp(service)
+                if(naverMail){
+                Text("메일을 읽을 때만 연결해요. 네이버 검색은 연결 없이 쓸 수 있어요.")
+                ZipOutlinedTextField(naverAccount,{if(it.length<=74)naverAccount=it},Modifier.fillMaxWidth(),singleLine=true,
+                    enabled=available,label={Text("네이버 메일 아이디")},
+                    keyboardOptions=KeyboardOptions(autoCorrectEnabled=false,keyboardType=KeyboardType.Email))
+                ZipOutlinedTextField(token,{if(it.length<=128)token=it},Modifier.fillMaxWidth(),singleLine=true,
+                    enabled=available,label={Text("메일 앱 전용 비밀번호")},visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+                ZipFilledButton(enabled=available&&naverAccount.isNotBlank()&&token.isNotBlank(),onClick={
+                    val account=naverAccount.trim()
+                    val secret=token
+                    token=""
+                    run("네이버 메일 연결 확인 중"){
+                        hub.privateReads.connectNaver(account,secret)
+                        hub.clearCache()
+                        "네이버 메일 연결 완료"
+                    }
+                }){Text("네이버 메일 연결")}
+            }else{
+                ZipOutlinedTextField(token,{token=it.take(500)},Modifier.fillMaxWidth(),singleLine=true,enabled=available,
+                    label={Text("연결 열쇠 글자")},visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+                if(service==ConnectedService.TELEGRAM)
+                    ZipOutlinedTextField(telegramChat,{telegramChat=it.take(21)},Modifier.fillMaxWidth(),singleLine=true,
+                        enabled=available,label={Text("허용할 대화방 번호")})
+                ZipFilledButton(enabled=available&&token.isNotBlank(),onClick={
+                    val secret=token
+                    token=""
+                    run("서비스 연결 확인 중"){
+                        hub.configureToken(service,secret,telegramChat.takeIf{it.isNotBlank()})
+                        "연결 확인 및 저장 완료"
+                    }
+                }){Text("연결 확인하고 저장")}
+            }
+            }
+            if(state.connected)TextButton(enabled=available,onClick={disconnect=true}){Text("연결 끊기")}
+    }
+    if(disconnect)AlertDialog(
+        onDismissRequest={disconnect=false},
+        icon={com.user.localagent.ui.ZipMetalLockTile(size=38.dp)},
+        title={Text("연결을 끊을까요?")},
+        text={Text("${service.label} 계정은 다시 연결할 수 있어요.")},
+        confirmButton={com.user.localagent.ui.ZipSecureButton(primary=true,onClick={
+            disconnect=false
+            run("연결을 끊는 중"){
+                withContext(Dispatchers.IO){hub.disconnect(service)}
+                "연결을 끊었어요."
+            }
+        }){Text("연결 끊기")}},
+        dismissButton={com.user.localagent.ui.ZipSecureButton(onClick={disconnect=false}){Text("취소")}},
+        containerColor=ZipHapTokens.Night,titleContentColor=ZipHapTokens.NightText,textContentColor=ZipHapTokens.NightText,
+        properties=androidx.compose.ui.window.DialogProperties(securePolicy=androidx.compose.ui.window.SecureFlagPolicy.SecureOn)
+    )
+}

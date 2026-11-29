@@ -259,7 +259,7 @@ describe('native conversation', () => {
     mount()
     snapshot({ ...base, singleConversation: true })
     expect(Array.from(host.querySelectorAll('.desktop-sidebar .destination-nav button'), button => button.textContent))
-      .toEqual(['기본 채팅', '연락처', '둘러보기', '보관함', '나의 집순이', '앱과 서비스', '이 대화'])
+      .toEqual(['기본 채팅', '연락처', '둘러보기', '보관함', '나의 집순이', '앱과 서비스 연결', '이 대화'])
     click('연락처')
     expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'contacts' } })
     click('대화 검색')

@@ -454,6 +454,84 @@ export const METAL = {
 } satisfies Record<string, MetalArt>
 
 export const CLAY = {
+  mail: {
+    gradients: {
+      body: { type: 'linear', x1: 8, y1: 8, x2: 39, y2: 42, stops: [[0, "#DBEDFF"], [1, "#78ABE7"]] },
+    },
+    shapes: [
+        { d: "M11 44 A13 2 0 1 0 37 44 A13 2 0 1 0 11 44 Z", fill: "#24212C", opacity: 0.15 },
+        { d: "M15 12 H33 A7 7 0 0 1 40 19 V34 A7 7 0 0 1 33 41 H15 A7 7 0 0 1 8 34 V19 A7 7 0 0 1 15 12 Z", fill: "#78ABE7" },
+        { d: "M15 10 H33 A7 7 0 0 1 40 17 V32 A7 7 0 0 1 33 39 H15 A7 7 0 0 1 8 32 V17 A7 7 0 0 1 15 10 Z", fill: "grad:body" },
+        { d: "M13 13 H23 A1 1 0 0 1 24 14 V14 A1 1 0 0 1 23 15 H13 A1 1 0 0 1 12 14 V14 A1 1 0 0 1 13 13 Z", fill: "#FFFFFF", opacity: 0.62 },
+        { d: "M10 16 L24 27 L38 16 V21 L24 32 L10 21 Z", fill: "#3867A1" },
+    ],
+  },
+  document: {
+    gradients: {
+      body: { type: 'linear', x1: 8, y1: 8, x2: 39, y2: 42, stops: [[0, "#F7EDFF"], [1, "#BA9AD9"]] },
+    },
+    shapes: [
+        { d: "M11 44 A13 2 0 1 0 37 44 A13 2 0 1 0 11 44 Z", fill: "#24212C", opacity: 0.15 },
+        { d: "M15 12 H33 A7 7 0 0 1 40 19 V34 A7 7 0 0 1 33 41 H15 A7 7 0 0 1 8 34 V19 A7 7 0 0 1 15 12 Z", fill: "#BA9AD9" },
+        { d: "M15 10 H33 A7 7 0 0 1 40 17 V32 A7 7 0 0 1 33 39 H15 A7 7 0 0 1 8 32 V17 A7 7 0 0 1 15 10 Z", fill: "grad:body" },
+        { d: "M13 13 H23 A1 1 0 0 1 24 14 V14 A1 1 0 0 1 23 15 H13 A1 1 0 0 1 12 14 V14 A1 1 0 0 1 13 13 Z", fill: "#FFFFFF", opacity: 0.62 },
+        { d: "M16 15 H32 A4 4 0 0 1 36 19 V30 A4 4 0 0 1 32 34 H16 A4 4 0 0 1 12 30 V19 A4 4 0 0 1 16 15 Z", fill: "#FFF9FF" },
+        { d: "M17 20 H30 A1 1 0 0 1 31 21 V21 A1 1 0 0 1 30 22 H17 A1 1 0 0 1 16 21 V21 A1 1 0 0 1 17 20 Z", fill: "#8463A4" },
+        { d: "M17 26 H26 A1 1 0 0 1 27 27 V27 A1 1 0 0 1 26 28 H17 A1 1 0 0 1 16 27 V27 A1 1 0 0 1 17 26 Z", fill: "#8463A4" },
+    ],
+  },
+  code: {
+    gradients: {
+      body: { type: 'linear', x1: 8, y1: 8, x2: 39, y2: 42, stops: [[0, "#E0F6EC"], [1, "#7ABFA2"]] },
+    },
+    shapes: [
+        { d: "M11 44 A13 2 0 1 0 37 44 A13 2 0 1 0 11 44 Z", fill: "#24212C", opacity: 0.15 },
+        { d: "M15 12 H33 A7 7 0 0 1 40 19 V34 A7 7 0 0 1 33 41 H15 A7 7 0 0 1 8 34 V19 A7 7 0 0 1 15 12 Z", fill: "#7ABFA2" },
+        { d: "M15 10 H33 A7 7 0 0 1 40 17 V32 A7 7 0 0 1 33 39 H15 A7 7 0 0 1 8 32 V17 A7 7 0 0 1 15 10 Z", fill: "grad:body" },
+        { d: "M13 13 H23 A1 1 0 0 1 24 14 V14 A1 1 0 0 1 23 15 H13 A1 1 0 0 1 12 14 V14 A1 1 0 0 1 13 13 Z", fill: "#FFFFFF", opacity: 0.62 },
+        { d: "M19 15 L10 24 L19 33 L22 30 L16 24 L22 18 Z M29 15 L38 24 L29 33 L26 30 L32 24 L26 18 Z", fill: "#2C725A" },
+    ],
+  },
+  travel: {
+    gradients: {
+      body: { type: 'linear', x1: 8, y1: 8, x2: 39, y2: 42, stops: [[0, "#FFE7D6"], [1, "#D18A63"]] },
+    },
+    shapes: [
+        { d: "M11 44 A13 2 0 1 0 37 44 A13 2 0 1 0 11 44 Z", fill: "#24212C", opacity: 0.15 },
+        { d: "M20 5 H28 A4 4 0 0 1 32 9 V10 A4 4 0 0 1 28 14 H20 A4 4 0 0 1 16 10 V9 A4 4 0 0 1 20 5 Z", fill: "#A65D3C" },
+        { d: "M15 12 H33 A7 7 0 0 1 40 19 V34 A7 7 0 0 1 33 41 H15 A7 7 0 0 1 8 34 V19 A7 7 0 0 1 15 12 Z", fill: "#D18A63" },
+        { d: "M15 10 H33 A7 7 0 0 1 40 17 V32 A7 7 0 0 1 33 39 H15 A7 7 0 0 1 8 32 V17 A7 7 0 0 1 15 10 Z", fill: "grad:body" },
+        { d: "M13 13 H23 A1 1 0 0 1 24 14 V14 A1 1 0 0 1 23 15 H13 A1 1 0 0 1 12 14 V14 A1 1 0 0 1 13 13 Z", fill: "#FFFFFF", opacity: 0.62 },
+        { d: "M15.5 16 H15.5 A1.5 1.5 0 0 1 17 17.5 V35.5 A1.5 1.5 0 0 1 15.5 37 H15.5 A1.5 1.5 0 0 1 14 35.5 V17.5 A1.5 1.5 0 0 1 15.5 16 Z", fill: "#AC5F43" },
+        { d: "M32.5 16 H32.5 A1.5 1.5 0 0 1 34 17.5 V35.5 A1.5 1.5 0 0 1 32.5 37 H32.5 A1.5 1.5 0 0 1 31 35.5 V17.5 A1.5 1.5 0 0 1 32.5 16 Z", fill: "#AC5F43" },
+    ],
+  },
+  computer: {
+    gradients: {
+      body: { type: 'linear', x1: 8, y1: 8, x2: 39, y2: 42, stops: [[0, "#E5EBFF"], [1, "#8D9CCA"]] },
+    },
+    shapes: [
+        { d: "M11 44 A13 2 0 1 0 37 44 A13 2 0 1 0 11 44 Z", fill: "#24212C", opacity: 0.15 },
+        { d: "M15 12 H33 A7 7 0 0 1 40 19 V34 A7 7 0 0 1 33 41 H15 A7 7 0 0 1 8 34 V19 A7 7 0 0 1 15 12 Z", fill: "#8D9CCA" },
+        { d: "M15 10 H33 A7 7 0 0 1 40 17 V32 A7 7 0 0 1 33 39 H15 A7 7 0 0 1 8 32 V17 A7 7 0 0 1 15 10 Z", fill: "grad:body" },
+        { d: "M13 13 H23 A1 1 0 0 1 24 14 V14 A1 1 0 0 1 23 15 H13 A1 1 0 0 1 12 14 V14 A1 1 0 0 1 13 13 Z", fill: "#FFFFFF", opacity: 0.62 },
+        { d: "M14 16 H34 A3 3 0 0 1 37 19 V29 A3 3 0 0 1 34 32 H14 A3 3 0 0 1 11 29 V19 A3 3 0 0 1 14 16 Z", fill: "#506292" },
+        { d: "M19 38 H29 A1 1 0 0 1 30 39 V40 A1 1 0 0 1 29 41 H19 A1 1 0 0 1 18 40 V39 A1 1 0 0 1 19 38 Z", fill: "#506292" },
+    ],
+  },
+  phone: {
+    gradients: {
+      body: { type: 'linear', x1: 8, y1: 8, x2: 39, y2: 42, stops: [[0, "#DBFAF1"], [1, "#73BAAE"]] },
+    },
+    shapes: [
+        { d: "M11 44 A13 2 0 1 0 37 44 A13 2 0 1 0 11 44 Z", fill: "#24212C", opacity: 0.15 },
+        { d: "M20 10 H28 A7 7 0 0 1 35 17 V37 A7 7 0 0 1 28 44 H20 A7 7 0 0 1 13 37 V17 A7 7 0 0 1 20 10 Z", fill: "#73BAAE" },
+        { d: "M20 8 H28 A7 7 0 0 1 35 15 V35 A7 7 0 0 1 28 42 H20 A7 7 0 0 1 13 35 V15 A7 7 0 0 1 20 8 Z", fill: "grad:body" },
+        { d: "M18 11 H28 A1 1 0 0 1 29 12 V12 A1 1 0 0 1 28 13 H18 A1 1 0 0 1 17 12 V12 A1 1 0 0 1 18 11 Z", fill: "#FFFFFF", opacity: 0.62 },
+        { d: "M19 13 H29 A4 4 0 0 1 33 17 V31 A4 4 0 0 1 29 35 H19 A4 4 0 0 1 15 31 V17 A4 4 0 0 1 19 13 Z", fill: "#F3FFFC" },
+        { d: "M22 38 A2 2 0 1 0 26 38 A2 2 0 1 0 22 38 Z", fill: "#397F74" },
+    ],
+  },
   calendar: {
     gradients: {
       body: { type: 'linear', x1: 8, y1: 10, x2: 36, y2: 42, stops: [[0, "#FEF4FF"], [0.48, "#EEDAFF"], [1, "#C8A7F0"]] },

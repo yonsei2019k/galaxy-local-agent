@@ -17,7 +17,7 @@ import { QuickJobs } from './QuickJobs'
 // Each destination has its own clay icon and color (S8, owner direction 2026-11-28); the label carries the meaning.
 const shortcuts: { panel: Panel; label: string; clay: ClayName }[] = [
   { panel: 'capabilities', label: '할 수 있는 일', clay: 'sparkle' },
-  { panel: 'services', label: '앱과 서비스', clay: 'contacts' },
+  { panel: 'services', label: '앱과 서비스 연결', clay: 'contacts' },
   { panel: 'images', label: '이미지 만들기', clay: 'image' },
   { panel: 'settings', label: '설정', clay: 'settings' },
 ]
@@ -97,7 +97,7 @@ export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpen
           </button>
         ))}
         {single && <button type="button" className="sidebar-row" disabled={!enabled} onClick={() => onNavigate('services')}>
-          <Icon name="group" /><span>앱과 서비스</span><Icon name="chevronRight" className="row-chevron" />
+          <Icon name="group" /><span>앱과 서비스 연결</span><Icon name="chevronRight" className="row-chevron" />
         </button>}
         {single && onManage && <button type="button" className="sidebar-row" disabled={!enabled} onClick={onManage}>
           <Icon name="chat" /><span>이 대화</span><Icon name="chevronRight" className="row-chevron" />

@@ -29,11 +29,10 @@ import kotlinx.coroutines.*
 import kotlinx.serialization.json.JsonPrimitive
 
 /** Owner-selected files and explicit UI actions. The catalog is never an authority grant. */
-@Composable fun ToolShelfPanel(app:AppContainer,onStatus:(String)->Unit,onAsk:(String)->Unit) {
+@Composable fun ToolShelfPanel(app:AppContainer,onStatus:(String)->Unit,onConnections:()->Unit,onAsk:(String)->Unit) {
     var selected by rememberSaveable {mutableIntStateOf(0)}
-    val connectionContext=LocalContext.current
     Column(Modifier.fillMaxSize()) {
-        ZipOutlinedButton(onClick={connectionContext.startActivity(Intent(connectionContext,com.user.localagent.connections.ConnectionsActivity::class.java))}){Text("계정·앱 연결 · 사진 글자 읽기")}
+        ZipOutlinedButton(onClick=onConnections){Text(com.user.localagent.connections.CONNECTIONS_TITLE)}
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             mapOf(0 to "기본 문서",1 to "Word·Excel",2 to "이메일",3 to "음성",5 to "영상",6 to "사진 분석").forEach {(index,label)->
                 ZipFilterChip(selected=(if(selected==4)0 else selected)==index,onClick={selected=index},label={Text(label)})
