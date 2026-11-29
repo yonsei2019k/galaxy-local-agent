@@ -239,13 +239,13 @@ class Handler(BaseHTTPRequestHandler):
    capability=values[0] if values else None
    if capability is not None and (len(capability)>512 or not re.fullmatch(r'[A-Za-z0-9_-]{32,512}',capability)):raise ValueError('CAPABILITY_FORMAT')
    request=self.body(262144) if self.command=='POST' else None
-   host=re.fullmatch(r'/v1/agent/sessions/([0-9a-f-]{36})/(launch|provider|provider-cancel|evidence|context-capabilities|persona-capabilities)',path)
+   host=re.fullmatch(r'/v1/agent/sessions/([0-9a-f-]{36})/(launch|provider|provider-cancel|evidence|context-capabilities|persona-capabilities|room-session-capabilities)',path)
    if host:
     if len(phone_caps)!=1 or agent_caps:self.reply({'error':'PHONE_CONTROL_ONLY'},403);return
     sid=str(uuid.UUID(host[1]));action=host[2]
     try:
      if self.command=='POST' and action=='launch':
-      if type(request) is not dict or 'ownerRequest' not in request or set(request)-{'ownerRequest','conversationContext','provider','officePersona'}:
+      if type(request) is not dict or 'ownerRequest' not in request or set(request)-{'ownerRequest','conversationContext','provider','officePersona','roomSessionKey'}:
        raise ValueError('PROVIDER_ROUTE')
       context=None
       if 'conversationContext' in request:
@@ -256,6 +256,9 @@ class Handler(BaseHTTPRequestHandler):
       options={}
       if context is not None:options['conversation_context']=context
       if 'provider' in request:options['provider']=request['provider']
+      if 'roomSessionKey' in request:
+       if type(request['roomSessionKey']) is not str:raise BridgeError('ROOM_CODEX_SCOPE',400)
+       options['room']=request['roomSessionKey']
       if 'officePersona' in request:
        persona=request['officePersona']
        if (type(persona) is not str or not 1<=len(persona)<=6000 or persona!=persona.strip()
@@ -274,6 +277,8 @@ class Handler(BaseHTTPRequestHandler):
       snapshot=AGENT_BRIDGE.authenticate_phone(owner,sid,capability)
       if snapshot.get('state')!='ACTIVE':raise BridgeError('SESSION_NOT_ACTIVE',410)
       value={'officePersonaVersions':[1],'maxOfficePersonaChars':6000}
+     elif self.command=='GET' and action=='room-session-capabilities':
+      value=AGENT_PROVIDER.room_capabilities(owner,sid,capability)
      else:raise ValueError('PROVIDER_ROUTE')
      # Older phone builds reject unknown response fields. Progress is a display-only negotiated extension.
      if self.headers.get('X-ZipHap-Provider-Progress')!='1' and isinstance(value,dict):

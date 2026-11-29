@@ -160,6 +160,26 @@ class ServerAgentAdapterTests(unittest.TestCase):
         self.assertEqual(200,response[0][0])
         b.bootstrap_agent.assert_not_called()
 
+    def test_room_capabilities_and_launch_are_phone_only(self):
+        root="/v1/agent/sessions/"+SESSION
+        key="a"*64
+        for suffix in ("/room-session-capabilities","/launch"):
+            for role in ("Phone","Agent"):
+                ns,b,c,response,_=self.make(root+suffix,body={"ownerRequest":"current","roomSessionKey":key})
+                if suffix!="/launch":c.command="GET"
+                c.headers.add_header(f"X-ZipHap-{role}-Capability",CAP)
+                manager=ns["AGENT_PROVIDER"]
+                manager.room_capabilities.return_value={"roomSessionVersions":[1]}
+                manager.launch.return_value={"state":"RUNNING","report":None,"errorCode":None}
+                ns["Handler"].dispatch(c)
+                self.assertEqual(200 if role=="Phone" else 403,response[0][0])
+                if role=="Agent":
+                    manager.room_capabilities.assert_not_called();manager.launch.assert_not_called()
+                elif suffix=="/launch":
+                    manager.launch.assert_called_once_with(OWNER,SESSION,CAP,"current",room=key)
+                else:
+                    manager.room_capabilities.assert_called_once_with(OWNER,SESSION,CAP)
+
     def test_provider_launch_forwards_detached_v1_context_as_keyword_and_preserves_exact_request(self):
         context=context_fixture();request="  그 작업\n계속 확인해  "
         ns,b,c,response,_=self.make("/v1/agent/sessions/"+SESSION+"/launch",

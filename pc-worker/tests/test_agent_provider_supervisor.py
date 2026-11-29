@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 import uuid
 from unittest.mock import Mock
@@ -59,6 +60,31 @@ class ProviderSupervisorTests(unittest.TestCase):
         self.finished(manager)
         with self.assertRaisesRegex(BridgeError, "PROVIDER_REQUEST_CHANGED"):
             manager.launch(OWNER, SID, "phone", "second")
+        bridge.bootstrap_agent.assert_called_once()
+
+    def test_room_launch_requires_scoped_capture_and_never_switches_route_on_retry(self):
+        bridge, _ = self.fixture()
+        bridge.read_recovery_context.return_value = None
+
+        def room_runner(_config, _bootstrap, _owner_request, *, room, **_):
+            self.assertEqual("a" * 64, room)
+            return AgentReport("reported_done", "synthetic", "", 1, 0)
+
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            manager = AgentProviderSupervisor(bridge, SimpleNamespace(room_codex_home=home), room_runner=room_runner)
+            bridge.authenticate_phone.return_value = {"state": "ACTIVE"}
+            self.assertEqual({"roomSessionVersions": [1]}, manager.room_capabilities(OWNER, SID, "phone"))
+            with self.assertRaisesRegex(BridgeError, "ROOM_CODEX_SCOPE"):
+                manager.launch(OWNER, SID, "phone", "current", room="a" * 64)
+            bridge.authenticate_phone.return_value["roomPersistenceAllowed"] = True
+            with self.assertRaisesRegex(BridgeError, "ROOM_CODEX_UNAVAILABLE"):
+                manager.launch(OWNER, SID, "phone", "current", room="a" * 64)
+            (home / ".ziphap-room-runtime-v1").touch()
+            manager.launch(OWNER, SID, "phone", "current", room="a" * 64)
+            self.assertEqual("reported_done", self.finished(manager)["report"]["state"])
+            with self.assertRaisesRegex(BridgeError, "ROOM_CODEX_SCOPE_CHANGED"):
+                manager.launch(OWNER, SID, "phone", "current")
         bridge.bootstrap_agent.assert_called_once()
 
     def test_early_question_reconsiders_once_in_same_session_with_remaining_budget(self):

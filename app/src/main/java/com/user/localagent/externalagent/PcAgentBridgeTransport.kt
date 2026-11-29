@@ -35,7 +35,8 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
         private val rejectionCodes=setOf("PROVIDER_NOT_STARTED","PROVIDER_NOT_CONFIGURED",
             "PROVIDER_CONTEXT_UNSUPPORTED","PROVIDER_UNKNOWN","PROVIDER_BUSY","PROVIDER_REQUEST_CHANGED",
             "PROVIDER_CONTEXT_CHANGED","PROVIDER_CHANGED","INVALID_OFFICE_PERSONA","INVALID_CONVERSATION_CONTEXT",
-            "SESSION_NOT_ACTIVE","SESSION_NOT_FOUND","PHONE_CONTROL_ONLY")
+            "SESSION_NOT_ACTIVE","SESSION_NOT_FOUND","PHONE_CONTROL_ONLY",
+            "ROOM_CODEX_SCOPE","ROOM_CODEX_SCOPE_CHANGED","ROOM_CODEX_UNAVAILABLE")
 
         internal fun rejectionCode(status:Int,payload:ByteArray?):String {
             val body=payload?.takeIf { it.size<=128 }?.let {
@@ -46,7 +47,7 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
                 ?:"PC_BRIDGE_HTTP_"+status
         }
 
-        internal fun acceptsPath(path:String)=path.matches(Regex("/v1/agent/sessions(?:/[a-f0-9-]{36}(?:/(?:claim|result|cancel|close|plan-ack|launch|provider|provider-cancel|evidence|context-capabilities|persona-capabilities))?)?"))
+        internal fun acceptsPath(path:String)=path.matches(Regex("/v1/agent/sessions(?:/[a-f0-9-]{36}(?:/(?:claim|result|cancel|close|plan-ack|launch|provider|provider-cancel|evidence|context-capabilities|persona-capabilities|room-session-capabilities))?)?"))
         internal fun timeoutStage(path:String,method:String):String {
             val operation=when {
                 path=="/v1/agent/sessions" -> "REGISTER"
@@ -88,7 +89,7 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
                     it.write(bytes)
                 }
                 val status=connection.responseCode
-                if(status !in 200..299&&(path.endsWith("/launch")||path.endsWith("/provider"))){
+                if(status !in 200..299&&(path.endsWith("/launch")||path.endsWith("/provider")||path.endsWith("/room-session-capabilities"))){
                     val payload=try {
                         connection.errorStream?.use {stream->
                             val buffer=ByteArray(129)
