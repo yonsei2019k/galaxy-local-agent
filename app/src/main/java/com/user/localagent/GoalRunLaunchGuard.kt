@@ -208,6 +208,19 @@ internal val goalRecoverablePauseCodes=setOf("reasoning_budget_exhausted","final
 
 internal const val GOAL_STOP_REQUESTED="goal_owner_stop_requested"
 
+internal fun QueuedChatRequest.isLinkedGoalSuccessor():Boolean =
+    parentGoalStartRunId!=null||goalSegment?.parentRunId!=null||goalOwnerReplyParentId!=null
+
+/** A cancelled reservation never reached startRun. Its inherited evidence belongs to the original source. */
+internal fun goalCancelledBeforeStart(row:ChatRunRecord,request:QueuedChatRequest):Boolean {
+    if(row.id!=request.runId||row.status!="cancelled"||row.startedAt!=null||
+        row.errorCode !in setOf("owner_cancelled_queued",GoalAutopilotPauseReason.STOPPED.code)||
+        request.goalSegment==null||request.continuation!=null||request.previousSteps.size!=request.goalReadbackSeedCount)return false
+    val context=runCatching {Json.parseToJsonElement(row.contextJson).jsonObject}.getOrNull()?:return false
+    return setOf("sharedEngineState","localGoalJournal","localSubagentInFlight",GOAL_LAUNCH_COMMIT,
+        GOAL_PRE_DISPATCH_APPROVAL,InterruptedGoalFileCheck.KEY).none {it in context}
+}
+
 internal fun goalMayResumeFrom(row:ChatRunRecord):Boolean =
     row.status=="completed" || row.status=="interrupted"&&row.errorCode=="process_restarted" ||
         row.status=="paused"&&row.errorCode in goalRecoverablePauseCodes
@@ -546,6 +559,11 @@ internal val goalArtifactSaveTools=setOf("save_browser_pdf","save_public_pdf")
 internal val goalArtifactWrapUpTools=goalArtifactBrowserReads+(goalArtifactSaveTools-"save_public_pdf")
 
 internal const val GOAL_OWNER_INPUT = "goal_owner_input"
+internal const val GOAL_OWNER_QUESTION_TEXT = "hostGoalOwnerQuestion"
+
+internal fun goalOwnerQuestionText(value:JsonElement?):String? =
+    (value as? JsonPrimitive)?.takeIf {it.isString}?.content?.trim()
+        ?.takeIf {it.isNotEmpty()&&'\u0000' !in it}?.take(1_000)
 
 internal val goalAuthReadTools = setOf("read_app_browser_page","open_app_browser_page","read_pc_browser_page","open_pc_browser_page")
 

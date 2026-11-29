@@ -198,6 +198,13 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     private val pendingGoalStops=java.util.concurrent.ConcurrentHashMap<String,Int>()
     private val goalQueuedEpochs=java.util.concurrent.ConcurrentHashMap<String,Long>()
     private var admittedGoalStopEpoch=0L
+    internal fun bindGoalLauncherStopEpoch(childId:String,threadId:String){
+        val owner=queueOwner
+        check((owner.goalStopEpochs[threadId]?:0L)==admittedGoalStopEpoch&&!owner.pendingGoalStops.containsKey(threadId))
+        owner.goalQueuedEpochs[childId]=admittedGoalStopEpoch
+    }
+
+    internal fun clearGoalLauncherStopEpoch(childId:String){queueOwner.goalQueuedEpochs.remove(childId)}
     private var requestCleanupSucceeded=false
     private var requestTaskGoalForLedger:com.user.localagent.core.TaskGoal?=null
     private var requestAutopilotPauseReason:GoalAutopilotPauseReason?=null
@@ -654,6 +661,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     val goal=checkNotNull(goals.loadGuarded(access))
                     check(goal.linkedRunIds.lastOrNull()==runId&&goal.status in setOf(GoalStatus.ACTIVE,GoalStatus.PAUSED))
                     val original=requireGoalRunBinding(goal,row)
+                    check(sameGoalWork(checkNotNull(original.goal),goal))
                     requireGoalSegmentScope(original,access)
                     requireCapturedGoalAuthority(original)
                     if(ExternalAgentSettings.isCloud(original.modelId)&&com.user.localagent.core.ConversationPrivacy.sensitiveText(text)) {
@@ -868,10 +876,19 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         draining=scope.launch {
             try {
                 while(queued.value.isNotEmpty()&&activeWorkers.size<ChatWorkerAdmission.MAX_ACTIVE){
-                    val request=queueMutation.withLock {
+                    val admission=queueMutation.withLock {
                         val index=ChatWorkerAdmission.nextRunnableIndex(queued.value.map {it.threadId},activeWorkers.values.mapNotNull {it.activeRequest?.threadId})
                             ?:return@withLock null
                         val candidate=queued.value[index]
+                        val stopEpoch=goalStopEpochs[candidate.threadId]?:0L
+                        fun checkAdmissionStop() {
+                            if(candidate.isLinkedGoalSuccessor())
+                                check((goalQueuedEpochs[candidate.runId]?:0L)==stopEpoch&&
+                                    (goalStopEpochs[candidate.threadId]?:0L)==stopEpoch&&
+                                    !pendingGoalStops.containsKey(candidate.threadId)){
+                                    "중지 요청 이후 이전 목표 구간을 시작하지 않았습니다."
+                                }
+                        }
                         try {
                             candidate.browserAuthParentRunId?.let {
                                 verifyBrowserAuthChild(candidate)
@@ -882,7 +899,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                                 requireGoalSegmentScope(candidate,access)
                                 requireCapturedGoalAuthority(candidate)
                                 val continuationParent=candidate.goalSegment?.parentRunId?:candidate.goalOwnerReplyParentId
-                                if(continuationParent!=null)check((goalQueuedEpochs[candidate.runId]?:0L)==(goalStopEpochs[candidate.threadId]?:0L)){"중지 요청 이후 이전 목표 구간을 시작하지 않았습니다."}
+                                checkAdmissionStop()
                                 val parent=(continuationParent?:candidate.parentGoalStartRunId)?.let {id->app.repository.chat.run(id)}
                                 if(continuationParent!=null)check(parent!=null&&!goalRunEffectsUnresolved(parent,access.scopeKey)) {"이전 구간의 공통 실행 기록이 불확실해 다시 실행하지 않았습니다."}
                                 if(continuationParent!=null)check(!app.goalWaits.store.ownerStoppedParent(it.id,continuationParent,candidate.threadId,candidate.branchId)) {
@@ -896,11 +913,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                                     com.user.localagent.integrations.AppWebAgent.WorkBinding(parentId,candidate.threadId,candidate.branchId),
                                     com.user.localagent.integrations.AppWebAgent.WorkBinding(candidate.runId,candidate.threadId,candidate.branchId))
                             }
+                            checkAdmissionStop()
                             if(candidate.continuation!=null)app.repository.chat.resumeRun(candidate.runId)else app.repository.chat.startRun(candidate.runId)
                             goalRunCallerJobs.remove(candidate.runId)
                             goalQueuedEpochs.remove(candidate.runId)
                             queued.value=queued.value.filterNot {it.runId==candidate.runId}
-                            candidate
+                            candidate to stopEpoch
                         }catch(cancel:CancellationException){throw cancel}
                         catch(error:Exception){
                             if(candidate.goal!=null)FailureLog.record(context,"goal_launch",error,"GOAL_LAUNCH_REJECTED")
@@ -922,10 +940,11 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                             null
                         }
                     }
-                    if(request==null){
+                    if(admission==null){
                         if(ChatWorkerAdmission.nextRunnableIndex(queued.value.map {it.threadId},activeWorkers.values.mapNotNull {it.activeRequest?.threadId})!=null)continue
                         break
                     }
+                    val (request,stopEpoch)=admission
                     val worker=try {
                         val requestHub=workerConnectionHubFactory?.invoke(request)?:requestConnectionHub
                         val engine=workerEngineFactory?.invoke(request)?:com.user.localagent.inference.AutomaticComputeEngine(context,ownerRunId=request.runId,
@@ -941,7 +960,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                         continue
                     }
                     worker.activeRequest=request
-                    worker.admittedGoalStopEpoch=goalStopEpochs[request.threadId]?:0L
+                    worker.admittedGoalStopEpoch=stopEpoch
                     activeWorkers[request.runId]=worker
                     val job=worker.executeRequest(request)
                     worker.ownedRequestJob=job
@@ -1194,6 +1213,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val request=requireGoalRunBinding(goal,parent)
         if(request.goalSegment==null)return@withLock
         requireGoalSegmentScope(request,access)
+        if(goalCancelledBeforeStart(parent,request)){
+            pauseApprovedGoal(access,goal,parent,GoalAutopilotPauseReason.STOPPED)
+            return@withLock
+        }
         requireCapturedGoalAuthority(request)
         val unknown=goalRunEffectsUnresolved(parent,access.scopeKey)
         if(!unknown)check(app.workspaceFor(request.projectId).bindingFingerprint()==request.workspaceBinding)
@@ -1390,7 +1413,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     /** goalMutation is held; use the same goal -> queue lock order as explicit lifecycle requests. */
     private suspend fun cancelStoppedGoalContinuationsLocked(threadId:String) {
         val cancelled=queueMutation.withLock {
-            val stale=queued.value.filter {it.threadId==threadId&&(it.goalSegment?.parentRunId!=null||it.goalOwnerReplyParentId!=null)&&
+            val stale=queued.value.filter {it.threadId==threadId&&it.isLinkedGoalSuccessor()&&
                 (goalQueuedEpochs[it.runId]?:0L)!=(goalStopEpochs[threadId]?:0L)}
             stale.forEach {candidate->
                 app.repository.chat.cancelQueuedRun(candidate.runId)
@@ -1408,10 +1431,22 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
     }
 
-    fun cancelQueued(id:String){scope.launch {queueMutation.withLock {
-        try {app.repository.chat.cancelQueuedRun(id);queued.value=queued.value.filterNot {it.runId==id};goalRunCallerJobs.remove(id);goalQueuedEpochs.remove(id)}
-        catch(_:Exception){status.value="이미 시작된 요청은 대기열에서 취소하지 않았습니다. 실행 중지 버튼을 사용해주세요."}
-    }}}
+    fun cancelQueued(id:String){scope.launch {
+        val cancelled=queueMutation.withLock {
+            try {
+                val candidate=queued.value.firstOrNull {it.runId==id}
+                app.repository.chat.cancelQueuedRun(id)
+                queued.value=queued.value.filterNot {it.runId==id}
+                goalRunCallerJobs.remove(id);goalQueuedEpochs.remove(id)
+                candidate
+            }catch(cancel:CancellationException){throw cancel}
+            catch(_:Exception){
+                status.value="이미 시작된 요청은 대기열에서 취소하지 않았습니다. 실행 중지 버튼을 사용해주세요."
+                null
+            }
+        }
+        if(cancelled?.goalSegment!=null)pauseRejectedGoalCandidate(cancelled)
+    }}
 
     internal suspend fun enqueueRevision(threadId:String,branchId:String,userMessageId:String,text:String){
         queueMutation.withLock {
@@ -2593,10 +2628,6 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 publishActionFinal(request,requestAuthorizedTools,CloudAgentFinals.PREPARED_PAUSE,true);return
             }
             val report=provider["report"]?.takeUnless{it is JsonNull}?.jsonObject
-            if(report==null){
-                publishMissingProviderReport(request,provider,controller,lastProviderState,bridgeStarted,startupStage)
-                return
-            }
             val dispatchedChild=verifiedGoalDispatchChild(requestSteps).takeIf {
                 request.goal==null&&plan!=null&&lastProviderState=="FINISHED"&&
                     controller.phase==ExternalAgentController.Phase.ACTIVE
@@ -2606,10 +2637,14 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 controller.close();closed=true
                 persistNativeState(nativeJournal.sealCheckpoint())
                 hostNotice(request,"목표 저장 · 이어서 할 차례 미리 해 둠")
-                recordCloudReceipt(request.runId,checkNotNull(plan).planDigest,actual.size,report.getValue("elapsedMs"),nativeJournal.snapshot())
+                recordCloudReceipt(request.runId,checkNotNull(plan).planDigest,actual.size,report?.get("elapsedMs")?:JsonNull,nativeJournal.snapshot())
                 app.repository.chat.updateRun(request.runId,"completed")
                 workTraceSession?.stage(com.user.localagent.data.WorkTraceCode.ANSWER_FINISHED)
                 status.value="목표 차례 기다리는 중"
+                return
+            }
+            if(report==null){
+                publishMissingProviderReport(request,provider,controller,lastProviderState,bridgeStarted,startupStage)
                 return
             }
             val resultState=report.getValue("state").jsonPrimitive.content
@@ -4029,10 +4064,17 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         pauseForHarness(request,guard.reason,com.user.localagent.core.StuckRecovery.STOP_CODE)
         return null
     }
-    private suspend fun storeOwnerChoices(request:QueuedChatRequest,code:String,choices:List<com.user.localagent.core.NextActionQuestion.Choice>){
-        val stored=if(choices.isEmpty()||!supportsOwnerChoices(request))null else app.repository.chat.run(request.runId)?.let { row->
+    private suspend fun storeOwnerChoices(request:QueuedChatRequest,code:String,
+        choices:List<com.user.localagent.core.NextActionQuestion.Choice>,question:String?=null){
+        val metadata=buildJsonObject {
+            if(choices.isNotEmpty()&&supportsOwnerChoices(request))
+                put(com.user.localagent.core.NextActionQuestion.CHOICES_KEY,JsonArray(choices.map {it.toJson()}))
+            if(code==GOAL_OWNER_INPUT&&question!=null)
+                goalOwnerQuestionText(JsonPrimitive(question))?.let {put(GOAL_OWNER_QUESTION_TEXT,it)}
+        }
+        val stored=if(metadata.isEmpty())null else app.repository.chat.run(request.runId)?.let {row->
             val old=Json.parseToJsonElement(row.contextJson).jsonObject
-            JsonObject(old+(com.user.localagent.core.NextActionQuestion.CHOICES_KEY to JsonArray(choices.map{it.toJson()}))).toString()
+            JsonObject((old-GOAL_OWNER_QUESTION_TEXT-com.user.localagent.core.NextActionQuestion.CHOICES_KEY)+metadata).toString()
         }
         app.repository.chat.updateRun(request.runId,"paused",errorCode=code,contextJson=stored)
     }
@@ -4040,8 +4082,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     /** No action is executed while an essential owner choice is outstanding. */
     private suspend fun publishOwnerQuestion(request:QueuedChatRequest,question:String){
         answer(question);persistStepEvidence()
-        app.repository.chat.updateRun(request.runId,"paused",errorCode=if(request.goalSegment!=null)GOAL_OWNER_INPUT
-            else com.user.localagent.core.NextActionQuestion.PAUSE_CODE)
+        storeOwnerChoices(request,if(request.goalSegment!=null)GOAL_OWNER_INPUT
+            else com.user.localagent.core.NextActionQuestion.PAUSE_CODE,emptyList(),question)
         workTraceSession?.stage(com.user.localagent.data.WorkTraceCode.ANSWER_PAUSED)
     }
     /** Protocol feedback only. No answer, tool call, approval or completion is published here. */
@@ -4128,7 +4170,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         hostNotice(request,reason,action,instruction)
         if(paused){
             persistStepEvidence()
-            storeOwnerChoices(request,pauseCode,choices)
+            storeOwnerChoices(request,pauseCode,choices,verbatim)
             status.value=if(pauseCode=="cloud_clarification_read_only")"답 기다리는 중" else "잠깐 멈춤"
         }
     }
@@ -5066,6 +5108,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
 
     internal suspend fun reportRearmedGoalWait(record:GoalWaitRecord):Unit=withContext(Dispatchers.Main.immediate) {
         if(record.ordinaryBrowserAuth||record.stopReason!=null)return@withContext
+        val due=GoalWaitPolicy.dueAt(record)?.takeIf {it>0}?:return@withContext
         goalMutation.withLock {
             if(app.goalWaits.store.get(record.goalId)!=record||!isGoalWaitReady(record))return@withLock
             val parent=app.repository.chat.run(record.parentRunId)?:return@withLock
@@ -5075,7 +5118,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             }
             val details=Json.parseToJsonElement(parent.contextJson).jsonObject
             if(parent.status=="paused"&&parent.errorCode=="waiting_goal_condition"&&
-                details["hostGoalWake"]!=null&&details["hostGoalRetryAt"]==null)
+                details["hostGoalWake"]!=null&&details["hostGoalRetryAt"]!=JsonPrimitive(due))
                 publishGoalWaitRetry(record,parent,transient=false,armed=true)
         }
     }

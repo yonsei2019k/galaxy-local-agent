@@ -108,15 +108,20 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
                 requireGoalRunBinding(goal,checkNotNull(app.repository.chat.run(id)))
             }
             val sources=mutableListOf<GoalRunEvidenceSource>()
+            val cancelledBeforeStart=mutableListOf<QueuedChatRequest>()
             for(id in goal.linkedRunIds) {
                 val run=checkNotNull(app.repository.chat.run(id)){"목표에 연결된 실행이 삭제되었습니다."}
                 val historical=requireGoalRunBinding(goal,run)
                 continuationParent?.let {requireSameGoalAuthority(historical,it)}
-                check(!goalSourceNativeEffectsUnresolved(run)){"이전 목표 실행의 공통 기록이 없거나 효과가 불확실해 새 실행으로 우회하지 않았습니다."}
                 check(run.threadRevision==access.threadRevision&&run.projectRevision==(access.projectId?.let {app.repository.chat.project(it)?.revision}?:0L)) {
                     "원래 목표 실행 이후 대화·프로젝트 권한 버전이 변경되었습니다. 이전 승인을 확대하지 않았습니다."
                 }
                 check(run.status !in setOf("queued","running","waiting_approval")){"같은 목표의 작업이 아직 대기·진행 중입니다. 먼저 중지하거나 완료해주세요."}
+                if(goalCancelledBeforeStart(run,historical)){
+                    cancelledBeforeStart+=historical
+                    continue
+                }
+                check(!goalSourceNativeEffectsUnresolved(run)){"이전 목표 실행의 공통 기록이 없거나 효과가 불확실해 새 실행으로 우회하지 않았습니다."}
                 if(continuationParent==null||id==continuationParent.runId)
                     sources+=GoalRunEvidenceSource(run.id,run.threadId,run.projectId,run.status,run.contextJson,run.startedAt,run.finishedAt)
             }
@@ -182,6 +187,7 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
                         sources.forEach {
                             requireSameGoalAuthority(QueuedChatRequest.fromJson(it.contextJson),request)
                         }
+                        cancelledBeforeStart.forEach {requireSameGoalAuthority(it,request)}
                         captured=request
                     }.toJson().also {ownedContexts+=it}
             }
@@ -215,6 +221,7 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
             check(app.repository.chat.accessScope(access.threadId)==access&&goals.loadGuarded(access)==linked)
             currentCoroutineContext().ensureActive();check(callerJob.isActive)
             // drain checks this original job before startRun, including cancellation after return.
+            if(parentGoalStartRunId!=null)bindGoalLauncherStopEpoch(runId,access.threadId)
             goalRunCallerJobs[runId]=callerJob
             queued.value=queued.value+request
             published=true
@@ -227,6 +234,7 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
                 queueMutation.withLock {
                     reserved?.let {id->
                         goalRunCallerJobs.remove(id)
+                        clearGoalLauncherStopEpoch(id)
                         queued.value=queued.value.filterNot {it.runId==id}
                         app.repository.chat.run(id)?.let {run->
                             check(run.threadId==access.threadId&&run.projectId==access.projectId&&run.branchId==branchId&&run.contextJson in ownedContexts){"예약 작업이 변경되어 추정 취소하지 않았습니다."}

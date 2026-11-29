@@ -1006,12 +1006,18 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
     }
     internal suspend fun recordGoalStopRequest(request:com.user.localagent.QueuedChatRequest) = database.withTransaction {
         val row=dao.run(request.runId)?:return@withTransaction
-        if(row.status !in setOf("running","waiting_approval","paused","interrupted","completed"))return@withTransaction
+        if(row.status !in setOf("running","waiting_approval","paused","interrupted","completed","failed"))return@withTransaction
         check(row.threadId==request.threadId&&row.branchId==request.branchId&&row.projectId==request.projectId)
         val captured=com.user.localagent.QueuedChatRequest.fromJson(row.contextJson)
         check(captured.goalSegment==request.goalSegment&&captured.runId==request.runId)
-        if(request.goalSegment==null&&Json.parseToJsonElement(row.contextJson).jsonObject[com.user.localagent.GOAL_LAUNCH_COMMIT]==null)
-            return@withTransaction
+        // A still-running launcher can write its child reservation immediately after this
+        // transaction. Persist the stop before cancellation even when the receipt is not present yet.
+        val launching=row.status in setOf("running","waiting_approval")
+        if(request.goalSegment==null&&!launching||row.status=="failed"){
+            val metadata=Json.parseToJsonElement(row.contextJson).jsonObject
+            if(metadata[com.user.localagent.GOAL_LAUNCH_COMMIT]==null&&
+                com.user.localagent.verifiedGoalDispatchChild(captured.previousSteps)==null)return@withTransaction
+        }
         if(row.errorCode!=com.user.localagent.GOAL_STOP_REQUESTED)
             dao.run(row.copy(errorCode=com.user.localagent.GOAL_STOP_REQUESTED,updatedAt=now()))
     }

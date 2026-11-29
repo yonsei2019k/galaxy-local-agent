@@ -157,6 +157,20 @@ class GoalSegmentAutopilotTest {
         assertNull(digest("two",path="other.md"))
     }
 
+    @Test fun onlyExactNeverStartedCancelledReservationsCanBeSkipped() {
+        val queued=request(emptyList())
+        val cancelled=row(queued,status="cancelled",errorCode="owner_cancelled_queued",active=null)
+        assertTrue(goalCancelledBeforeStart(cancelled,queued))
+        assertTrue(goalCancelledBeforeStart(cancelled.copy(errorCode=GoalAutopilotPauseReason.STOPPED.code),queued))
+        assertFalse(goalCancelledBeforeStart(cancelled.copy(startedAt=started),queued))
+        assertFalse(goalCancelledBeforeStart(cancelled.copy(errorCode="execution_not_verified"),queued))
+        val observed=request(listOf(step()))
+        assertFalse(goalCancelledBeforeStart(cancelled.copy(contextJson=observed.toJson()),observed))
+        val withJournal=JsonObject(Json.parseToJsonElement(cancelled.contextJson).jsonObject+
+            ("sharedEngineState" to JsonObject(emptyMap())))
+        assertFalse(goalCancelledBeforeStart(cancelled.copy(contextJson=withJournal.toString()),queued))
+    }
+
     @Test fun onlyVerifiedMediaEndBecomesAnArchivedMilestone() {
         val step=HarnessStep(GoalWaitToolCatalog.WAIT,buildJsonObject {
             put("condition",buildJsonObject {put("kind","media_end");put("ledgerItemId","lesson-1")})

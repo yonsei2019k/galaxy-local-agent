@@ -40,7 +40,20 @@ class GoalRunLaunchGuardTest {
     @Test fun failedParentMayKeepAnAlreadyVerifiedStartButCancelledOrUncommittedCannot() {
         requireGoalLaunchBinding(child(),goal(),parent(status="failed"),false)
         for(status in listOf("queued","running","paused","interrupted","cancelled","waiting_approval"))rejected(row=parent(status=status))
+        rejected(row=parent(status="failed").copy(errorCode=GOAL_STOP_REQUESTED))
         rejected(row=null)
+    }
+
+    @Test fun toolStartedChildIsSubjectToLauncherStopEvenBeforeFirstSegment() {
+        assertTrue(child().isLinkedGoalSuccessor())
+        assertFalse(child().copy(parentGoalStartRunId=null).isLinkedGoalSuccessor())
+    }
+
+    @Test fun savedGoalQuestionUsesOnlyBoundedNonEmptyText() {
+        assertEquals("Which date?",goalOwnerQuestionText(JsonPrimitive(" Which date? ")))
+        assertEquals(1000,goalOwnerQuestionText(JsonPrimitive("x".repeat(1200)))?.length)
+        assertNull(goalOwnerQuestionText(JsonPrimitive(42)))
+        assertNull(goalOwnerQuestionText(JsonPrimitive("  ")))
     }
 
     @Test fun cloudDispatchNeedsOneExactVerifiedChildReceipt() {

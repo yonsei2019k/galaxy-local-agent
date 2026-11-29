@@ -521,22 +521,29 @@ class MainActivity : ComponentActivity() {
         val pendingGoalRunId=roomGoal?.takeIf {it.threadId==composerThreadId&&
             it.status in setOf(com.user.localagent.core.GoalStatus.ACTIVE,com.user.localagent.core.GoalStatus.PAUSED)
         }?.linkedRunIds?.lastOrNull()
-        val goalQuestionLive=activeExecutions.any {it.runId==pendingGoalRunId}
-        val pendingGoalQuestion by produceState<kotlinx.serialization.json.JsonObject?>(null,composerThreadId,currentBranchId,pendingGoalRunId,goalQuestionLive) {
+        val pendingGoalWork=roomGoal?.takeIf {pendingGoalRunId!=null}?.let(::goalWorkDigest)
+        val pendingGoalQuestion by produceState<JsonObject?>(null,composerThreadId,currentBranchId,pendingGoalRunId,pendingGoalWork) {
             value=null
             val id=pendingGoalRunId?:return@produceState
-            val run=app.repository.chat.run(id)?:return@produceState
-            if(run.threadId!=composerThreadId||run.branchId!=currentBranchId||run.status!="paused"||
-                run.errorCode!=GOAL_OWNER_INPUT||!app.repository.chat.hasCurrentRunBinding(run))return@produceState
-            val message=app.repository.chat.assistantForRun(id)?:return@produceState
-            val question=app.repository.chat.fullMessageText(message.id).trim().take(1000)
-            if(question.isBlank())return@produceState
-            val metadata=runCatching {Json.parseToJsonElement(run.contextJson).jsonObject}.getOrNull()?:return@produceState
-            val choices=com.user.localagent.core.NextActionQuestion.readChoices(metadata[com.user.localagent.core.NextActionQuestion.CHOICES_KEY])
-            value=buildJsonObject {
-                put("id",id);put("phase","waiting_input");put("goalOwnerReply",true)
-                put("label","답변을 기다리고 있어요");put("detail",question);put("canCancel",false)
-                if(choices.isNotEmpty())put("choices",JsonArray(choices.map {it.toJson()}))
+            app.repository.chat.observeChatRun(id).collect {run->
+                if(run==null||run.threadId!=composerThreadId||run.branchId!=currentBranchId||run.status!="paused"||
+                    run.errorCode!=GOAL_OWNER_INPUT||!app.repository.chat.hasCurrentRunBinding(run)) {
+                    value=null
+                    return@collect
+                }
+                val metadata=runCatching {Json.parseToJsonElement(run.contextJson).jsonObject}.getOrNull()
+                if((metadata?.get("goalSegment") as? JsonObject)?.get("workDigest")!=JsonPrimitive(pendingGoalWork)) {
+                    value=null
+                    return@collect
+                }
+                val question=goalOwnerQuestionText(metadata?.get(GOAL_OWNER_QUESTION_TEXT))
+                    ?:app.repository.chat.assistantForRun(id)?.let {app.repository.chat.fullMessageText(it.id).trim().takeLast(1000)}
+                val choices=com.user.localagent.core.NextActionQuestion.readChoices(metadata?.get(com.user.localagent.core.NextActionQuestion.CHOICES_KEY))
+                value=buildJsonObject {
+                    put("id",id);put("phase","waiting_input");put("goalOwnerReply",true)
+                    put("label","답변을 기다리고 있어요");put("detail",question.orEmpty());put("canCancel",false)
+                    if(choices.isNotEmpty())put("choices",JsonArray(choices.map {it.toJson()}))
+                }
             }
         }
         if (tab == 0 && composerReady && !chatScreenUnavailable) {
@@ -764,10 +771,8 @@ class MainActivity : ComponentActivity() {
                         activitiesByRun.values.filter{it.status !in setOf("queued","running","waiting_approval")&&
                             !(pinnedQuestion!=null&&it.runId==pendingGoalRunId)&&activeExecutions.none{run->run.runId==it.runId}}
                             .sortedBy{it.updatedAt}.takeLast(12).forEach{activity->add(buildJsonObject{
-                                val latestQuestion=activity.waitingForReply&&runForRoom==null&&
-                                    if(activity.goalOwnerReply) roomGoal?.linkedRunIds?.lastOrNull()==activity.runId&&
-                                        roomGoal?.status in setOf(com.user.localagent.core.GoalStatus.ACTIVE,com.user.localagent.core.GoalStatus.PAUSED)
-                                    else messages.lastOrNull()?.id==activity.assistantMessageId
+                                val latestQuestion=activity.waitingForReply&&!activity.goalOwnerReply&&runForRoom==null&&
+                                    messages.lastOrNull()?.id==activity.assistantMessageId
                                 val foregroundRecovery=foregroundGoalRecoveries.any {
                                     it.parentRunId==activity.runId&&it.threadId==composerThreadId&&it.branchId==currentBranchId
                                 }
@@ -779,7 +784,6 @@ class MainActivity : ComponentActivity() {
                                 }
                                 put("id",activity.runId);put("phase",phase)
                                 activity.progress?.let { put("progress", it) }
-                                if(latestQuestion&&activity.goalOwnerReply)put("goalOwnerReply",true)
                                 if(latestQuestion&&activity.replyChoices.isNotEmpty())
                                     put("choices",JsonArray(activity.replyChoices.map{it.toJson()}))
                                 activity.userMessageId?.let{put("messageId",it)}

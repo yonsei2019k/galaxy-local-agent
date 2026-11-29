@@ -56,17 +56,17 @@ internal class GoalWaitWork(private val context: Context) {
         store.replace(record, expected, reclaim)
     }
 
-    suspend fun arm(record: GoalWaitRecord) {
-        val time = GoalWaitPolicy.dueAt(record) ?: return
+    suspend fun arm(record: GoalWaitRecord):Boolean {
+        val time = GoalWaitPolicy.dueAt(record) ?: return false
         val request = OneTimeWorkRequestBuilder<GoalWaitWorker>()
             .setInputData(workDataOf("goalId" to record.goalId, "waitId" to record.id))
             .setInitialDelay((time - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
         WorkManager.getInstance(context).enqueueUniqueWork("goal-wait-"+record.id, ExistingWorkPolicy.KEEP, request.build()).await()
+        return true
     }
 
     suspend fun armAfterWake(record:GoalWaitRecord):Boolean = try {
         arm(record)
-        true
     } catch (cancel:CancellationException) {
         throw cancel
     } catch (error:Exception) {
@@ -107,7 +107,10 @@ internal class GoalWaitWork(private val context: Context) {
     }
 
     suspend fun restore() {
-        for (record in store.all()) armAfterWake(record)
+        val app=(context.applicationContext as LocalAgentApplication).container
+        for (record in store.all()) {
+            if(armAfterWake(record))app.scopedRuns.reportRearmedGoalWait(record)
+        }
     }
 
     suspend fun resumeVisibleGoalWait(threadId:String,parentRunId:String,branchId:String?=null) {
@@ -149,8 +152,7 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (record.id != waitId) {
             // The previous worker may have saved its successor before enqueue was acknowledged.
             // Uniqueness and the worker's record check keep this dispatch from running obsolete work.
-            app.goalWaits.arm(record)
-            app.scopedRuns.reportRearmedGoalWait(record)
+            if(app.goalWaits.arm(record))app.scopedRuns.reportRearmedGoalWait(record)
             return Result.success()
         }
         val dueAt=GoalWaitPolicy.dueAt(record) ?: return Result.success()
@@ -159,7 +161,8 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
             return if(app.scopedRuns.settleUnreadyGoalWait(record))Result.success() else Result.retry()
         if(System.currentTimeMillis()<dueAt){
             val delayed=record.copy(id=java.util.UUID.randomUUID().toString())
-            if(app.goalWaits.store.replace(delayed,record))app.goalWaits.arm(delayed)
+            if(app.goalWaits.store.replace(delayed,record)&&app.goalWaits.arm(delayed))
+                app.scopedRuns.reportRearmedGoalWait(delayed)
             return Result.success()
         }
         if(record.ordinaryBrowserAuth)return if(app.scopedRuns.wakeBrowserAuth(record))Result.success()
