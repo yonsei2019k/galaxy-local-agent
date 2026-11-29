@@ -78,75 +78,75 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
             try{google.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())}
             catch(error:Exception){GoogleConsentRequests.store.cancel(request.token);pendingToken=null;throw error}
             "Google에서 권한 고르기"
-            }else{
-                withContext(Dispatchers.IO){hub.google.accept(service,write,result);hub.clearCache()}
-                "계정 연결 완료"
-            }
+        }else{
+            withContext(Dispatchers.IO){hub.google.accept(service,write,result);hub.clearCache()}
+            "계정 연결 완료"
         }
-        val available=!busy&&pendingToken==null&&state.loaded&&state.configured
-        val secretVisible=connectionSecretVisible(service,state,replaceConnection)
-        if(secretVisible){
-            val view=androidx.compose.ui.platform.LocalView.current
-            val secureWindow=generateSequence(view.parent) {it.parent}
-                .filterIsInstance<androidx.compose.ui.window.DialogWindowProvider>().firstOrNull()?.window?:window
-            DisposableEffect(secureWindow) {
-                val flag=WindowManager.LayoutParams.FLAG_SECURE
-                val alreadySecure=(secureWindow.attributes.flags and flag)!=0
-                if(!alreadySecure)secureWindow.addFlags(flag)
-                onDispose {if(!alreadySecure)secureWindow.clearFlags(flag)}
-            }
+    }
+    val available=!busy&&pendingToken==null&&state.loaded&&state.configured
+    val secretVisible=connectionSecretVisible(service,state,replaceConnection)
+    if(secretVisible){
+        val view=androidx.compose.ui.platform.LocalView.current
+        val secureWindow=generateSequence(view.parent) {it.parent}
+            .filterIsInstance<androidx.compose.ui.window.DialogWindowProvider>().firstOrNull()?.window?:window
+        DisposableEffect(secureWindow) {
+            val flag=WindowManager.LayoutParams.FLAG_SECURE
+            val alreadySecure=(secureWindow.attributes.flags and flag)!=0
+            if(!alreadySecure)secureWindow.addFlags(flag)
+            onDispose {if(!alreadySecure)secureWindow.clearFlags(flag)}
         }
-        val tools=ConnectionCatalog.tools.values.filter { it.service==service }
-        Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-            ConnectionTitle(service.label,serviceClayIcon(service),state.badge)
-            ZipHapCard {
-                Text("집순이가 할 수 있는 일",style=MaterialTheme.typography.titleMedium)
-                if(tools.any {!it.writes})Text(readCapability(service))
-                if(tools.any {it.writes})Text(writeCapability(service))
-            }
-            if(state.connected)com.user.localagent.ui.ZipHapStatusTag(if(state.writeAllowed)"읽기와 쓰기" else "읽기만")
+    }
+    val tools=ConnectionCatalog.tools.values.filter { it.service==service }
+    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        ConnectionTitle(service.label,serviceClayIcon(service),state.badge)
+        ZipHapCard {
+            Text("집순이가 할 수 있는 일",style=MaterialTheme.typography.titleMedium)
+            if(tools.any {!it.writes})Text(readCapability(service))
+            if(tools.any {it.writes})Text(writeCapability(service))
+        }
+        if(state.connected)com.user.localagent.ui.ZipHapStatusTag(if(state.writeAllowed)"읽기와 쓰기" else "읽기만")
         if(state.badge==ConnectionBadge.SAVED)com.user.localagent.ui.ZipHapStatusTag("자료 조회 확인 전")
-            if(status.isNotBlank())com.user.localagent.ui.ZipHapStatusTag(status)
-            if(!state.configured&&state.loaded)Text("이 휴대폰에서 이 서비스의 로그인을 열 수 없어요.")
-            if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-            if(state.connected&&!replaceConnection){
-                Text("저장된 계정을 다음 작업에도 사용해요.",style=MaterialTheme.typography.bodyMedium)
-                if(service.google&&!state.writeAllowed&&ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
-                    ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("쓰기 허용 추가")}
-                TextButton(onClick={replaceConnection=true},enabled=available){Text("다시 연결")}
-            }else if(service.google){
-                ZipFilledButton(onClick={authorize(false)},enabled=available){Text("연결 · 읽기만")}
-                if(ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
-                    ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("연결 · 읽기와 쓰기")}
-            }else if(service.outlook){
-                key(service){OutlookConnectCard(hub,service){
-                    run("연결 확인 중"){"Microsoft 연결 완료"}
-                }}
-            }else if(service==ConnectedService.X_BOOKMARKS){
-                ZipFilledButton(enabled=available,onClick={run("X 로그인 화면 여는 중"){
-                    context.startActivity(hub.privateReads.startX())
-                    "X에서 로그인 필요"
-                }}){Text("X 계정으로 연결")}
-            }else if(secretVisible)ConnectionSecurityCard {
-                ConnectionSecretHelp(service)
-                if(naverMail){
-                    Text("메일을 읽을 때만 연결해요. 네이버 검색은 연결 없이 쓸 수 있어요.")
-                    ZipOutlinedTextField(naverAccount,{if(it.length<=74)naverAccount=it},Modifier.fillMaxWidth(),singleLine=true,
-                        enabled=available,label={Text("네이버 메일 아이디")},
-                        keyboardOptions=KeyboardOptions(autoCorrectEnabled=false,keyboardType=KeyboardType.Email))
-                    ZipOutlinedTextField(token,{if(it.length<=128)token=it},Modifier.fillMaxWidth(),singleLine=true,
-                        enabled=available,label={Text("메일 앱 전용 비밀번호")},visualTransformation=PasswordVisualTransformation(),
-                        keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
-                    ZipFilledButton(enabled=available&&naverAccount.isNotBlank()&&token.isNotBlank(),onClick={
-                        val account=naverAccount.trim()
-                        val secret=token
-                        token=""
-                        run("네이버 메일 연결 확인 중"){
-                            hub.privateReads.connectNaver(account,secret)
-                            hub.clearCache()
-                            "네이버 메일 연결 완료"
-                        }
-                    }){Text("네이버 메일 연결")}
+        if(status.isNotBlank())com.user.localagent.ui.ZipHapStatusTag(status)
+        if(!state.configured&&state.loaded)Text("이 휴대폰에서 이 서비스의 로그인을 열 수 없어요.")
+        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(state.connected&&!replaceConnection){
+            Text("저장된 계정을 다음 작업에도 사용해요.",style=MaterialTheme.typography.bodyMedium)
+            if(service.google&&!state.writeAllowed&&ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
+                ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("쓰기 허용 추가")}
+            TextButton(onClick={replaceConnection=true},enabled=available){Text("다시 연결")}
+        }else if(service.google){
+            ZipFilledButton(onClick={authorize(false)},enabled=available){Text("연결 · 읽기만")}
+            if(ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
+                ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("연결 · 읽기와 쓰기")}
+        }else if(service.outlook){
+            key(service){OutlookConnectCard(hub,service){
+                run("연결 확인 중"){"Microsoft 연결 완료"}
+            }}
+        }else if(service==ConnectedService.X_BOOKMARKS){
+            ZipFilledButton(enabled=available,onClick={run("X 로그인 화면 여는 중"){
+                context.startActivity(hub.privateReads.startX())
+                "X에서 로그인 필요"
+            }}){Text("X 계정으로 연결")}
+        }else if(secretVisible)ConnectionSecurityCard {
+            ConnectionSecretHelp(service)
+            if(naverMail){
+                Text("메일을 읽을 때만 연결해요. 네이버 검색은 연결 없이 쓸 수 있어요.")
+                ZipOutlinedTextField(naverAccount,{if(it.length<=74)naverAccount=it},Modifier.fillMaxWidth(),singleLine=true,
+                    enabled=available,label={Text("네이버 메일 아이디")},
+                    keyboardOptions=KeyboardOptions(autoCorrectEnabled=false,keyboardType=KeyboardType.Email))
+                ZipOutlinedTextField(token,{if(it.length<=128)token=it},Modifier.fillMaxWidth(),singleLine=true,
+                    enabled=available,label={Text("메일 앱 전용 비밀번호")},visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
+                ZipFilledButton(enabled=available&&naverAccount.isNotBlank()&&token.isNotBlank(),onClick={
+                    val account=naverAccount.trim()
+                    val secret=token
+                    token=""
+                    run("네이버 메일 연결 확인 중"){
+                        hub.privateReads.connectNaver(account,secret)
+                        hub.clearCache()
+                        "네이버 메일 연결 완료"
+                    }
+                }){Text("네이버 메일 연결")}
             }else{
                 ZipOutlinedTextField(token,{token=it.take(500)},Modifier.fillMaxWidth(),singleLine=true,enabled=available,
                     label={Text("연결 열쇠 글자")},visualTransformation=PasswordVisualTransformation(),
