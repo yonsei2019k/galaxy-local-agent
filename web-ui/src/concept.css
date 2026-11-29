@@ -160,22 +160,27 @@
 .workspace--single .work-card:hover { background: var(--color-soft-strong); box-shadow: none; }
 .workspace--single .work-icon { width: 40px; height: 40px; border-radius: 0; background: transparent; }
 .workspace--single .work-icon .character { display: block; width: 40px; height: 40px; }
-.workspace--single .work-title { font-size: 15px; font-weight: var(--fw-heavy); color: var(--color-ink); }
-.workspace--single .work-meta { margin-top: 2px; font-size: 13px; }
-.workspace--single .work-card--active .work-state, .workspace--single .work-card--complete .work-state,
-.workspace--single .work-card--waiting .work-state { color: var(--color-text-sub); font-weight: var(--fw-bold); }
+.workspace--single .work-title { font-size: 15px; font-weight: var(--fw-bold); line-height: 1.35; color: var(--color-ink); }
+/* One grey line under the title; only the phase word carries a color (진행 중 ink, 실패 and checks coral). */
+.workspace--single .work-meta {
+  margin-top: 2px; overflow: hidden; color: var(--color-text-sub); font-size: 13px; line-height: 1.4;
+  white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal;
+}
+.workspace--single .work-state { color: var(--color-text-sub); font-weight: var(--fw-bold); }
+.workspace--single .work-card--active .work-state { color: var(--color-ink); }
+.workspace--single :is(.work-card--failed, .work-card--review) .work-state { color: var(--color-coral-text); }
 /* Running: an ink bar on a pale track under the text (indeterminate: the run reports no amount done). */
 .workspace--single .work-progress {
   position: relative;
   inset: auto;
   display: block;
-  height: 6px;
+  height: 4px;
   margin-top: 8px;
-  border-radius: 9px;
+  border-radius: var(--radius-pill);
   background: var(--color-soft-strong);
   overflow: hidden;
 }
-.workspace--single .work-progress span { width: 35%; height: 100%; border-radius: 9px; background: var(--color-ink); }
+.workspace--single .work-progress span { width: 35%; height: 100%; border-radius: var(--radius-pill); background: var(--color-ink); }
 @media (prefers-reduced-motion: no-preference) {
   .workspace--single .work-progress span { animation: concept-progress 3s ease-in-out infinite alternate; }
 }
@@ -196,7 +201,7 @@
 .workspace--single .execution-report-face { display: block; grid-row: 1 / span 3; width: 40px; height: 40px; }
 .workspace--single .execution-report-face .character { display: block; width: 40px; height: 40px; }
 .workspace--single .execution-report > :not(.execution-report-face) { grid-column: 2; min-width: 0; }
-.workspace--single .execution-report > strong { font-size: 15px; font-weight: var(--fw-heavy); color: var(--color-ink); line-height: 1.4; }
+.workspace--single .execution-report > strong { font-size: 15px; font-weight: var(--fw-bold); color: var(--color-ink); line-height: 1.35; }
 .workspace--single .execution-report ol { margin-top: 4px; padding-inline-start: 1.3em; color: var(--color-text-sub); }
 .workspace--single .execution-report summary { color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold); }
 
