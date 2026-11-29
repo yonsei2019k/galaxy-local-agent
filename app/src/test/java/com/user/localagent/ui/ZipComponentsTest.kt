@@ -2,6 +2,7 @@ package com.user.localagent.ui
 
 import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,6 +97,41 @@ class ZipComponentsTest {
     fun buttonsAndMenuRowsUseAccessibleMinimumHeights() {
         assertTrue(ZipHapTokens.TouchMin.value >= 48)
         assertTrue(ZipHapTokens.RowMinHeight.value >= 48)
+    }
+
+    @Test
+    fun statusChipTonesAreReadableAndVisibleOnCardsAndPages() {
+        ZipStatusTone.entries.forEach { tone ->
+            assertContrast(4.5, tone.content, tone.background, "status ${tone.name}")
+            // A chip must not melt into the grey section card or the white page.
+            assertNotEquals("status ${tone.name} on card", ZipHapColors.SurfaceSunken, tone.background)
+            assertNotEquals("status ${tone.name} on page", ZipHapColors.Surface, tone.background)
+        }
+        assertEquals(ZipHapTokens.MintSoft, ZipStatusTone.Positive.background)
+        assertEquals(ZipHapTokens.SunSoft, ZipStatusTone.Attention.background)
+        assertEquals(ZipHapTokens.SunText, ZipStatusTone.Attention.content)
+    }
+
+    @Test
+    fun pillButtonsDrawSmallButKeepTheTouchTarget() {
+        assertEquals(32f, ZipPillStyle.VisualHeight.value, 0f)
+        assertTrue(ZipPillStyle.TouchTarget.value >= 48f)
+        assertTrue(ZipPillStyle.TouchTarget >= ZipPillStyle.VisualHeight)
+        assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnPage, "pill label on the page pill")
+        assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnCard, "pill label on the card pill")
+        assertNotEquals(ZipHapColors.SurfaceSunken, ZipPillStyle.OnCard)
+        assertNotEquals(ZipHapColors.Surface, ZipPillStyle.OnPage)
+    }
+
+    @Test
+    fun compactRowsStayBetween56And64WithA36Icon() {
+        assertTrue(ZipRowStyle.MinHeight.value in 56f..64f)
+        assertTrue(ZipRowStyle.MinHeight.value >= 48f)
+        assertEquals(36f, ZipRowStyle.IconSize.value, 0f)
+        assertEquals(16f, ZipRowStyle.TitleSize.value, 0f)
+        assertEquals(600, ZipRowStyle.TitleWeight)
+        assertEquals(4f, ZipRowStyle.RowGap.value, 0f)
+        assertEquals(20f, ZipHapTokens.RadiusCard.value, 0f)
     }
 
     @Test

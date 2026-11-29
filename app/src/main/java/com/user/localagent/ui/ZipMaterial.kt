@@ -368,7 +368,7 @@ fun ZipMenuRow(
     ) {
         ZipMenuIcon(icon, tone)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = ZipHapColors.TextPrimary)
+            Text(title, style = zipRowTitleStyle(), color = ZipHapColors.TextPrimary)
             subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ZipHapColors.TextSecondary) }
         }
     }
