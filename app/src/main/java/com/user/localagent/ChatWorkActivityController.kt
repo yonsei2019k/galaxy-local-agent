@@ -249,5 +249,7 @@ private fun activityEvent(record:WorkTraceRecord,run:ChatRunRecord,start:WorkTra
     val files=event.fileChange?.let{file->listOf(UiRunFileChange(file.relativePath,if(file.operation==WorkFileOperation.CREATED)UiFileChangeOperation.CREATED else UiFileChangeOperation.UPDATED,
         file.beforeSha256,file.afterSha256,file.diffRef,record.binding.projectId,file.workspaceBinding))}.orEmpty()
     val id=if(event.kind==WorkTraceKind.TOOL)"tool:${record.binding.runId}:${event.invocationId}"else record.id
-    return UiRunActivityEvent(id,kind,label,detail,start?.atEpochMillis?:record.atEpochMillis,evidence,files)
+    return UiRunActivityEvent(id,kind,label,detail,start?.atEpochMillis?:record.atEpochMillis,evidence,files,
+        ownerPlan=event.code==WorkTraceCode.PLAN_READY&&event.summarySource==WorkSummarySource.MODEL_PLAN,
+        reportDetail=event.publicSummary.orEmpty())
 }

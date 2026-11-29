@@ -212,6 +212,16 @@
 .workspace--single .execution-report > strong { font-size: 15px; font-weight: var(--fw-bold); color: var(--color-ink); line-height: 1.35; }
 .workspace--single .execution-report ol { margin-top: 4px; padding-inline-start: 1.3em; color: var(--color-text-sub); }
 .workspace--single .execution-report summary { color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold); }
+.workspace--single details.execution-report { display: block; }
+.workspace--single details.execution-report > summary { margin-inline-start: 52px; }
+.workspace--single .execution-report-content {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: start;
+}
+.workspace--single .execution-report-content > .execution-report-face { grid-row: auto; }
+.workspace--single .execution-report-steps { min-width: 0; }
 
 /* Run status and action receipts: the same grey card. Label bold, facts as grey lines, one small ink pill. */
 .workspace--single .run-status-reason, .workspace--single .run-status-instruction,

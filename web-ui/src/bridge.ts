@@ -92,8 +92,20 @@ export interface RunProgress {
   unit: 'lecture' | 'criterion'
 }
 
+export const WORK_REPORT_STATES = ['running', 'verified', 'prepared', 'failed', 'unverified'] as const
+export interface LiveWorkReport {
+  plan: string[]
+  updates: {
+    id: string
+    label: string
+    detail: string
+    state: typeof WORK_REPORT_STATES[number]
+  }[]
+}
+
 export interface Task {
   progress?: RunProgress
+  liveReport?: LiveWorkReport
   id: string
   phase: string
   label: string
@@ -355,11 +367,21 @@ function replyChoice(value: unknown): value is ReplyChoice {
     value.label.length <= 40 && typeof value.recommended === 'boolean'
 }
 
+function liveReport(value: unknown): value is LiveWorkReport {
+  const text = (item: unknown): item is string => typeof item === 'string' && item.length <= 240
+  return record(value) && list(value.plan, text) && value.plan.length <= 8 &&
+    list(value.updates, (item: unknown): item is LiveWorkReport['updates'][number] => record(item) &&
+      typeof item.id === 'string' && item.id.length <= 260 &&
+      text(item.label) && text(item.detail) && WORK_REPORT_STATES.some(state => state === item.state)) &&
+    value.updates.length <= 6
+}
+
 function task(value: unknown): value is Task {
   return record(value) && strings(value, 'id', 'phase', 'label', 'detail') &&
     typeof value.canCancel === 'boolean' && (value.messageId === undefined || typeof value.messageId === 'string') &&
     (value.canReopenLogin === undefined || typeof value.canReopenLogin === 'boolean') &&
     (value.progress === undefined || runProgress(value.progress)) &&
+    (value.liveReport === undefined || liveReport(value.liveReport)) &&
     (value.canResumeGoal === undefined || (value.canResumeGoal === true && value.phase === 'waiting_goal')) &&
     (value.startedAt === undefined || taskTime(value.startedAt)) &&
     (value.finishedAt === undefined || taskTime(value.finishedAt)) &&

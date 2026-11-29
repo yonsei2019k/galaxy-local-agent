@@ -660,11 +660,12 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         val failure=refused(call,"SNAPSHOT_STALE")
         if(!canRead||pcApprovalOutcomeUncertain||previous==null)return failure
         val source=origin(previous.second)?:return failure
-        verifyAccess()
-        val page=try{backend("read",buildJsonObject {})}
+        val page=try{
+            verifyAccess()
+            backend("read",buildJsonObject {}).also { verifyAccess() }
+        }
             catch(cancel:CancellationException){throw cancel}
             catch(_:Exception){return failure}
-        verifyAccess()
         if(!enabled()||!rulePage(page)||origin(page.string("url"))!=source||
             page["loginRequired"]!=JsonPrimitive(false))return failure
         remember(page)

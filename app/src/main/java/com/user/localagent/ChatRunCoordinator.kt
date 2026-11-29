@@ -5570,7 +5570,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             ToolRegistry.definitions.getValue(call.name).risk==com.user.localagent.core.Risk.LOW->2
             else->1
         }
-        check(same<repeatLimit){"같은 작업이 반복되어 중단했습니다. 기존 실행 결과를 확인해야 합니다."}
+        if(same>=repeatLimit&&call.name!=com.user.localagent.core.PcBrowserToolCatalog.ACTION)
+            error("같은 작업이 반복되어 중단했습니다. 기존 실행 결과를 확인해야 합니다.")
         val traceAttempt=workTraceSession?.attempt(call)
         if(call.name in com.user.localagent.core.LocalSubagentToolCatalog.names)return performLocalSubagent(call,traceAttempt)
         val grants=app.repository.listGrants().map {CapabilityGrant(it.extensionId,it.codeHash,it.toolName,it.scope)}
@@ -5627,6 +5628,15 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 }))
                 if(selectedThreadId.value==access.threadId)goalState.value=saved
             }
+        }
+        if(same>=repeatLimit){
+            // The repeated PC browser proposal is rejected before dispatch; this never settles an earlier unknown click.
+            val blocked=ToolResult(call.id,false,buildJsonObject {
+                put("error","BROWSER_ACTION_REPEATED")
+                put("hint","The control was not dispatched. Read the same authorized page and select a fresh control.")
+            }.toString(),VerificationState.FAILED,"같은 화면 동작을 누르기 전에 멈춤",effectNotApplied=true)
+            commitObserved(blocked)
+            return blocked
         }
         val phoneReview=try {
             tools.reviewPhoneScreenAction(call)

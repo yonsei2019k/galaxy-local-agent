@@ -34,6 +34,7 @@ import { situationForMood, useCharacterMood } from './character/useCharacterMood
 import type { CharacterSituation } from './character/characterData'
 import { WorkCard } from './work/WorkCard'
 import { WorkSheet } from './work/WorkSheet'
+import { LiveWorkTranscript } from './work/LiveWorkTranscript'
 import { websiteWorkFor, workHistory } from './work/workHistory'
 import { taskPhase, workPresentation } from './work/workPresentation'
 import { QuickJobs } from './QuickJobs'
@@ -246,13 +247,17 @@ function Message({ message, previous, previousHasCards, previews, enabled, lates
         {statusCard && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
         {/* The host's structured run report (not model text) as a grey card with a resting 집순이 face. */}
         {!statusCard && !!report.length && <details className="execution-report" aria-label="확인한 내용" open={reportActive} key={reportActive ? "in-progress" : "settled"}>
-          <span className="execution-report-face" aria-hidden="true"><Character choice={character} size={40} decorative /></span>
           <summary>확인한 내용</summary>
-          <ol>{recentReport.map((line, index) => <li key={index}>{line}</li>)}</ol>
-          {!!earlierReport.length && <details>
-            <summary>앞서 확인한 단계 {earlierReport.length}개</summary>
-            <ol>{earlierReport.map((line, index) => <li key={index}>{line}</li>)}</ol>
-          </details>}
+          <div className="execution-report-content">
+            <span className="execution-report-face" aria-hidden="true"><Character choice={character} size={40} decorative /></span>
+            <div className="execution-report-steps">
+              <ol>{recentReport.map((line, index) => <li key={index}>{line}</li>)}</ol>
+              {!!earlierReport.length && <details>
+                <summary>앞서 확인한 단계 {earlierReport.length}개</summary>
+                <ol>{earlierReport.map((line, index) => <li key={index}>{line}</li>)}</ol>
+              </details>}
+            </div>
+          </div>
         </details>}
         {message.resultCards?.map(card => <ObservedResults key={card.kind} card={card} />)}
         {assistant && message.receipt && <ReceiptCard receipt={message.receipt} />}
@@ -370,12 +375,18 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const approvalCard = approval && <article className="task-card approval-input-slot"
     data-native-approval-slot={approval.id} aria-label="작업 확인이 필요해요" />
   const websiteWork = websiteWorkFor(snapshot)
+  const loginWork = website?.inputHeight ? snapshot?.tasks.find(task => task.id === website.runId && task.liveReport) : undefined
   const openWorkHistory = () => { setOpenWorkId(null); setHistoryOpen(true) }
+  const openRunDetails = (id: string) => { setOpenWorkId(id); setHistoryOpen(true) }
   const websiteCard = website && (website.inputHeight ?
-    <article className="task-card website-input-slot" data-native-website-slot={website.id}
-      style={{height:website.inputHeight}} aria-label={website.title} /> :
+    <>
+      {loginWork && <LiveWorkTranscript task={loginWork} onOpen={openWorkHistory} />}
+      <article className="task-card website-input-slot" data-native-website-slot={website.id}
+        style={{height:website.inputHeight}} aria-label={website.title} />
+    </> :
     websiteWork && <section id="website-work" className="website-work-card" aria-label={website.title}>
-      <WorkCard task={websiteWork} onOpen={openWorkHistory} />
+      {websiteWork.liveReport ? <LiveWorkTranscript task={websiteWork} onOpen={openRunDetails} />
+        : <WorkCard task={websiteWork} onOpen={openWorkHistory} />}
     </section>)
   const cardsByMessage = new Map<string, Task[]>()
   for (const task of tasks) {
@@ -500,7 +511,9 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
                   </section>}
                   {cardsByMessage.get(item.id)?.map(task => task.phase === 'clarification_record'
                     ? <div key={task.id} className="conversation-date">추가 질문이 있었어요</div>
-                    : <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
+                    : task.liveReport
+                      ? <LiveWorkTranscript key={task.id} task={task} onOpen={openRunDetails} />
+                      : <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
                   {snapshot?.tasks.filter(task => task.messageId === item.id && task.canReopenLogin).map(task =>
                     <section key={task.id} className="booking-payment-card site-login-retry" aria-label="사이트 로그인">
                       <button type="button" disabled={!enabled || !onReopenLogin}
@@ -516,7 +529,9 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
               {!paymentAnchor && paymentCard}
             </div>
             {unplacedTasks.length > 0 && <section className="work-cards" aria-label="작업">
-              {unplacedTasks.map(task => <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
+              {unplacedTasks.map(task => task.liveReport
+                ? <LiveWorkTranscript key={task.id} task={task} onOpen={openRunDetails} />
+                : <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
             </section>}
             {waitingInput && !liveTasks.length && <div className="reply-needed">
               <div role="status"><StickerText text={waitingInput.detail || waitingInput.label} /></div>

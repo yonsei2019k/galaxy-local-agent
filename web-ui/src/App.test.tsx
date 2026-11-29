@@ -47,6 +47,50 @@ function button(label: string) {
 
 function click(label: string) { act(() => { button(label).click() }) }
 
+describe('live work in the conversation', () => {
+  const user = { id: 'request-a', role: 'user', text: '공식 문서에서 확인해줘' } as const
+  const missing = { id: 'open-first', label: '웹페이지 열기', detail: '페이지 없음 (404)', state: 'failed' } as const
+  const recovered = { id: 'open-second', label: '웹페이지 열기', detail: '공식 문서 · docs.python.org', state: 'verified' } as const
+  const plan = ['원래 링크를 열고, 막히면 공식 문서를 찾아볼게요.']
+  const task = { ...running().tasks[0], messageId: user.id }
+
+  it('keeps the plan and obstacle before the answer and restores the report in the original room', () => {
+    mount()
+    snapshot(running({ messages: [user], tasks: [{ ...task, liveReport: { plan, updates: [] } }] }))
+    let report = host.querySelector('#work-run-a')
+    expect(report?.previousElementSibling?.classList.contains('message--user')).toBe(true)
+    expect(report?.textContent).toContain(plan[0])
+    expect(host.querySelector('.message--assistant')).toBeNull()
+    click('진행 보기')
+    expect(document.activeElement).toBe(report)
+    expect(requests().some(request => request.action === 'send' || request.action === 'steer')).toBe(false)
+
+    snapshot(running({ messages: [user], tasks: [{ ...task, liveReport: { plan, updates: [missing, recovered] } }] }))
+    report = host.querySelector('#work-run-a')
+    expect([...report!.querySelectorAll('li')].map(row => row.textContent)).toEqual([
+      '막힌 지점웹페이지 열기페이지 없음 (404)', '확인함웹페이지 열기공식 문서 · docs.python.org',
+    ])
+    const finished = { ...base, messages: [user, { id: 'answer-a', role: 'assistant', text: '세 가지를 확인했어요.' } as const],
+      tasks: [{ ...task, phase: 'completed', liveReport: { plan, updates: [missing, recovered] } }] }
+    snapshot(finished)
+    expect(host.querySelector('#work-run-a')?.nextElementSibling?.textContent).toContain('세 가지를 확인했어요.')
+    click('상세 기록')
+    expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
+    snapshot({ ...base, threadId: 'thread-b', branchId: 'branch-b',
+      threads: base.threads.map(room => ({ ...room, selected: room.id === 'thread-b' })) })
+    expect(host.querySelector('#work-run-a')).toBeNull()
+    snapshot(finished)
+    expect(host.querySelector('#work-run-a')?.textContent).toContain('페이지 없음 (404)')
+  })
+
+  it('rejects an unrecognized report state and overlong text at the bridge', () => {
+    const makeSnapshot = (report: unknown) => ({ ...base, tasks: [{ ...task, liveReport: report }] })
+    expect(readSnapshot(makeSnapshot({ plan, updates: [missing] }))).not.toBeNull()
+    expect(readSnapshot(makeSnapshot({ plan, updates: [{ ...missing, state: 'complete' }] }))).toBeNull()
+    expect(readSnapshot(makeSnapshot({ plan: ['a'.repeat(241)], updates: [] }))).toBeNull()
+  })
+})
+
 describe('booking payment handoff', () => {
   const payment = { id: 'host-payment', messageId: 'booking-request', seller: '예시 숙소', amount: 150_000, state: 'ready' } as const
   const open = { action: 'openBookingPayment', payload: { id: payment.id } } as const
@@ -149,9 +193,10 @@ describe('native conversation', () => {
     const executionReport = Array.from({length: 9}, (_, index) => '확인한 단계 ' + (index + 1))
     snapshot({...base, messages: [{id:'long-report', role:'assistant', text:'', executionReport}]})
     const report = host.querySelector('.execution-report')!
-    expect(report.querySelector(':scope > ol li')?.textContent).toBe(executionReport[1])
+    expect(report.firstElementChild?.tagName).toBe('SUMMARY')
+    expect(report.querySelector('.execution-report-steps > ol li')?.textContent).toBe(executionReport[1])
     expect(report.querySelector('details')?.open).toBe(false)
-    expect(report.querySelector(':scope > details li')?.textContent).toBe(executionReport[0])
+    expect(report.querySelector('.execution-report-steps > details li')?.textContent).toBe(executionReport[0])
   })
   it('renders persisted execution changes in order on the same assistant reply, including before it has text', () => {
     mount()
@@ -433,7 +478,7 @@ describe('native conversation', () => {
     // The run report keeps its list and gains a decorative face only.
     const report = host.querySelector('.execution-report')!
     expect(report.querySelector('.execution-report-face svg.character')?.getAttribute('aria-hidden')).toBe('true')
-    expect(report.querySelector(':scope > ol li')?.textContent).toBe('read_screen 단계에서 멈췄어요.')
+    expect(report.querySelector('.execution-report-steps > ol li')?.textContent).toBe('read_screen 단계에서 멈췄어요.')
     // The work line moves into a round header button with the same accessible name and text.
     const work = host.querySelector<HTMLButtonElement>('.topbar .header-work--round')!
     expect(work.getAttribute('aria-label')).toBe('작업 목록 열기')

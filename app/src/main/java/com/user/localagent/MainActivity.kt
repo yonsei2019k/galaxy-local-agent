@@ -797,6 +797,7 @@ class MainActivity : ComponentActivity() {
                             when(phase){"approval"->"확인이 필요한 일";"waiting_resource"->"사용 가능한 실행 환경 대기";else->"맡은 일 진행 중"})
                         put("detail",run.status)
                         activity?.progress?.let { put("progress", it) }
+                        activity?.let { liveWorkReport(it.events)?.let { report->put("liveReport",report) } }
                         activity?.startedAt?.takeIf{it>0}?.let{put("startedAt",it)}
                         put("canCancel",run.runId==runForRoom)
                         put("evidence",buildJsonArray{publicActivityWindow(activity?.events.orEmpty()).forEach{event->add(buildJsonObject{
@@ -822,6 +823,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 put("id",activity.runId);put("phase",phase)
                                 activity.progress?.let { put("progress", it) }
+                                liveWorkReport(activity.events)?.let { put("liveReport",it) }
                                 if(latestQuestion&&activity.replyChoices.isNotEmpty())
                                     put("choices",JsonArray(activity.replyChoices.map{it.toJson()}))
                                 activity.userMessageId?.let{put("messageId",it)}

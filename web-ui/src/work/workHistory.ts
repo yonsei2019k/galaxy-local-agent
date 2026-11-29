@@ -16,6 +16,7 @@ export function websiteWorkFor(snapshot: Snapshot | null): Task | null {
     detail: website.status,
     canCancel: work?.canCancel ?? false,
     evidence: work?.evidence,
+    liveReport: work?.liveReport,
     progress: work?.progress,
     startedAt: work?.startedAt,
     finishedAt: work?.finishedAt,

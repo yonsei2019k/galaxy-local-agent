@@ -127,7 +127,7 @@ internal class ChatWorkTraceSession private constructor(
         attempt.outcomeAuditId=recorded.audit.id
         val common=WorkTraceDraft("tool.${attempt.host.id}.result",WorkTraceKind.TOOL,WorkTraceCode.TOOL_RESULT,
             toolName=attempt.host.name,invocationId=attempt.host.id,evidence=result.verification,auditId=recorded.audit.id,
-            argsHash=hashes.argsHash,scopeHash=hashes.scopeHash)
+            argsHash=hashes.argsHash,scopeHash=hashes.scopeHash,publicSummary=browserWorkReport(attempt.actual.name,result))
         append(common)
         append(common.copy(operationKey="tool.${attempt.host.id}.verification",kind=WorkTraceKind.VERIFICATION,code=WorkTraceCode.VERIFICATION_RECORDED))
         if(file!=null)append(common.copy(operationKey="tool.${attempt.host.id}.file",kind=WorkTraceKind.FILE,code=WorkTraceCode.FILE_CHANGE,fileChange=file))

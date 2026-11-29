@@ -220,9 +220,15 @@ export default function App() {
           onListen={() => request({ action: 'listenVoiceTalk' })} onSend={() => request({ action: 'sendVoiceTalk' })}
           onClose={() => request({ action: 'closeVoiceTalk' })} />}
         {snapshot?.inlineLogin !== true && !snapshot?.voiceTalk && <Composer key={`composer:${conversationKey}`} snapshot={snapshot} enabled={enabled} draft={draft} pending={pending !== null} connectionNote={connectionNote}
+          onShowProgress={snapshot?.ready && snapshot.activeRunId ? () => { showRunProgress(snapshot.activeRunId) } : undefined}
           sheetOpen={!toolsBlocked && composerToolsScope === conversationKey} onSheetChange={open => setComposerToolsScope(open ? conversationKey : null)}
           onDraft={editDraft} onSubmit={action => {
             if (!snapshot?.ready || pending) return
+            if (action === 'send' && draft.trim() === '/진행' && !snapshot.attachments?.length &&
+              showRunProgress(snapshot.activeRunId)) {
+              editDraft('')
+              return
+            }
             if (action === 'steer') {
               const target = runControls(snapshot).steer
               if (!target || snapshot.attachments?.length || !request({ action, payload: { ...target, text: draft } })) return
@@ -256,4 +262,11 @@ export default function App() {
     </div>
     </NativeCharacterSetting.Provider>
   )
+}
+function showRunProgress(runId: string | null | undefined): boolean {
+  const report = runId && document.getElementById(`work-${runId}`)
+  if (!report) return false
+  report.focus({ preventScroll: true })
+  report.scrollIntoView?.({ block: 'nearest' })
+  return true
 }

@@ -49,6 +49,7 @@ data class UiRunFileChange(
 data class UiRunActivityEvent(
     val id:String,val kind:UiWorkEventKind,val label:String,val detail:String="",val at:Long=0,
     val evidence:UiWorkEvidence=UiWorkEvidence.NONE,val fileChanges:List<UiRunFileChange> = emptyList(),
+    val ownerPlan:Boolean=false,val reportDetail:String="",
 )
 data class UiRunActivity(
     val runId:String,val threadId:String,val assistantMessageId:String,val status:String,

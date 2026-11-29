@@ -319,14 +319,27 @@ SNAPSHOT_JS = r"""(() => {
     return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none' && r.bottom > 0 && r.top < innerHeight * 3; };
   const label = e => (e.getAttribute('aria-label') || (e.labels && e.labels.length ? Array.from(e.labels).map(l => l.innerText).join(' ') : '') || e.innerText || ['button','submit','reset'].includes(e.type) && e.value || e.placeholder || e.title || e.alt || e.querySelector('img[alt]')?.alt || '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const selector = 'a[href],button,input:not([type=hidden]),select,textarea,video,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=option],[onclick],[contenteditable=true]';
+  const dialogs = Array.from(document.querySelectorAll('dialog:modal,[role=dialog][aria-modal=true],[role=alertdialog][aria-modal=true]'))
+    .filter(e => visible(e) && !e.closest('[inert],[aria-hidden=true]'));
+  const activeDialog = dialogs.findLast(e => e.contains(document.activeElement)) || (dialogs.length === 1 ? dialogs[0] : null);
+  const candidates = (activeDialog || document).querySelectorAll(selector);
+  // A calendar or list can contain hundreds of links. Keep the dialog's buttons and trailing
+  // controls so an Apply or Cancel footer remains reachable before truncating repeated choices.
+  const primary = 'button,input[type=submit],[role=button]';
+  const controls = activeDialog ? [
+    ...Array.from(candidates).filter(e => e.matches(primary)),
+    ...Array.from(candidates).filter(e => !e.matches(primary)),
+  ] : candidates;
   const out = []; let n = 0;
-  for (const e of document.querySelectorAll(selector)) {
+  for (const e of controls) {
     if (out.length >= MAX_ELEMENTS) break;
     if (!visible(e)) continue;
+    if (activeDialog && e.closest('[aria-hidden=true],[inert],[hidden]')) continue;
     const ref = 'e' + (++n); e.setAttribute('data-ziphap-ref', ref);
     const item = {ref, tag: e.tagName.toLowerCase(), role: e.getAttribute('role') || '', type: (e.getAttribute('type') || '').toLowerCase(),
       label: label(e) || (e.tagName === 'VIDEO' ? '동영상 재생' : ''), name: e.name || '', id: e.id || '', placeholder: e.placeholder || '', autocomplete: e.autocomplete || '',
-      disabled: !!e.disabled, editable: e.isContentEditable || ['input','textarea','select'].includes(e.tagName.toLowerCase())};
+      disabled: !!(e.disabled || e.closest('[aria-disabled=true]') || activeDialog && e.closest('td.disabled')),
+      editable: e.isContentEditable || ['input','textarea','select'].includes(e.tagName.toLowerCase())};
     if (e.tagName === 'A') { try {
       const target = new URL(e.href);
       item.host = target.host;
@@ -362,9 +375,17 @@ SNAPSHOT_JS = r"""(() => {
     }
     return section?.innerText || '';
   };
-  const sectionText = readFragment().trim();
+  const sectionText = (activeDialog?.innerText || readFragment()).trim();
   const bodyText = (document.body?.innerText || '').replace(/\n{3,}/g, '\n\n');
-  const fullText = sectionText ? sectionText.replace(/\n{3,}/g, '\n\n') : bodyText;
+  // The committed public train date is a field value outside innerText. Limit readback to
+  // this exact public form and its date/time format; other input values stay private.
+  let dateReadback = '';
+  if (!activeDialog && location.origin === 'https://www.korail.com' && location.pathname === '/ticket/search/general') {
+    const field = document.querySelector('input#startDate[name=startDate][type=text]');
+    if (field && visible(field) && /^20\d{2}-\d{2}-\d{2}\([월화수목금토일]\) (?:[01]\d|2[0-3]):[0-5]\d$/.test(field.value))
+      dateReadback = '선택된 출발일과 시각: ' + field.value + '\n';
+  }
+  const fullText = dateReadback + (sectionText ? sectionText.replace(/\n{3,}/g, '\n\n') : bodyText);
   const httpStatus = performance.getEntriesByType('navigation')[0]?.responseStatus || 0;
   const text = fullText.slice(0, MAX_TEXT);
   return {url: location.href, title: document.title.slice(0, 200), text, elements: out,
