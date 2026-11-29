@@ -18,6 +18,9 @@ object WorkFailureReport {
                 "어떻게 진행할지 정하는 데 시간이 오래 걸려, 실행 전에 멈췄어요."
             code == "SecurityException" -> "이 단계에 필요한 접근이 허용되지 않아 멈췄어요."
             unknownEffect -> "마지막 동작이 실제로 반영됐는지 확인하지 못했어요."
+            code == "ROOM_CODEX_SIGN_IN_REQUIRED" -> "PC의 집순이 전용 Codex 로그인이 필요해요."
+            code == "ROOM_CODEX_RESUME_FAILED" -> "PC에 저장된 Codex 대화를 다시 열지 못했어요."
+            code == "ROOM_CODEX_TURN_UNCONFIRMED" -> "Codex가 요청을 받았는지 확인하지 못했어요."
             code == "FINAL_MISSING_PLAN" -> "어떤 순서로 작업할지 정하지 못해서 다음 단계로 넘어가지 못했어요."
             code == "FINAL_EVIDENCE_INCOMPLETE" ->
                 "작업이 끝났다는 응답은 왔지만, 요청하신 결과가 나왔는지 확인할 자료가 부족해요."

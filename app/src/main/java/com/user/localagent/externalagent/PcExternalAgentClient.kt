@@ -158,7 +158,7 @@ class PcExternalAgentClient(
         return persona.takeIf{versions.any{it.jsonPrimitive.intOrNull==1}&&persona.length<=max}
     }
     suspend fun launchProvider(ownerRequest:String,conversationContext:JsonObject?=null,provider:String="codex",beforeLaunch:suspend ()->Unit={},
-        officePersona:String?=null,onLaunchRequest:()->Unit={}):JsonObject {
+        officePersona:String?=null,onLaunchRequest:()->Unit={},roomSessionKey:String?=null):JsonObject {
         require(captured.allowExternalAgent&&ownerRequest.isNotBlank()&&ownerRequest.toByteArray(Charsets.UTF_8).size<=65_536&&
             ExternalAgentContract.sha(ownerRequest)==captured.requestDigest){"BRIDGE_OWNER_REQUEST_CHANGED"}
         if(!captured.allowCloudPersonalData){
@@ -175,11 +175,24 @@ class PcExternalAgentClient(
             }
         }
         val persona=supportedOfficePersona(officePersona)
+        val room=roomSessionKey?.takeIf {
+            require(provider=="codex"&&it.matches(Regex("[a-f0-9]{64}")))
+            val support=try {call("GET","/room-session-capabilities")}
+                catch(error:PcAgentBridgeRejected){
+                    if(error.code !in setOf("PC_BRIDGE_HTTP_400","PC_BRIDGE_HTTP_404","PC_BRIDGE_HTTP_405"))throw error
+                    null // Older workers reject routes they do not implement.
+                }
+            if(support==null)false else {
+                require(support.keys==setOf("roomSessionVersions"))
+                support.getValue("roomSessionVersions").jsonArray.any {it.jsonPrimitive.intOrNull==1}
+            }
+        }
         val request=buildJsonObject{
             persona?.let{put("officePersona",it)}
             put("ownerRequest",ownerRequest)
             require(provider in setOf("codex","claude"))
             if(provider=="claude")put("provider",provider)
+            room?.let {put("roomSessionKey",it)}
             conversationContext?.let {
                 require(it.toString().toByteArray(Charsets.UTF_8).size<=CloudConversationContext.MAX_UTF8_BYTES)
                 put("conversationContext",it)

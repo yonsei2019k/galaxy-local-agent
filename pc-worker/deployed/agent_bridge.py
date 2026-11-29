@@ -546,6 +546,7 @@ class AgentBridge:
             if owner_request is not None:
                 # Internal metadata for the provider launcher only, outside the v1 phone response.
                 snapshot["providerTimeoutSeconds"] = 600 if s.max_calls > MAX_CALLS else 300
+                snapshot["roomPersistenceAllowed"] = s.profile == "phone-only" and s.require_plan
             return snapshot
 
     @staticmethod

@@ -2454,11 +2454,19 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             java.time.LocalDate.now(ZoneId.of("Asia/Seoul")),
             colleagueDiscussion = request.officeStage == OfficeStage.PROPOSAL || request.officeStage == OfficeStage.REVIEW)
         val authRead=requiredBrowserAuthRead(request)
+        val provider=ExternalAgentSettings.provider(request.modelId)
+        val roomSessionKey=if(provider=="codex"&&!publicResearch&&request.officeStage==null&&request.allowTools&&request.mode in setOf("act","debug"))
+            codexRoomSessionKey(request,app.repository.chat.accessScope(request.threadId),
+                storedContext.projectRevision,allowCloudPersonalData) else null
         val wrapUp=if(request.goalSegment?.artifactWrapUp==true)
             " The primary goal is verified. In this final bounded pass, summarize verified results and, only when relevant to the original request, save an already issued receipt or certificate observed in this same browser session. Obey owner instructions. Skip unrelated files. Do not change the site or ask for more access. If no useful file is visible, report that without claiming an attachment."
             else ""
-        return client.launchProvider(request.text,conversationContext,provider=ExternalAgentSettings.provider(request.modelId),
-            beforeLaunch={verifyAuthority()},onLaunchRequest=onLaunchRequest,
+        return client.launchProvider(request.text,conversationContext,provider=provider,roomSessionKey=roomSessionKey,
+            beforeLaunch={
+                verifyAuthority()
+                if(roomSessionKey!=null&&request.projectId!=null)
+                    check(app.repository.chat.project(request.projectId)?.revision==storedContext.projectRevision)
+            },onLaunchRequest=onLaunchRequest,
             officePersona=officePersona+" "+AssistantPolicy.PUBLIC_ASSISTANT_ANSWER+wrapUp+(if(request.goalSegment!=null)
                 " This run is one segment of a saved goal. Plan get_goal and read_goal_progress when needed. Continue from host-recorded results, verify the exact current target, and include verify_goal_criterion for a typed proof. Consider a different authorized read after a known no-effect failure. Do not repeat confirmed writes." else if(authRead==null&&request.allowTools&&request.officeStage==null&&request.mode in setOf("act","debug"))
                 " When the user asks you to carry out a multi-step task that needs a wait or later resumption, use create_goal and start_goal before doing the business steps in this run. Create a new draft only if there is no saved goal. Preserve the original task, all constraints, and every required approval." else "")+if(authRead!=null)
@@ -2901,7 +2909,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val authentication=CloudAgentFinals.interruptedBrowserAuthentication(
             observedOutcomes.lastOrNull { it.call.id==stop.pendingCallId && it.call.name==stop.pendingTool })
         val unknownEffect=stop.pending==com.user.localagent.externalagent.AgentPhoneCallState.UNKNOWN_EFFECT
-        val message=authentication ?: startupStage?.label?.takeIf { observedOutcomes.isEmpty()&&!unknownEffect }
+        val message=authentication ?: startupStage?.label?.takeIf { observedOutcomes.isEmpty()&&!unknownEffect&&code?.startsWith("ROOM_CODEX_")!=true }
             ?:WorkFailureReport.describe(why,observedOutcomes,unknownEffect)
         val checkpoint=app.repository.chat.run(request.runId)
         val recoverable=checkpoint!=null&&authentication==null&&

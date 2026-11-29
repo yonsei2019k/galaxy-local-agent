@@ -338,6 +338,7 @@ class ProviderConfig:
     model: str | None = None
     orchestrate: bool = False
     config_dir: Path | None = None
+    room_codex_home: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -457,6 +458,21 @@ def _parse(raw):
             result[key] = value
         return result
     return json.loads(raw, object_pairs_hook=pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError()))
+
+
+def final_report(raw, started, calls):
+    try:
+        value = _parse(raw)
+        if (type(value) is not dict or set(value) not in ({"state", "answer", "question"}, set(FINAL_SCHEMA["required"])) or
+                value["state"] not in FINAL_SCHEMA["properties"]["state"]["enum"] or
+                not isinstance(value["answer"], str) or len(value["answer"]) > 12000 or
+                not isinstance(value["question"], str) or len(value["question"]) > 300):
+            raise ValueError()
+    except (ValueError, TypeError, UnicodeError, RecursionError):
+        raise ProviderError("PROVIDER_FINAL_FORMAT") from None
+    return AgentReport(value["state"], value["answer"], value["question"],
+                       round((time.monotonic() - started) * 1000), calls,
+                       owner_choices(value["state"], value.get("choices")))
 
 
 def run(config, bootstrap, owner_request, *, external_allowed=False, cancelled=None, timeout=300, progress=None, observe_tool=None,
@@ -608,18 +624,7 @@ def run(config, bootstrap, owner_request, *, external_allowed=False, cancelled=N
                 raise ProviderError("PROVIDER_CANCELLED")
             if code != 0 or not turn_complete or not isinstance(final, str):
                 raise ProviderError("PROVIDER_RUN_FAILED")
-            try:
-                value = _parse(final)
-                if (type(value) is not dict or set(value) not in ({"state", "answer", "question"}, set(FINAL_SCHEMA["required"])) or
-                        value["state"] not in FINAL_SCHEMA["properties"]["state"]["enum"] or
-                        not isinstance(value["answer"], str) or len(value["answer"]) > 12000 or
-                        not isinstance(value["question"], str) or len(value["question"]) > 300):
-                    raise ValueError()
-            except (ValueError, TypeError, UnicodeError, RecursionError):
-                raise ProviderError("PROVIDER_FINAL_FORMAT") from None
-            return AgentReport(value["state"], value["answer"], value["question"],
-                               round((time.monotonic() - started) * 1000), calls,
-                               owner_choices(value["state"], value.get("choices")))
+            return final_report(final, started, calls)
         finally:
             readers_stop.set()
             if tree is not None:

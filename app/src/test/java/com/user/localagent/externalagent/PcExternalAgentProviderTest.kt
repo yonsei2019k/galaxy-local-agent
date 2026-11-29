@@ -17,6 +17,7 @@ class PcExternalAgentProviderTest {
         allowExternalAgent=true,pcWorkspaceProfile="phone-only",requirePlan=requirePlan,maxToolCalls=maxToolCalls)
     @Test fun contextNegotiationUsesAnAllowedSessionPathOnly(){
         assertTrue(PcAgentBridgeTransport.acceptsPath("/v1/agent/sessions/$session/context-capabilities"))
+        assertTrue(PcAgentBridgeTransport.acceptsPath("/v1/agent/sessions/$session/room-session-capabilities"))
         for(path in listOf("/v1/images/$session","/v1/agent/sessions/$session/../context-capabilities",
             "/v1/agent/context-capabilities","https://example.invalid/v1/agent/sessions/$session/context-capabilities")){
             assertFalse(PcAgentBridgeTransport.acceptsPath(path))
@@ -32,6 +33,8 @@ class PcExternalAgentProviderTest {
         /** null: an older worker without the route (404); true/false: advertised support. */
         var personaSupport:Boolean?=null
         var expectedPersona:String?=null
+        var supportsRoom:Boolean?=null
+        var expectedRoom:String?=null
         var busyLaunches=0
         var beforeSupportReply:suspend ()->Unit={}
         val calls=mutableListOf<Triple<String,JsonObject?,String?>>()
@@ -93,8 +96,14 @@ class PcExternalAgentProviderTest {
                     put("conversationContextVersions",buildJsonArray{if(supportsContext)add(1)})
                     put("maxContextBytes",12000)
                 }.toString()}
+                path.endsWith("/room-session-capabilities")->{
+                    check(method=="GET"&&body==null)
+                    val support=supportsRoom?:throw PcAgentBridgeRejected("PC_BRIDGE_HTTP_404")
+                    buildJsonObject {put("roomSessionVersions",buildJsonArray{if(support)add(1)})}.toString()
+                }
                 path.endsWith("/launch")->{check(method=="POST"&&body==buildJsonObject{
                     expectedPersona?.let{put("officePersona",it)};put("ownerRequest",request);expectedContext?.let{put("conversationContext",it)}
+                    expectedRoom?.let{put("roomSessionKey",it)}
                 });if(busyLaunches>0){busyLaunches--;throw PcAgentProviderBusy()};provider()}
                 path.endsWith("/provider-cancel")->{check(method=="POST"&&body==buildJsonObject{});provider()}
                 path.endsWith("/provider")->{check(method=="GET"&&body==null);provider()}
@@ -103,6 +112,19 @@ class PcExternalAgentProviderTest {
             }
         }
         override fun cancelNetwork(){}
+    }
+    @Test fun roomSelectorIsSentOnlyAfterCurrentPhoneRoleNegotiatesSupport()=runBlocking {
+        val key="a".repeat(64)
+        for(support in listOf(true,false,null)) {
+            val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
+            wire.supportsRoom=support
+            wire.expectedRoom=key.takeIf {support==true}
+            client.register(c)
+            client.launchProvider(request,roomSessionKey=key)
+            assertTrue(wire.calls[1].first.endsWith("/room-session-capabilities"))
+            assertEquals(wire.capability,wire.calls[1].third)
+            assertTrue(wire.calls.last().first.endsWith("/launch"))
+        }
     }
     @Test fun normalPlanUsesPhoneRoleAndOnlyAckAfterTheExactBoundPlanIsReturned()=runBlocking {
         val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)

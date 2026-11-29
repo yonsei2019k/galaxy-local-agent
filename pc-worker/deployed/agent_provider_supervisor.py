@@ -23,6 +23,7 @@ def _event(outcome, calls=None, elapsed_ms=None):
 
 from agent_bridge import BridgeError
 from codex_agent_provider import ProviderConfig, ProviderError, owner_choices, run
+from codex_room_provider import ROOM_KEY, inspect_room_home, run_room
 from claude_agent_provider import run as run_claude
 from provider_conversation_context import (ConversationContextError, conversation_context_digest,
                                            has_conversation_context, validate_conversation_context)
@@ -43,19 +44,23 @@ def load_config(home, provider="codex"):
             return value
         data = json.loads(source.read_text(encoding="utf-8"), object_pairs_hook=unique)
         required = {"executable", "executableSha256", "python", "mcpScript", "mcpScriptSha256", "runtimeDirectory", "workspace"}
-        if type(data) is not dict or not required <= data.keys() or data.keys() - required - ({"model", "claudeConfigDir"} if provider == "claude" else {"model"}):
+        if type(data) is not dict or not required <= data.keys() or data.keys() - required - ({"model", "claudeConfigDir"} if provider == "claude" else {"model", "roomCodexHome"}):
             return None
         if any(type(data[key]) is not str or not Path(data[key]).is_absolute() for key in
                ("executable", "python", "mcpScript", "runtimeDirectory", "workspace")):
             return None
         config_dir = data.get("claudeConfigDir")
+        room_dir = data.get("roomCodexHome")
+        if room_dir is not None and (type(room_dir) is not str or not Path(room_dir).is_absolute()):
+            return None
         if config_dir is not None and (type(config_dir) is not str or not Path(config_dir).is_absolute() or not Path(config_dir).is_dir()):
             return None
         if provider == "claude" and Path(data["executable"]).name.lower() != "claude.exe":
             return None
         return ProviderConfig(Path(data["executable"]), data["executableSha256"], Path(data["python"]),
                               Path(data["mcpScript"]), data["mcpScriptSha256"], Path(data["runtimeDirectory"]),
-                              Path(data["workspace"]), data.get("model"), orchestrate=True, config_dir=Path(config_dir) if config_dir else None)
+                              Path(data["workspace"]), data.get("model"), orchestrate=True, config_dir=Path(config_dir) if config_dir else None,
+                              room_codex_home=Path(room_dir) if room_dir else None)
     except (OSError, ValueError, UnicodeError, TypeError):
         return None
 
@@ -77,12 +82,14 @@ class _Child:
     provider: str = "codex"
     office_persona: str | None = field(default=None, repr=False)
     timeout_seconds: int = 300
+    room: str | None = field(default=None, repr=False)
 
 
 class AgentProviderSupervisor:
-    def __init__(self, bridge, config, runner=run, *, claude_config=None, claude_runner=run_claude):
+    def __init__(self, bridge, config, runner=run, *, claude_config=None, claude_runner=run_claude, room_runner=run_room):
         self.bridge = bridge
         self.providers = {"codex": (config, runner), "claude": (claude_config, claude_runner)}
+        self.room_runner = room_runner
         self.lock = threading.RLock()
         self.children = {}
 
@@ -169,10 +176,21 @@ class AgentProviderSupervisor:
         except (TypeError, ValueError):
             return False
 
-    def launch(self, owner, sid, capability, request, conversation_context=None, *, provider="codex", office_persona=None):
+    def room_capabilities(self, owner, sid, capability):
+        snapshot = self._authorize(owner, sid, capability)
+        if snapshot.get("state") != "ACTIVE":
+            raise BridgeError("SESSION_NOT_ACTIVE", 410)
+        configured = getattr(self.providers["codex"][0], "room_codex_home", None) is not None
+        return {"roomSessionVersions": [1] if configured else []}
+
+    def launch(self, owner, sid, capability, request, conversation_context=None, *, provider="codex", office_persona=None, room=None):
         if type(provider) is not str or provider not in self.providers:
             raise BridgeError("PROVIDER_UNKNOWN", 400)
         config, runner = self.providers[provider]
+        if room is not None:
+            if provider != "codex" or type(room) is not str or not ROOM_KEY.fullmatch(room):
+                raise BridgeError("ROOM_CODEX_SCOPE", 400)
+            runner = self.room_runner
         try:
             valid_request = type(request) is str and request.strip() and len(request.encode("utf-8")) <= 48000
         except UnicodeError:
@@ -193,6 +211,8 @@ class AgentProviderSupervisor:
         except ConversationContextError:
             raise BridgeError("INVALID_CONVERSATION_CONTEXT", 400) from None
         snapshot = self._authorize(owner, sid, capability, request)
+        if room is not None and snapshot.get("roomPersistenceAllowed") is not True:
+            raise BridgeError("ROOM_CODEX_SCOPE", 403)
         digest = hashlib.sha256(request.encode("utf-8")).hexdigest()
         with self.lock:
             self._reconcile_revocations()
@@ -200,6 +220,8 @@ class AgentProviderSupervisor:
             if existing:
                 if existing.provider != provider:
                     raise BridgeError("PROVIDER_CHANGED", 409)
+                if existing.room != room:
+                    raise BridgeError("ROOM_CODEX_SCOPE_CHANGED", 409)
                 if existing.digest != digest:
                     raise BridgeError("PROVIDER_REQUEST_CHANGED", 409)
                 if existing.context_digest != context_digest:
@@ -207,6 +229,11 @@ class AgentProviderSupervisor:
                 return self._public(existing)
             if config is None:
                 raise BridgeError("PROVIDER_NOT_CONFIGURED", 503)
+            if room is not None:
+                home, reason = inspect_room_home(config)
+                if home is None:
+                    _event(reason)
+                    raise BridgeError("ROOM_CODEX_UNAVAILABLE", 503)
             # An explicit keyword declaration acknowledges the new data contract.
             # A generic **kwargs legacy stub may silently discard it, so is insufficient.
             if has_conversation_context(context) and not self._supports_keyword(runner, "conversation_context", variadic=False):
@@ -220,7 +247,7 @@ class AgentProviderSupervisor:
             tools = frozenset(item.get("name") for item in snapshot.get("tools", [])
                               if type(item) is dict and type(item.get("name")) is str)
             child = _Child(digest, owner, capability, tools, context_digest=context_digest, provider=provider,
-                           office_persona=office_persona, timeout_seconds=snapshot.get("providerTimeoutSeconds", 300))
+                           office_persona=office_persona, timeout_seconds=snapshot.get("providerTimeoutSeconds", 300), room=room)
             self.children[sid] = child
             threading.Thread(target=self._run, args=(child, owner, sid, capability, request, bootstrap, context, config, runner),
                              name="ziphap-cloud-child", daemon=True).start()
@@ -243,6 +270,8 @@ class AgentProviderSupervisor:
             extended = child.timeout_seconds > 300
             work_timeout = child.timeout_seconds - 60 if extended else child.timeout_seconds
             kwargs = {"external_allowed": True, "cancelled": AuthorityCancellation(), "timeout": work_timeout}
+            if child.room is not None:
+                kwargs["room"] = child.room
             if self._supports_keyword(runner, "progress"):
                 kwargs["progress"] = lambda value: self._progress(child, value)
             if conversation_context is not None and self._supports_keyword(runner, "conversation_context", variadic=False):
