@@ -22,7 +22,7 @@
 }
 .topbar--center .topbar-context { display: contents; }
 .topbar--center .menu-button { grid-column: 1; justify-self: start; }
-.topbar--center .topbar-who { grid-column: 2; display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: 46vw; }
+.topbar--center .topbar-who { grid-column: 2; display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: min(52vw, 240px); }
 .topbar--center .topbar-actions { grid-column: 3; justify-self: end; gap: 8px; }
 /* Round grey 40px buttons; each keeps a 44px hit area through its pseudo-element. */
 .topbar--center .menu-button, .topbar--center .topbar-round, .header-work--round {
@@ -50,20 +50,27 @@
 .topbar--center .character-button { min-width: 44px; min-height: 40px; margin-bottom: -2px; }
 .topbar--center .character-button:hover { background: transparent; }
 /* A tiny pencil on the header 집순이 says it can be changed (owner request 2026-11-28). */
+/* A small white coin at the lower right, past the face, with a thin shadow so it reads on the white header. */
 .character-edit-badge {
-  position: absolute; right: 0; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px;
-  border-radius: 50%; background: var(--color-ink); color: var(--color-on-ink); box-shadow: 0 0 0 2px var(--color-surface);
+  position: absolute; right: -2px; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--color-surface); color: var(--color-ink);
+  box-shadow: 0 1px 3px rgba(20, 19, 24, .22), 0 0 0 .5px rgba(20, 19, 24, .08);
   pointer-events: none;
 }
-.character-edit-badge svg { width: 10px; height: 10px; }
+.character-edit-badge svg { width: 9px; height: 9px; }
 .welcome-character-change {
   margin-top: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px;
   background: var(--color-soft); color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold);
 }
 .welcome-character-change:hover { background: var(--color-soft-strong); }
 .topbar--center .topbar-title {
+  display: block;
   max-width: 100%;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  text-align: center;
   font-size: 15px;
   font-weight: var(--fw-heavy);
   line-height: 1.2;
