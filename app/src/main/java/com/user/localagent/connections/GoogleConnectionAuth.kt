@@ -11,12 +11,14 @@ import com.google.android.gms.common.api.Scope
 import com.user.localagent.core.connections.ConnectedService
 import com.user.localagent.core.connections.GoogleAuthorizationPlan
 import com.user.localagent.core.connections.ConnectionAccess
-import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
 class GoogleConsentNeeded(val pending:PendingIntent):IllegalStateException("구글 연결 화면에서 계정과 권한을 확인해주세요.")
+internal class GoogleAuthorizationRejected:IllegalStateException("Google 계정을 다시 연결해 주세요.")
 
 class GoogleConnectionAuth(context:Context,private val store:ConnectionStore) {
     private val client=Identity.getAuthorizationClient(context.applicationContext)
@@ -31,14 +33,12 @@ class GoogleConnectionAuth(context:Context,private val store:ConnectionStore) {
         client.authorize(builder.build()).await()
     }
     fun fromIntent(data:Intent)=client.getAuthorizationResultFromIntent(data)
-    fun accept(service:ConnectedService,write:Boolean,result:AuthorizationResult):String {
+    suspend fun accept(service:ConnectedService,write:Boolean,result:AuthorizationResult,expectedEpoch:Long):String {
         require(!result.hasResolution()&&!result.accessToken.isNullOrBlank())
         require(service.coveredBy(result.grantedScopes,write)){"필요한 서비스 권한이 모두 허용되지 않았습니다."}
         val account=GoogleAccountIdentity.read(result.accessToken!!)
-        val name=account.email;val principal=account.principal
-        val previous=store.connection(service)
-        if(previous!=null)require(previous.principal==principal){"다른 계정입니다. 기존 연결을 해제한 뒤 선택해주세요."}
-        store.connect(service,LocalConnection(principal,name,write,(previous?.generation?:0)+1))
+        currentCoroutineContext().ensureActive()
+        store.connectGoogle(service,LocalConnection(account.principal,account.email,write,0),expectedEpoch)
         return result.accessToken!!
     }
     suspend fun token(service:ConnectedService,write:Boolean,expectedAccess:ConnectionAccess?=null):String {
@@ -49,7 +49,8 @@ class GoogleConnectionAuth(context:Context,private val store:ConnectionStore) {
         if(result.hasResolution())throw GoogleConsentNeeded(requireNotNull(result.pendingIntent))
         val token=requireNotNull(result.accessToken)
         val account=GoogleAccountIdentity.read(token)
-        require(account.principal==current.principal&&service.coveredBy(result.grantedScopes,write)){"계정 또는 허용 범위가 변경됐습니다."}
+        require(account.principal==current.principal){"Google 계정이 변경됐어요."}
+        if(!service.coveredBy(result.grantedScopes,write))throw GoogleAuthorizationRejected()
         require(store.connection(service)?.let {it.principal==current.principal&&it.generation==current.generation&&it.writeAllowed==current.writeAllowed}==true){"계정 연결이 변경되었습니다."}
         return token
     }

@@ -63,6 +63,22 @@ class ConnectionAccountFenceValidation {
             assertEquals(a2.copy(verifiedAt = verified.verifiedAt), verified)
             assertEquals(a2.generation, verified.generation)
             assertEquals(verified, ConnectionStore(isolated).connection(service))
+            assertFalse(first.markReconnectRequired(service,a1.access()))
+            assertTrue(first.markReconnectRequired(service,verified.access()))
+            assertTrue(checkNotNull(second.connection(service)).reconnectRequired)
+            assertFalse(second.markVerified(service,verified.access()))
+
+            val (epoch,saved)=first.googleSnapshot(service)
+            val renewal=checkNotNull(saved).copy(verifiedAt=0,reconnectRequired=false)
+            first.connectGoogle(service,renewal,epoch)
+            val updated=checkNotNull(second.connection(service))
+            assertTrue(updated.writeAllowed)
+            assertFalse(updated.reconnectRequired)
+            assertTrue(updated.generation>verified.generation)
+            val pendingEpoch=second.googleSnapshot(service).first
+            first.disconnect(service)
+            assertTrue(runCatching {second.connectGoogle(service,renewal,pendingEpoch)}.isFailure)
+            assertNull(first.connection(service))
         } finally {
             // Never disconnect/delete the real owner store or remove its shared Keystore key.
             check(base.deleteSharedPreferences(preferenceName)) { "Synthetic preference cleanup failed" }

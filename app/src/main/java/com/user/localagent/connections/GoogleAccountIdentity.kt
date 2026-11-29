@@ -22,7 +22,9 @@ object GoogleAccountIdentity {
         try {
             connection.instanceFollowRedirects=false;connection.connectTimeout=10_000;connection.readTimeout=10_000
             connection.setRequestProperty("Authorization","Bearer $token");connection.setRequestProperty("Cache-Control","no-store")
-            check(connection.responseCode==200){"구글 계정 식별 정보를 확인하지 못했습니다."}
+            val status=connection.responseCode
+            if(status==401)throw GoogleAuthorizationRejected()
+            check(status==200){"구글 계정 식별 정보를 확인하지 못했습니다."}
             val output=java.io.ByteArrayOutputStream()
             connection.inputStream.use {input->val buffer=ByteArray(2048);while(true){val count=input.read(buffer);if(count<0)break;require(output.size()+count<=16_384);output.write(buffer,0,count)}}
             val data=Json.parseToJsonElement(output.toString(Charsets.UTF_8.name())).jsonObject

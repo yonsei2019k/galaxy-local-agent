@@ -3,7 +3,6 @@ package com.user.localagent.connections
 import android.app.Activity
 import android.content.Context
 import android.view.Window
-import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +32,7 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
     var pendingToken by rememberSaveable {mutableStateOf<String?>(null)}
     var busy by remember {mutableStateOf(false)}
     var status by rememberSaveable {mutableStateOf("")}
+    var xStartGeneration by rememberSaveable {mutableStateOf<Long?>(null)}
     var token by remember {mutableStateOf("")}
     var telegramChat by remember {mutableStateOf("")}
     var naverAccount by remember {mutableStateOf("")}
@@ -40,6 +40,15 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
     var disconnect by remember {mutableStateOf(false)}
     val naverMail=service==ConnectedService.NAVER_MAIL
     fun publish(message:String){status=message}
+    LaunchedEffect(state.generation,xStartGeneration) {
+        val start=xStartGeneration
+        val saved=state.generation
+        if(start!=null&&saved!=null&&saved>start){
+            xStartGeneration=null
+            replaceConnection=false
+            publish("X 계정을 연결했어요.")
+        }
+    }
     fun run(progress:String,action:suspend ()->String){
         if(busy)return
         busy=true
@@ -66,36 +75,28 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
         else if(request==null||confirmedService==null)publish("권한 확인 시간 지남")
         else run("Google 권한 확인 중"){
             val authorization=hub.google.fromIntent(data)
-            withContext(Dispatchers.IO){hub.google.accept(confirmedService,request.write,authorization);hub.clearCache()}
+            withContext(Dispatchers.IO){hub.google.accept(confirmedService,request.write,authorization,request.epoch);hub.clearCache()}
             "계정 연결 완료"
         }
     }
-    fun authorize(write:Boolean)=run("Google 권한 확인 중"){
+    fun authorize(newWriteScope:Boolean?=null)=run("Google 권한 확인 중"){
+        val (epoch,saved)=withContext(Dispatchers.IO){hub.store.googleSnapshot(service)}
+        val write=newWriteScope?:checkNotNull(saved).writeAllowed
         val result=hub.google.authorize(service,write)
         if(result.hasResolution()){
-            val request=GoogleConsentRequests.store.begin(service.id,write)
+            val request=GoogleConsentRequests.store.begin(service.id,write,epoch)
             pendingToken=request.token
             try{google.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())}
             catch(error:Exception){GoogleConsentRequests.store.cancel(request.token);pendingToken=null;throw error}
             "Google에서 권한 고르기"
         }else{
-            withContext(Dispatchers.IO){hub.google.accept(service,write,result);hub.clearCache()}
+            withContext(Dispatchers.IO){hub.google.accept(service,write,result,epoch);hub.clearCache()}
             "계정 연결 완료"
         }
     }
     val available=!busy&&pendingToken==null&&state.loaded&&state.configured
     val secretVisible=connectionSecretVisible(service,state,replaceConnection)
-    if(secretVisible){
-        val view=androidx.compose.ui.platform.LocalView.current
-        val secureWindow=generateSequence(view.parent) {it.parent}
-            .filterIsInstance<androidx.compose.ui.window.DialogWindowProvider>().firstOrNull()?.window?:window
-        DisposableEffect(secureWindow) {
-            val flag=WindowManager.LayoutParams.FLAG_SECURE
-            val alreadySecure=(secureWindow.attributes.flags and flag)!=0
-            if(!alreadySecure)secureWindow.addFlags(flag)
-            onDispose {if(!alreadySecure)secureWindow.clearFlags(flag)}
-        }
-    }
+    if(secretVisible)ProtectConnectionWindow(window)
     val tools=ConnectionCatalog.tools.values.filter { it.service==service }
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
         ConnectionTitle(service.label,serviceClayIcon(service),state.badge)
@@ -110,22 +111,32 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
         if(!state.configured&&state.loaded)Text("이 휴대폰에서 이 서비스의 로그인을 열 수 없어요.")
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(state.connected&&!replaceConnection){
-            Text("저장된 계정을 다음 작업에도 사용해요.",style=MaterialTheme.typography.bodyMedium)
-            if(service.google&&!state.writeAllowed&&ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
+            if(state.badge==ConnectionBadge.RECONNECT){
+                Text("다시 연결하면 같은 계정과 허용 범위로 작업할 수 있어요.")
+            }else{
+                Text("저장된 계정을 다음 작업에도 사용해요.",style=MaterialTheme.typography.bodyMedium)
+            }
+            if(service.google&&!state.writeAllowed&&tools.any{it.writes}){
                 ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("쓰기 허용 추가")}
-            TextButton(onClick={replaceConnection=true},enabled=available){Text("다시 연결")}
+            }
+            TextButton(onClick={if(service.google)authorize() else replaceConnection=true},enabled=available){Text("다시 연결")}
+            if(service.google&&state.writeAllowed){
+                TextButton(onClick={authorize(false)},enabled=available){Text("읽기만 허용으로 변경")}
+            }
         }else if(service.google){
             ZipFilledButton(onClick={authorize(false)},enabled=available){Text("연결 · 읽기만")}
             if(ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
                 ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("연결 · 읽기와 쓰기")}
         }else if(service.outlook){
-            key(service){OutlookConnectCard(hub,service){
+            key(service){OutlookConnectCard(hub,service,protectedWindow=window){
                 run("연결 확인 중"){"Microsoft 연결 완료"}
             }}
         }else if(service==ConnectedService.X_BOOKMARKS){
             ZipFilledButton(enabled=available,onClick={run("X 로그인 화면 여는 중"){
+                val generation=withContext(Dispatchers.IO){hub.store.connection(service)?.generation ?: -1L}
                 context.startActivity(hub.privateReads.startX())
-                "X에서 로그인 필요"
+                xStartGeneration=generation
+                "X 로그인 화면을 열었어요."
             }}){Text("X 계정으로 연결")}
         }else if(secretVisible)ConnectionSecurityCard {
             ConnectionSecretHelp(service)

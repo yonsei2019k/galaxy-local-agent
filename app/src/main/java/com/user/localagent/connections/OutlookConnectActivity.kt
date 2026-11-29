@@ -3,6 +3,7 @@ package com.user.localagent.connections
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.Window
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -45,13 +46,14 @@ class OutlookConnectActivity : ComponentActivity() {
     }
 }
 
-@Composable internal fun OutlookConnectCard(hub:ConnectionHub, service:ConnectedService, connected:()->Unit) {
+@Composable internal fun OutlookConnectCard(hub:ConnectionHub, service:ConnectedService, protectedWindow:Window?=null,connected:()->Unit) {
     val context= LocalContext.current
     val scope=rememberCoroutineScope()
     var code by remember(service){ mutableStateOf<String?>(null) }
     var ticket by remember(service){ mutableStateOf<String?>(null) }
     var job by remember(service){ mutableStateOf<Job?>(null) }
     var error by remember(service){ mutableStateOf(false) }
+    if(code!=null&&protectedWindow!=null)ProtectConnectionWindow(protectedWindow)
     DisposableEffect(service){ onDispose {ticket?.let { hub.outlook.cancel(service,it) };job?.cancel()} }
     if(!hub.outlook.configured){
         Text("이 버전에는 Microsoft 계정 연결 설정이 아직 없어요.")

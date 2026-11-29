@@ -1,6 +1,8 @@
 package com.user.localagent.connections
 
 import android.content.Context
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ToolResult
 import com.user.localagent.core.VerificationState
@@ -27,9 +29,12 @@ class ConnectionHub private constructor(private val context:Context,
     fun authorizedServiceIds(writeOnly:Boolean=false):Set<String> = ConnectedService.entries.filter {(!it.outlook||outlook.configured) && (it!=ConnectedService.X_BOOKMARKS||privateReads.xConfigured) && store.connection(it)?.let {value->!writeOnly||value.writeAllowed}==true}.map {it.id}.toSet()+if(!writeOnly&&pc.authorized())setOf("pc-tools")else emptySet()
     fun verifiedServiceIds():Set<String> = ConnectedService.entries.filter {(!it.outlook||outlook.configured) && (it!=ConnectedService.X_BOOKMARKS||privateReads.xConfigured) && store.connection(it)?.verifiedAt?.let {at->at>0}==true}.map {it.id}.toSet()+if(pc.verified())setOf("pc-tools")else emptySet()
     fun disconnect(service:ConnectedService){if(service==ConnectedService.NAVER_MAIL || service==ConnectedService.X_BOOKMARKS)privateReads.disconnect(service) else if(service.outlook)outlook.disconnect(service) else store.disconnect(service);clearCache()}
+    private fun requireGoogleReconnect(service:ConnectedService,expected:ConnectionAccess) {
+        if(store.markReconnectRequired(service,expected))runtimes[service]?.clearCache()
+    }
     private fun runtime(service:ConnectedService)=runtimes.getOrPut(service){ConnectionRuntime(object:ConnectionHost {
         override suspend fun access(service:ConnectedService):ConnectionAccess? {
-            val value=store.connection(service)?:return null
+            val value=store.connection(service)?.takeUnless {it.reconnectRequired}?:return null
             return ConnectionAccess(value.principal,value.generation,true,value.writeAllowed)
         }
         override suspend fun send(service:ConnectedService,request:ApiRequest):ApiResponse {
@@ -38,7 +43,7 @@ class ConnectionHub private constructor(private val context:Context,
         }
         override suspend fun sendAuthorized(service:ConnectedService,request:ApiRequest,expectedAccess:ConnectionAccess):ApiResponse {
             val state=store.connection(service)?:return ApiResponse(401,"{}")
-            if(ConnectionAccess(state.principal,state.generation,true,state.writeAllowed)!=expectedAccess)return ApiResponse(401,"{}")
+            if(state.reconnectRequired||ConnectionAccess(state.principal,state.generation,true,state.writeAllowed)!=expectedAccess)return ApiResponse(401,"{}")
             calendarAuthorizedSender?.let {sender->
                 check(service==ConnectedService.CALENDAR){"isolated_calendar_only"}
                 currentCoroutineContext().ensureActive()
@@ -46,11 +51,19 @@ class ConnectionHub private constructor(private val context:Context,
             }
             if(service==ConnectedService.NAVER_MAIL || service==ConnectedService.X_BOOKMARKS)return privateReads.read(service,request,expectedAccess)
             val token=try {if(service.google)google.token(service,state.writeAllowed,expectedAccess) else if(service.outlook)outlook.token(service,expectedAccess){ microsoftAccountId(service,it) } else store.read("token.${service.id}")?:return ApiResponse(401,"{}")}
-                catch(cancel:CancellationException){throw cancel}catch(_:Exception){return ApiResponse(401,"{}")}
+                catch(cancel:CancellationException){throw cancel}
+                catch(_:GoogleConsentNeeded){requireGoogleReconnect(service,expectedAccess);return ApiResponse(401,"{}")}
+                catch(_:GoogleAuthorizationRejected){requireGoogleReconnect(service,expectedAccess);return ApiResponse(401,"{}")}
+                catch(error:ApiException){
+                    if(service.google&&error.statusCode==CommonStatusCodes.SIGN_IN_REQUIRED)requireGoogleReconnect(service,expectedAccess)
+                    return ApiResponse(401,"{}")
+                }
+                catch(_:Exception){return ApiResponse(401,"{}")}
             if(!service.google && !service.outlook && tokenPrincipal(token)!=state.principal)return ApiResponse(401,"{}")
             val current=store.connection(service)?:return ApiResponse(401,"{}")
-            if(current.principal!=state.principal||current.generation!=state.generation||current.writeAllowed!=state.writeAllowed)return ApiResponse(401,"{}")
+            if(current.reconnectRequired||current.principal!=state.principal||current.generation!=state.generation||current.writeAllowed!=state.writeAllowed)return ApiResponse(401,"{}")
             val result=transport(service,request,token)
+            if(service.google&&result.status==401)requireGoogleReconnect(service,expectedAccess)
             if(service.outlook){
                 val after=store.connection(service)?:return ApiResponse(401,"{}")
                 if(after.generation!=expectedAccess.generation || after.principal!=expectedAccess.principal)return ApiResponse(401,"{}")
@@ -65,6 +78,7 @@ class ConnectionHub private constructor(private val context:Context,
     suspend fun calendarTargetForApproval(call:ToolCall,hostRunId:String,verifyAccess:suspend()->Unit):CalendarTargetReview=withContext(Dispatchers.IO){
         verifyAccess()
         val state=checkNotNull(store.connection(ConnectedService.CALENDAR)){"calendar_connection_required"}
+        check(!state.reconnectRequired){"calendar_connection_required"}
         val access=ConnectionAccess(state.principal,state.generation,true,state.writeAllowed)
         val review=CalendarTargetIntegrity.review(ConnectionExecutionScope.bind(call,hostRunId),access,state.accountName)
         verifyAccess();check(store.connection(ConnectedService.CALENDAR)?.let{ConnectionAccess(it.principal,it.generation,true,it.writeAllowed)}==access){"calendar_target_changed_before_preview"}

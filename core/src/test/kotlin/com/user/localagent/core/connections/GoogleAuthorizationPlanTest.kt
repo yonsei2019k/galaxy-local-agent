@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GoogleAuthorizationPlanTest {
+    @Test fun batchKeepsSavedScopeAndDefaultsNewAccountsToReadOnly() {
+        assertTrue(GoogleAuthorizationPlan.writes(ConnectedService.GMAIL))
+        assertFalse(GoogleAuthorizationPlan.batchWrite(ConnectedService.GMAIL,null))
+        assertFalse(GoogleAuthorizationPlan.batchWrite(ConnectedService.GMAIL,false))
+        assertTrue(GoogleAuthorizationPlan.batchWrite(ConnectedService.GMAIL,true))
+        assertFalse(GoogleAuthorizationPlan.batchWrite(ConnectedService.YOUTUBE,true))
+    }
+
     @Test fun everyRequestedGoogleServiceHasItsOwnConsentStep() {
         assertEquals(11,GoogleAuthorizationPlan.services.size)
         assertEquals(ConnectedService.entries.filter {it.google}.toSet(),GoogleAuthorizationPlan.services.toSet())

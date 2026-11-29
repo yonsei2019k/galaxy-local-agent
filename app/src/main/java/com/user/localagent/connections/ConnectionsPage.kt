@@ -32,6 +32,7 @@ import com.user.localagent.core.connections.ConnectedService
 import com.user.localagent.core.connections.ConnectedService.*
 import com.user.localagent.integrations.MessengerPanel
 import com.user.localagent.integrations.ScreenBridgeController
+import com.user.localagent.integrations.ScreenControl
 import com.user.localagent.integrations.ScreenBridgePanel
 import com.user.localagent.runtime.R
 import com.user.localagent.ui.*
@@ -68,10 +69,12 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
     val scope=rememberCoroutineScope()
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val screen=remember(context){ScreenBridgeController(context.applicationContext)}
+    val screenControl=remember(context){ScreenControl(context.applicationContext)}
+    fun screenCaption()=screen.state().let {screenAccessCaption(it.systemEnabled,screenControl.enabled(),it.connected)}
     fun allowed(permission:String)=ContextCompat.checkSelfPermission(context,permission)==PackageManager.PERMISSION_GRANTED
     var calendar by remember{mutableStateOf(allowed(Manifest.permission.READ_CALENDAR))}
     var contacts by remember{mutableStateOf(allowed(Manifest.permission.READ_CONTACTS))}
-    var screenAllowed by remember{mutableStateOf(screen.state().systemEnabled)}
+    var screenAccess by remember{mutableStateOf(screenCaption())}
     val pcSettings=remember(context){com.user.localagent.compute.PcComputeSettings.get(context)}
     val pcState by pcSettings.state.collectAsState()
     val pairedReachable by com.user.localagent.compute.PcTransport.pairedReachable.collectAsState()
@@ -82,12 +85,15 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
     }
     val requestCalendar=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){calendar=it}
     val requestContacts=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){contacts=it}
-    LaunchedEffect(lifecycle) {
+    LaunchedEffect(lifecycle,selected) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             calendar=allowed(Manifest.permission.READ_CALENDAR)
             contacts=allowed(Manifest.permission.READ_CONTACTS)
-            screenAllowed=screen.state().systemEnabled
-            awaitCancellation()
+            if(selected!=null)awaitCancellation()
+            while(isActive) {
+                screenAccess=screenCaption()
+                delay(2_000)
+            }
         }
     }
     fun back(){if(sheet||selected==null||selected==connectionStartPage(initialService))onClose() else selected=null}
@@ -106,7 +112,7 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
                             ZipScreenTitle(CONNECTIONS_TITLE,Modifier.testTag("connections-home"))
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                 val ready=states.values.count { it.badge.linked }
-                                val check=states.values.count { it.badge==ConnectionBadge.CHECK }
+                                val check=states.values.count { it.badge==ConnectionBadge.CHECK||it.badge==ConnectionBadge.RECONNECT }
                                 ZipHapStatusTag("연결됨 $ready",ZipHapColors.Mint,ZipHapColors.MintSoft)
                                 ZipHapStatusTag("확인 필요 $check")
                             }
@@ -117,7 +123,7 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
                                 ConnectionRow("연락처",R.drawable.zi_clay_contacts,null,caption=if(contacts)"허용됨" else "허용 필요",
                                     action=if(contacts)"설정" else "허용"){if(contacts)openAppPermissions(context) else requestContacts.launch(Manifest.permission.READ_CONTACTS)}
                                 ConnectionRow("위치·지도",R.drawable.zi_clay_explore,ConnectionBadge.CHECK,action="지도 열기",onOpen=onMap)
-                                ConnectionRow("다른 앱 화면 접근",R.drawable.zi_clay_phone,null,caption=if(screenAllowed)"허용됨" else "허용 필요",
+                                ConnectionRow("다른 앱 화면 접근",R.drawable.zi_clay_phone,null,caption=screenAccess,
                                     action="설정"){selected=SCREEN_ACCESS}
                             }
                             ZipSectionTitle("계정 연결")
@@ -222,7 +228,7 @@ internal fun ConnectionRow(label:String,icon:Int,badge:ConnectionBadge?,tag:Stri
 private fun GoogleAccountOptions(hub:ConnectionHub,onChanged:()->Unit){
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
-    val batch=remember(context,hub){GoogleBatchAuthorization(context,hub)}
+    val batch=remember(hub){GoogleBatchAuthorization(hub)}
     var waiting by rememberSaveable {mutableStateOf(false)}
     var busy by remember {mutableStateOf(false)}
     var result by rememberSaveable {mutableStateOf("")}

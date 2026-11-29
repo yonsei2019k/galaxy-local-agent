@@ -65,10 +65,12 @@ class GoogleAccountAuthorizationValidation {
         var state="not_started";var apiCode:Int?=null
         try {
             hub.google.registration.verifyInstalledIdentity()
-            val result=withTimeout(35_000){hub.google.authorize(ConnectedService.DRIVE,false)}
+            val (epoch,saved)=hub.store.googleSnapshot(ConnectedService.DRIVE)
+            val write=saved?.writeAllowed==true
+            val result=withTimeout(35_000){hub.google.authorize(ConnectedService.DRIVE,write)}
             if(result.hasResolution())state="user_consent_required"
             else {
-                hub.google.accept(ConnectedService.DRIVE,false,result)
+                hub.google.accept(ConnectedService.DRIVE,write,result,epoch)
                 val read=hub.execute(ToolCall(UUID.randomUUID().toString(),"search_drive_files",buildJsonObject {put("query","ZipHap")}))
                 state=if(read.success)"account_read_verified"else"account_connected_read_failed"
             }

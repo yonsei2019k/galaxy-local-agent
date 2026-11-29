@@ -13,8 +13,17 @@ class ConnectionPresentationTest {
         assertEquals("연결됨",saved.label)
         assertTrue(saved.linked)
         assertEquals(ConnectionBadge.CONNECTED,connectionBadge(true,true,true))
+        assertEquals(ConnectionBadge.RECONNECT,connectionBadge(true,true,true,reconnectRequired=true))
+        assertFalse(ConnectionBadge.RECONNECT.linked)
         assertEquals(ConnectionBadge.CHECK,connectionBadge(true,true,false))
         assertEquals(ConnectionBadge.CHECK,connectionBadge(null,false,true))
+    }
+
+    @Test fun screenAccessRequiresSystemGrantAgentSwitchAndLiveBridge(){
+        assertEquals("Android에서 허용 필요",screenAccessCaption(false,true,true))
+        assertEquals("집순이에서 켜기 필요",screenAccessCaption(true,false,true))
+        assertEquals("서비스 다시 연결 필요",screenAccessCaption(true,true,false))
+        assertEquals("허용됨",screenAccessCaption(true,true,true))
     }
 
     @Test fun generalEntryStartsAtHomeAndExplicitServiceRetainsItsIdentity(){
