@@ -8,8 +8,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.user.localagent.core.connections.ConnectedService
 import com.user.localagent.core.connections.ConnectedService.*
 import com.user.localagent.runtime.R
-import com.user.localagent.ui.ZipHapColors
-import com.user.localagent.ui.ZipHapStatusTag
+import com.user.localagent.ui.ZipStatus
+import com.user.localagent.ui.ZipStatusChip
+import com.user.localagent.ui.ZipStatusTone
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.withContext
@@ -69,21 +70,61 @@ internal fun rememberConnectionStates(context:Context,revision:Int=0):Map<Connec
     }.value
 }
 
+/** Tone of a connection status: linked is green, "확인 필요" soft amber, the rest neutral grey. */
+internal fun connectionStatusTone(badge:ConnectionBadge):ZipStatusTone = when(badge) {
+    ConnectionBadge.CONNECTED,ConnectionBadge.SAVED -> ZipStatusTone.Positive
+    ConnectionBadge.CHECK -> ZipStatusTone.Attention
+    ConnectionBadge.DISCONNECTED,ConnectionBadge.PERMISSION -> ZipStatusTone.Neutral
+}
+
+internal fun ConnectionBadge.status():ZipStatus = ZipStatus(label,connectionStatusTone(this))
+
+/** Android permission rows (캘린더, 연락처, 다른 앱 화면 접근). */
+internal fun permissionStatus(allowed:Boolean):ZipStatus =
+    if(allowed)ZipStatus("허용됨",ZipStatusTone.Positive) else ZipStatus("허용 필요",ZipStatusTone.Neutral)
+
+/** Account groups shown as one card that opens in place. */
+internal val collapsedServiceGroups = setOf("Google","Microsoft")
+
+/**
+ * One chip for a group card, read from the same per-service states as the rows: "N개 연결됨" when any service is
+ * linked, otherwise "확인 필요" when one still needs a look, otherwise "연결 안 됨". Missing states read as 확인 필요,
+ * like the rows.
+ */
+internal fun serviceGroupStatus(services:List<ConnectedService>,states:Map<ConnectedService,ServiceConnectionState>):ZipStatus {
+    val badges=services.map { states[it]?.badge?:ConnectionBadge.CHECK }
+    val linked=badges.count { it.linked }
+    return when {
+        linked>0 -> ZipStatus("${linked}개 연결됨",ZipStatusTone.Positive)
+        badges.any { it==ConnectionBadge.CHECK } -> ConnectionBadge.CHECK.status()
+        else -> ConnectionBadge.DISCONNECTED.status()
+    }
+}
+
+/** Top summary of the connections home: only the linked count, so no large "확인 필요" number. */
+internal fun connectionHomeSummary(states:Map<ConnectedService,ServiceConnectionState>):ZipStatus {
+    val linked=states.values.count { it.badge.linked }
+    return ZipStatus("연결됨 $linked",if(linked>0)ZipStatusTone.Positive else ZipStatusTone.Neutral)
+}
+
 @Composable
 internal fun ConnectionStatusChip(badge:ConnectionBadge) {
-    if(badge.linked)ZipHapStatusTag(badge.label,ZipHapColors.Mint,ZipHapColors.MintSoft)
-    else ZipHapStatusTag(badge.label)
+    ZipStatusChip(badge.status())
 }
 
 internal fun serviceClayIcon(service:ConnectedService):Int=when(service){
     GMAIL,NAVER_MAIL,OUTLOOK_MAIL -> R.drawable.zi_clay_mail
-    CALENDAR,OUTLOOK_CALENDAR -> R.drawable.zi_clay_calendar
-    DOCS,SHEETS,SLIDES,FORMS,DRIVE -> R.drawable.zi_clay_document
+    CALENDAR,OUTLOOK_CALENDAR -> R.drawable.zi_clay_cloud_calendar
+    DRIVE -> R.drawable.zi_clay_drive
+    DOCS,NOTION -> R.drawable.zi_clay_doc
+    SHEETS -> R.drawable.zi_clay_sheet
+    SLIDES -> R.drawable.zi_clay_slides
+    FORMS -> R.drawable.zi_clay_form
+    TASKS,TODOIST -> R.drawable.zi_clay_tasks
     SLACK,TELEGRAM -> R.drawable.zi_clay_chat
-    NOTION,TODOIST,TASKS -> R.drawable.zi_clay_archive
     GITHUB -> R.drawable.zi_clay_code
-    PHOTOS,YOUTUBE -> R.drawable.zi_clay_image
+    PHOTOS -> R.drawable.zi_clay_photo
+    YOUTUBE -> R.drawable.zi_clay_video
     CONTACTS -> R.drawable.zi_clay_contacts
     X_BOOKMARKS -> R.drawable.zi_clay_explore
 }
-

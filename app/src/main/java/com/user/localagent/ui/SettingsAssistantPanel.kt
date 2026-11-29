@@ -64,24 +64,25 @@ internal fun SettingsAssistantPanel(
                             }
                         }
                         // The way to the one character picker (in the chat), as a plain row under the first card.
-                        if (index == 0 && shortcuts != null) ZipHapCard(
-                            Modifier.padding(top = 8.dp).clickable(role = Role.Button, onClickLabel = AssistantShortcut.CHANGE_CHARACTER.label) {
-                                shortcuts.run(AssistantShortcut.CHANGE_CHARACTER)
-                            }.testTag("assistant-change-character"),
+                        if (index == 0 && shortcuts != null) ZipCard(
+                            Modifier.fillMaxWidth().padding(top = 8.dp),
                         ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                ZipIllustration(R.drawable.zi_clay_me, null, Modifier.size(28.dp))
-                                Text(AssistantShortcut.CHANGE_CHARACTER.label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                            Row(
+                                Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = AssistantShortcut.CHANGE_CHARACTER.label) {
+                                    shortcuts.run(AssistantShortcut.CHANGE_CHARACTER)
+                                }.testTag("assistant-change-character")
+                                    .heightIn(min = ZipRowStyle.MinHeight).padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                ZipIllustration(R.drawable.zi_clay_me, null, Modifier.size(ZipRowStyle.IconSize))
+                                Text(AssistantShortcut.CHANGE_CHARACTER.label, Modifier.weight(1f), style = zipRowTitleStyle())
                                 ZipIcon(R.drawable.zi_chevron_right, null, tint = ZipHapColors.TextSecondary, size = 18.dp)
                             }
                         }
                     }
-                    reply.link?.let { link -> TextButton(onClick = { open(link) }) {
-                        Text(link.label, color = ZipHapTokens.CobaltText)
-                        ZipIcon(R.drawable.zi_chevron_right, null, tint = ZipHapTokens.CobaltText, size = 18.dp)
-                    } }
+                    reply.link?.let { link -> ZipPillButton(link.label, { open(link) }, Modifier.padding(top = 4.dp)) }
                     reply.chatDraft?.let { request ->
-                        TextButton(enabled=!working,onClick={
+                        ZipPillButton("일반 대화로 옮기기", {
                             if(!moveToChat(request)){
                                 val detail="일반 대화가 준비되지 않았거나 이미 작성 중인 내용이 있어요. 요청은 여기에 남겨뒀어요."
                                 if(messages.last().second.text!=detail){
@@ -89,7 +90,7 @@ internal fun SettingsAssistantPanel(
                                     messages.add(false to SettingsReply(detail))
                                 }
                             }
-                        }){Text("일반 대화로 옮기기")}
+                        }, Modifier.padding(top = 4.dp), enabled = !working)
                     }
                 }
             }

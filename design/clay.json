@@ -13,6 +13,16 @@
   "travel": {"gradients": {"body": {"type": "linear", "x1": 8, "y1": 8, "x2": 39, "y2": 42, "stops": [[0, "#FFE7D6"], [1, "#D18A63"]]}}, "shapes": [{"ellipse": [24, 44, 13, 2], "fill": "#24212C", "opacity": 0.15}, {"rect": [16, 5, 16, 9, 4], "fill": "#A65D3C"}, {"rect": [8, 12, 32, 29, 7], "fill": "#D18A63"}, {"rect": [8, 10, 32, 29, 7], "fill": "grad:body"}, {"rect": [12, 13, 12, 2, 1], "fill": "#FFFFFF", "opacity": 0.62}, {"rect": [14, 16, 3, 21, 1.5], "fill": "#AC5F43"}, {"rect": [31, 16, 3, 21, 1.5], "fill": "#AC5F43"}]},
   "computer": {"gradients": {"body": {"type": "linear", "x1": 8, "y1": 8, "x2": 39, "y2": 42, "stops": [[0, "#E5EBFF"], [1, "#8D9CCA"]]}}, "shapes": [{"ellipse": [24, 44, 13, 2], "fill": "#24212C", "opacity": 0.15}, {"rect": [8, 12, 32, 29, 7], "fill": "#8D9CCA"}, {"rect": [8, 10, 32, 29, 7], "fill": "grad:body"}, {"rect": [12, 13, 12, 2, 1], "fill": "#FFFFFF", "opacity": 0.62}, {"rect": [11, 16, 26, 16, 3], "fill": "#506292"}, {"rect": [18, 38, 12, 3, 1], "fill": "#506292"}]},
   "phone": {"gradients": {"body": {"type": "linear", "x1": 8, "y1": 8, "x2": 39, "y2": 42, "stops": [[0, "#DBFAF1"], [1, "#73BAAE"]]}}, "shapes": [{"ellipse": [24, 44, 13, 2], "fill": "#24212C", "opacity": 0.15}, {"rect": [13, 10, 22, 34, 7], "fill": "#73BAAE"}, {"rect": [13, 8, 22, 34, 7], "fill": "grad:body"}, {"rect": [17, 11, 12, 2, 1], "fill": "#FFFFFF", "opacity": 0.62}, {"rect": [15, 13, 18, 22, 4], "fill": "#F3FFFC"}, {"ellipse": [24, 38, 2, 2], "fill": "#397F74"}]},
+  "drive": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#D5F3F8"], [0.45, "#8ED6E3"], [1, "#4FB0C4"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#55B3C6"], [1, "#3A93A8"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [8, 11.2, 15, 9, 3.5], "fill": "grad:side"}, {"rect": [6, 16.2, 36, 26, 7], "fill": "grad:side"}, {"rect": [8, 9, 15, 9, 3.5], "fill": "grad:body"}, {"rect": [6, 14, 36, 26, 7], "fill": "grad:body"}, {"ellipse": [14, 18, 5.5, 1.6], "fill": "#FFFFFF", "opacity": 0.6}, {"rect": [11, 24, 26, 2.6, 1.3], "fill": "#2F8496"}]},
+  "doc": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#E3ECFF"], [0.45, "#A9C1FA"], [1, "#6F93E6"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#7598E8"], [1, "#5276CC"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"d": "M14 9.2 H29 L37 17.2 V39.2 Q37 43.2 33 43.2 H15 Q11 43.2 11 39.2 V12.2 Q11 9.2 14 9.2 Z", "fill": "grad:side"}, {"d": "M14 7 H29 L37 15 V37 Q37 41 33 41 H15 Q11 41 11 37 V10 Q11 7 14 7 Z", "fill": "grad:body"}, {"d": "M29 7 V12.5 Q29 15 31.5 15 H37 Z", "fill": "#5276CC"}, {"ellipse": [17, 11, 3.5, 1.4], "fill": "#FFFFFF", "opacity": 0.6}, {"rect": [15.5, 21, 16, 2.4, 1.2], "fill": "#3B5DB5"}, {"rect": [15.5, 26.5, 16, 2.4, 1.2], "fill": "#3B5DB5"}, {"rect": [15.5, 32, 10, 2.4, 1.2], "fill": "#3B5DB5"}]},
+  "sheet": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#DDF5E6"], [0.45, "#97DCB2"], [1, "#4FB47A"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#56B57F"], [1, "#3B9663"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [8, 10.2, 32, 31, 7], "fill": "grad:side"}, {"rect": [8, 8, 32, 31, 7], "fill": "grad:body"}, {"ellipse": [15, 11.5, 5, 1.5], "fill": "#FFFFFF", "opacity": 0.6}, {"rect": [12, 14, 24, 21, 3], "fill": "#F4FFF8"}, {"rect": [12, 14, 24, 5, 2.5], "fill": "#7CCB9C"}, {"rect": [20.6, 14, 2, 21, 0], "fill": "#3B9663"}, {"rect": [28.6, 14, 2, 21, 0], "fill": "#3B9663"}, {"rect": [12, 23.5, 24, 2, 0], "fill": "#3B9663"}, {"rect": [12, 29.5, 24, 2, 0], "fill": "#3B9663"}]},
+  "slides": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#FFEBD3"], [0.45, "#FBC27F"], [1, "#E6913D"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#E69540"], [1, "#C7742A"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [22.5, 33, 3, 8, 1.5], "fill": "#B8692A"}, {"rect": [16, 39.5, 16, 3, 1.5], "fill": "#B8692A"}, {"rect": [6, 10.2, 36, 25, 6], "fill": "grad:side"}, {"rect": [6, 8, 36, 25, 6], "fill": "grad:body"}, {"ellipse": [13, 11, 5, 1.5], "fill": "#FFFFFF", "opacity": 0.6}, {"rect": [10, 13.5, 28, 15.5, 3], "fill": "#FFF8EF"}, {"rect": [14, 22, 4, 4.5, 1], "fill": "#D77C2C"}, {"rect": [20.5, 19, 4, 7.5, 1], "fill": "#D77C2C"}, {"rect": [27, 16, 4, 10.5, 1], "fill": "#D77C2C"}]},
+  "form": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#EFE6FF"], [0.45, "#C4AEF5"], [1, "#9271DD"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#9877E0"], [1, "#7656C4"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [9, 9.2, 30, 34, 7], "fill": "grad:side"}, {"rect": [9, 7, 30, 34, 7], "fill": "grad:body"}, {"rect": [18, 5, 12, 5, 2.5], "fill": "#7656C4"}, {"ellipse": [15, 10.5, 3, 1.3], "fill": "#FFFFFF", "opacity": 0.6}, {"rect": [14, 14, 5.4, 5.4, 1.6], "fill": "#FBF7FF"}, {"rect": [15.5, 15.5, 2.4, 2.4, 1.2], "fill": "#6E4DC0"}, {"rect": [22, 15.5, 12, 2.4, 1.2], "fill": "#6E4DC0"}, {"rect": [14, 21.5, 5.4, 5.4, 1.6], "fill": "#FBF7FF"}, {"rect": [15.5, 23.0, 2.4, 2.4, 1.2], "fill": "#6E4DC0"}, {"rect": [22, 23.0, 12, 2.4, 1.2], "fill": "#6E4DC0"}, {"rect": [14, 29, 5.4, 5.4, 1.6], "fill": "#FBF7FF"}, {"rect": [22, 30.5, 12, 2.4, 1.2], "fill": "#6E4DC0"}]},
+  "photo": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#FFE4EE"], [0.45, "#F6AECB"], [1, "#E27DA4"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#E583A9"], [1, "#C76089"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [6, 11.2, 36, 30, 8], "fill": "grad:side"}, {"rect": [6, 9, 36, 30, 8], "fill": "grad:body"}, {"ellipse": [13, 12.5, 5, 1.5], "fill": "#FFFFFF", "opacity": 0.6}, {"rect": [10.5, 14, 27, 21, 3.5], "fill": "#FFF7FA"}, {"d": "M12.5 33 L19.5 24.5 L24.5 29.5 L28.5 25.5 L35.5 33 Z", "fill": "#D2668F"}, {"circle": [30, 19.5, 2.8], "fill": "#FFC94D"}]},
+  "tasks": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#F1F9D6"], [0.45, "#CFE68A"], [1, "#9FC244"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#A3C44A"], [1, "#80A12F"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [8, 10.2, 32, 32, 9], "fill": "grad:side"}, {"rect": [8, 8, 32, 32, 9], "fill": "grad:body"}, {"ellipse": [15, 11.5, 5, 1.5], "fill": "#FFFFFF", "opacity": 0.6}, {"d": "M14.5 24.5 L18.5 20.5 L22 24 L30 16 L34 20 L22 32 Z", "fill": "#5E7F1C"}]},
+  "video": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#FFE1DC"], [0.45, "#F7A497"], [1, "#E3685A"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#E56F61"], [1, "#C4503F"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [6, 12.2, 36, 28, 9], "fill": "grad:side"}, {"rect": [6, 10, 36, 28, 9], "fill": "grad:body"}, {"ellipse": [13, 13.5, 5, 1.5], "fill": "#FFFFFF", "opacity": 0.6}, {"d": "M20 17.5 Q20 16 21.3 16.8 L31.2 23 Q32.4 24 31.2 25 L21.3 31.2 Q20 32 20 30.5 Z", "fill": "#FFFFFF"}]},
+  "cloudCalendar": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#E8EBFF"], [0.45, "#AEB8FA"], [1, "#6F7EE6"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#7584E8"], [1, "#5463CA"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"rect": [8, 11.8, 32, 29, 7], "fill": "grad:side"}, {"rect": [8, 9.6, 32, 29, 7], "fill": "grad:body"}, {"rect": [10.5, 17.5, 27, 19, 5], "fill": "#F7F8FF", "opacity": 0.92}, {"rect": [16, 7, 3.6, 7.6, 1.8], "fill": "#4C5AC0"}, {"rect": [28.4, 7, 3.6, 7.6, 1.8], "fill": "#4C5AC0"}, {"ellipse": [15, 12.5, 4, 1.3], "fill": "#FFFFFF", "opacity": 0.6}, {"circle": [20.5, 28.5, 3.2], "fill": "#7584E8"}, {"circle": [25.5, 26, 4.2], "fill": "#7584E8"}, {"circle": [30, 29.5, 2.8], "fill": "#7584E8"}, {"rect": [17.3, 28.3, 15.5, 4.2, 2.1], "fill": "#7584E8"}]},
+  "account": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#EEF6FF"], [0.45, "#BFD9FA"], [1, "#86AEE6"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#8BB2E8"], [1, "#6690CC"]]}}, "shapes": [{"ellipse": [24, 44.5, 13, 2.2], "fill": "#2A1D14", "opacity": 0.12}, {"circle": [16.5, 29.2, 7.5], "fill": "grad:side"}, {"circle": [26, 23.2, 10], "fill": "grad:side"}, {"circle": [34, 30.2, 6.5], "fill": "grad:side"}, {"rect": [9, 28.2, 31.5, 9, 4.5], "fill": "grad:side"}, {"circle": [16.5, 27, 7.5], "fill": "grad:body"}, {"circle": [26, 21, 10], "fill": "grad:body"}, {"circle": [34, 28, 6.5], "fill": "grad:body"}, {"rect": [9, 26, 31.5, 9, 4.5], "fill": "grad:body"}, {"ellipse": [22, 15, 4.5, 1.6], "fill": "#FFFFFF", "opacity": 0.6}]},
   "calendar": {
    "gradients": {
     "body": {"type": "linear", "x1": 8, "y1": 10, "x2": 36, "y2": 42,
@@ -667,110 +677,7 @@
     }
    ]
   },
-  "attach": {
-   "gradients": {
-    "body": {
-     "type": "linear",
-     "x1": 10,
-     "y1": 6,
-     "x2": 30,
-     "y2": 42,
-     "stops": [
-      [
-       0,
-       "#E9D6C8"
-      ],
-      [
-       0.45,
-       "#CFA484"
-      ],
-      [
-       1,
-       "#9E795E"
-      ]
-     ]
-    },
-    "side": {
-     "type": "linear",
-     "x1": 0,
-     "y1": 6,
-     "x2": 0,
-     "y2": 46,
-     "stops": [
-      [
-       0,
-       "#A27C61"
-      ],
-      [
-       1,
-       "#7E5C44"
-      ]
-     ]
-    }
-   },
-   "shapes": [
-    {
-     "ellipse": [
-      24,
-      43.5,
-      11,
-      2
-     ],
-     "fill": "#2A1D14",
-     "opacity": 0.12
-    },
-    {
-     "rect": [
-      19.5,
-      9.2,
-      9,
-      32,
-      4.5
-     ],
-     "fill": "grad:side"
-    },
-    {
-     "rect": [
-      8,
-      20.7,
-      32,
-      9,
-      4.5
-     ],
-     "fill": "grad:side"
-    },
-    {
-     "rect": [
-      19.5,
-      7,
-      9,
-      32,
-      4.5
-     ],
-     "fill": "grad:body"
-    },
-    {
-     "rect": [
-      8,
-      18.5,
-      32,
-      9,
-      4.5
-     ],
-     "fill": "grad:body"
-    },
-    {
-     "ellipse": [
-      22,
-      10.5,
-      1.6,
-      2.4
-     ],
-     "fill": "#FFFFFF",
-     "opacity": 0.6
-    }
-   ]
-  },
+  "attach": {"gradients": {"body": {"type": "linear", "x1": 10, "y1": 6, "x2": 30, "y2": 42, "stops": [[0, "#FAFBFD"], [0.45, "#E3E6EE"], [1, "#BEC3D1"]]}, "side": {"type": "linear", "x1": 0, "y1": 6, "x2": 0, "y2": 46, "stops": [[0, "#C2C7D4"], [1, "#A3A9BA"]]}}, "shapes": [{"ellipse": [24, 44.5, 12, 2.1], "fill": "#2A1D14", "opacity": 0.12}, {"circle": [24, 26.2, 17], "fill": "grad:side"}, {"circle": [24, 24, 17], "fill": "grad:body"}, {"ellipse": [17, 12.5, 4.5, 1.6], "fill": "#FFFFFF", "opacity": 0.6}, {"rect": [21.8, 15, 4.4, 18, 2.2], "fill": "#5F657A"}, {"rect": [15, 21.8, 18, 4.4, 2.2], "fill": "#5F657A"}]},
   "mic": {
    "gradients": {
     "body": {

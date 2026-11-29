@@ -264,11 +264,12 @@ internal fun ZipHapSectionTitle(title: String, modifier: Modifier = Modifier) {
 @Composable
 internal fun ZipHapStatusTag(
     label: String,
-    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-    background: Color = MaterialTheme.colorScheme.surfaceContainer,
+    color: Color = ZipStatusTone.Neutral.content,
+    background: Color = ZipStatusTone.Neutral.background,
 ) {
+    // Same pill as ZipStatusChip; the neutral default stays visible on grey cards as well as on white pages.
     Surface(shape = CircleShape, color = background, contentColor = color) {
-        Text(label, Modifier.padding(horizontal = 9.dp, vertical = 3.dp), style = MaterialTheme.typography.labelMedium)
+        Text(label, Modifier.padding(horizontal = 10.dp, vertical = 4.dp), style = MaterialTheme.typography.labelMedium)
     }
 }
 
