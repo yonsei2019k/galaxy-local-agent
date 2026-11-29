@@ -54,8 +54,8 @@ object ActionCompletionReport {
      * One string for callers outside the chat card (finalization policies, records). Receipts are not in it:
      * the chat shows them through [compose] as a card.
      */
-    fun render(required:Set<String>,outcomes:List<ObservedToolOutcome>,reason:String?=null):String {
-        val report=compose(required,outcomes)
+    fun render(required:Set<String>,outcomes:List<ObservedToolOutcome>,reason:String?=null,includeClock:Boolean=true):String {
+        val report=compose(required,outcomes,includeClock=includeClock)
         return buildString {
             if(!report.observed)append("확인한 일 없음")
             append(report.text)
@@ -64,8 +64,9 @@ object ActionCompletionReport {
         }
     }
 
-    fun compose(required:Set<String>,outcomes:List<ObservedToolOutcome>,cardReads:Set<String> = emptySet()):ComposedReport {
-        val managed=outcomes.filter{it.call.name in managedTools}
+    fun compose(required:Set<String>,outcomes:List<ObservedToolOutcome>,cardReads:Set<String> = emptySet(),
+        includeClock:Boolean=true):ComposedReport {
+        val managed=outcomes.filter{it.call.name in managedTools && (includeClock || it.call.name!="get_current_datetime")}
         var observationIncomplete=false
         val noteReadPages=NoteReadbackPages()
         val noteReadIncomplete=linkedMapOf<RequiredReadbackPolicy.Resource,Boolean>()
