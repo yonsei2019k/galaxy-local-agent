@@ -295,7 +295,19 @@ class AppWebAgent private constructor(private val context:Context) {
         return cardOrigin?.takeIf{secureOrigin(webView?.url)==it}
     }
 
-    internal suspend fun submitSavedWebsiteLogin(id:Long):Boolean {
+    private var lastAutomaticSavedLogin:Long?=null
+
+    internal suspend fun trySavedLoginForParkedWork(runId:String,authBinding:String,allowed:suspend ()->Boolean):Boolean {
+        val card=loginCard.value?:return false
+        if(!RuntimeGate.foreground.get()||loginSubmitting||lastAutomaticSavedLogin==card.id||
+            waitingAuthBinding(runId)!=authBinding||!allowed())return false
+        if(!hasSavedWebsiteLogin(card.id)||waitingAuthBinding(runId)!=authBinding||
+            loginCard.value?.id!=card.id||lastAutomaticSavedLogin==card.id)return false
+        lastAutomaticSavedLogin=card.id
+        return submitSavedWebsiteLogin(card.id,allowed)
+    }
+
+    internal suspend fun submitSavedWebsiteLogin(id:Long,allowed:suspend ()->Boolean={true}):Boolean {
         if(!RuntimeGate.foreground.get()||loginSubmitting)return false
         val origin=savedLoginOrigin(id)?:return false
         val binding=browserWorkBinding.value?:return false
@@ -303,7 +315,7 @@ class AppWebAgent private constructor(private val context:Context) {
         val saved=try{withContext(Dispatchers.IO){websiteVault.readForOwner(origin)}}
             catch(cancel:CancellationException){throw cancel}
             catch(_:Exception){loginStatus.value="저장된 로그인을 열 수 없어요. 직접 입력해 주세요.";return false}
-        if(saved==null||savedLoginOrigin(id)!=origin||browserWorkBinding.value!=binding||pendingPcLogin!==paired){
+        if(!allowed()||saved==null||savedLoginOrigin(id)!=origin||browserWorkBinding.value!=binding||pendingPcLogin!==paired){
             loginStatus.value="로그인 화면이 바뀌었어요. 기존 자격 증명을 입력하지 않았어요."
             return false
         }
@@ -1604,7 +1616,9 @@ class AppWebAgent private constructor(private val context:Context) {
         }
         val needsApproval=when(action){
             "click"->target?.get("needsApproval")?.jsonPrimitive?.booleanOrNull==true
-            "type","press_enter"->!WebAgentPolicy.isSearchField(element(checkNotNull(target)))
+            "type"->!WebAgentPolicy.isRoutineInput(element(checkNotNull(target)))&&
+                !WebAgentPolicy.isSearchField(element(target))
+            "press_enter"->!WebAgentPolicy.isSearchField(element(checkNotNull(target)))
             else->false
         }
         if((needsApproval||approvedSnapshot!=null)&&approvedSnapshot!=current.first)

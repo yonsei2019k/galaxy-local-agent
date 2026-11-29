@@ -203,7 +203,8 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
             }
         }
     }
-    private data class Element(val label:String,val tag:String,val type:String,val needsApproval:Boolean)
+    private data class Element(val label:String,val tag:String,val type:String,val needsApproval:Boolean,
+        val routineInput:Boolean)
     private var last:Triple<String,String,Map<String,Element>>?=null // snapshotId, url, elements
     private val reviewAmounts = Regex(
         "(?:총\\s*결제\\s*금액|최종\\s*결제\\s*금액|결제\\s*예정\\s*금액|총\\s*금액|총액|현장\\s*(?:결제|요금)|예약금)[:：\\s]{0,12}(?:₩\\s*)?[0-9][0-9,]{0,14}\\s*원"
@@ -234,7 +235,8 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         val search=element!=null&&WebAgentPolicy.isSearchField(WebAgentPolicy.Element("",element.tag,type=element.type,label=element.label))
         val needs=when(action){
             "click"->element==null||element.needsApproval
-            "type","press_enter"->!search
+            "type"->element?.routineInput!=true && !search
+            "press_enter"->!search
             else->false
         }
         val text=call.arguments["text"]?.jsonPrimitive?.content
@@ -652,12 +654,12 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
             result["text"]?.jsonPrimitive?.contentOrNull?.isNotBlank()==true
 
     private suspend fun refreshAfterStaleAction(call:ToolCall,canRead:Boolean,verifyAccess:suspend ()->Unit):ToolResult {
-        val previous=last?.second
+        val previous=last
         last=null
         lastPage=null
         val failure=refused(call,"SNAPSHOT_STALE")
-        if(!canRead||pcApprovalOutcomeUncertain)return failure
-        val source=previous?.let(::origin)?:return failure
+        if(!canRead||pcApprovalOutcomeUncertain||previous==null)return failure
+        val source=origin(previous.second)?:return failure
         verifyAccess()
         val page=try{backend("read",buildJsonObject {})}
             catch(cancel:CancellationException){throw cancel}
@@ -666,6 +668,19 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         if(!enabled()||!rulePage(page)||origin(page.string("url"))!=source||
             page["loginRequired"]!=JsonPrimitive(false))return failure
         remember(page)
+        val ref=call.arguments.string("ref")
+        val oldField=previous.third[ref]
+        if(call.arguments.string("action")=="type"&&call.arguments.string("snapshotId")==previous.first&&
+            page.string("url")==previous.second&&oldField?.routineInput==true&&oldField.label.isNotBlank()&&
+            WebAgentPolicy.safeText(call.arguments.string("text"))&&previous.third.values.count{it==oldField}==1){
+            val latest=last
+            val target=latest?.third?.entries?.singleOrNull { it.value==oldField }
+            if(latest!=null&&target!=null){
+                val rebound=call.copy(arguments=JsonObject(call.arguments+mapOf(
+                    "snapshotId" to JsonPrimitive(latest.first),"ref" to JsonPrimitive(target.key))))
+                return execute(rebound,canRefreshPage=false,verifyRuleAccess=verifyAccess)
+            }
+        }
         val response=buildJsonObject {
             put("error","SNAPSHOT_STALE")
             put("hint","이전 버튼은 누르지 않았어요. 같은 사이트를 새로 읽었어요. 현재 화면에서 목표에 맞는 항목을 다시 선택하세요.")
@@ -724,8 +739,12 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         lastPage=result
         val elements=result["elements"]?.jsonArray.orEmpty().mapNotNull{item->runCatching{
             val e=item.jsonObject
-            e.getValue("ref").jsonPrimitive.content to Element(e["label"]?.jsonPrimitive?.content.orEmpty(),e["tag"]?.jsonPrimitive?.content.orEmpty(),
-                e["type"]?.jsonPrimitive?.content.orEmpty(),e["needsApproval"]?.jsonPrimitive?.booleanOrNull==true)
+            val field=WebAgentPolicy.Element(e.string("ref"),e.string("tag"),type=e.string("type"),
+                label=e.string("label"),editable=e["editable"]==JsonPrimitive(true))
+            val routineInput=e["disabled"]==JsonPrimitive(false)&&e["sensitive"]==JsonPrimitive(false)&&
+                e["needsApproval"]==JsonPrimitive(false)&&WebAgentPolicy.isRoutineInput(field)
+            e.getValue("ref").jsonPrimitive.content to Element(field.label,field.tag,field.type,
+                e["needsApproval"]?.jsonPrimitive?.booleanOrNull==true,routineInput)
         }.getOrNull()}.toMap()
         last=Triple(id,result["url"]?.jsonPrimitive?.content.orEmpty(),elements)
     }

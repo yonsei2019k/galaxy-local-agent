@@ -4451,8 +4451,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 }
                 if(prepared){
                     finishGoalWait(request)
-                    if(com.user.localagent.integrations.AppWebAgent.get(context).authAlreadyConfirmed(binding))
-                        app.goalWaits.confirmAuth(binding)
+                    resumeSavedBrowserAuth(request,binding)
                     return true
                 }
             }
@@ -4479,8 +4478,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 }
                 if(parked){
                     app.goalWaits.arm(record)
-                    if(browser.authAlreadyConfirmed(binding))app.goalWaits.confirmAuth(binding)
                     status.value="휴대폰 인증 대기"
+                    resumeSavedBrowserAuth(request,binding)
                     return true
                 }
             }
@@ -4492,6 +4491,28 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         status.value="휴대폰 인증 대기"
         return true
     }
+    private suspend fun resumeSavedBrowserAuth(request:QueuedChatRequest,binding:String) {
+        val alreadyConfirmed=withContext(Dispatchers.Main.immediate){
+            val browser=com.user.localagent.integrations.AppWebAgent.get(context)
+            if(browser.authAlreadyConfirmed(binding))true else {
+                browser.trySavedLoginForParkedWork(request.runId,binding){
+                    val run=app.repository.chat.run(request.runId)
+                    val parked=run!=null&&run.status=="paused"&&
+                        run.errorCode in setOf("waiting_browser_auth","waiting_goal_condition")&&
+                        app.repository.chat.hasCurrentRunBinding(run)
+                    parked && currentCoroutineContext().isActive && request.allowTools &&
+                        (!request.allowExternalAgent || ExternalAgentSettings.get(context,request.modelId).capture().let {
+                            it.enabled && it.revision==request.externalAgentRevision
+                        }) && (request.capturedPcRevision==null ||
+                            com.user.localagent.compute.PcComputeSettings.get(context).captureTextAuthority().revision==
+                            request.capturedPcRevision)
+                }
+                false
+            }
+        }
+        if(alreadyConfirmed)app.goalWaits.confirmAuth(binding)
+    }
+
     private suspend fun pauseForScreenSetup(request:QueuedChatRequest):Boolean {
         val setup=com.user.localagent.integrations.ScreenControl.SetupNeeded.forPause(observedOutcomes)?:return false
         hostNotice(request,"화면 연결 설정 필요 · 그래야 화면을 볼 수 있음","open_screen_setup",setup.instruction)

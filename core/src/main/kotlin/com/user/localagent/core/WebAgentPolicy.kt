@@ -57,5 +57,12 @@ object WebAgentPolicy {
         val body=url+"\n"+elements.joinToString("\n"){"${it.ref}|${it.tag}|${it.type}|${it.label}"}
         return MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString(""){"%02x".format(it)}.take(32)
     }
+    private val routineInputTypes = setOf("", "text", "search", "date", "datetime-local",
+        "time", "month", "week", "number", "url", "email", "tel")
+
+    fun isRoutineInput(e: Element): Boolean =
+        e.editable && !sensitiveField(e) &&
+            (e.tag == "textarea" || (e.tag == "input" && e.type.lowercase() in routineInputTypes))
+
     fun isSearchField(e:Element)=e.type.equals("search",true)||Regex("검색|search|찾기",RegexOption.IGNORE_CASE).containsMatchIn(e.label+" "+e.placeholder)
 }

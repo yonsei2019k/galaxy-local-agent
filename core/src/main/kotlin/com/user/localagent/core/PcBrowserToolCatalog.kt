@@ -6,7 +6,7 @@ import kotlinx.serialization.json.JsonPrimitive
 /**
  * One browser the agent can drive. Each browser gets open/read/action tools with the same arguments; the
  * host enforces [WebAgentPolicy] (public pages only, no typing into login/card/OTP fields, owner approval
- * before irreversible clicks and before typing outside search boxes).
+ * before irreversible controls, while ordinary editable fields can be filled directly).
  */
 open class BrowserToolCatalog(val open:String,val read:String,val action:String,where:String,
     private val navigationRule:Boolean=false,private val mediaRead:Boolean=navigationRule,
@@ -36,8 +36,9 @@ open class BrowserToolCatalog(val open:String,val read:String,val action:String,
             "text" to Argument("string",false,500,"Text to type, or the option text to select. Never passwords, card numbers or verification codes."),
             "direction" to Argument("string",false,10,"scroll direction: down or up."))+
             if(navigationRule)BrowserNavigationRule.arguments else emptyMap(),
-            "Do one action on the $where page and return the re-read page. Pay/order/book/send/delete style clicks and typing outside "+
-            "search boxes wait for owner approval. Login, payment card and verification fields are refused: the owner enters those. "+
+            "Do one action on the $where page and return the re-read page. Fill ordinary editable fields such as dates and stations directly. "+
+            "Use the observed lookup button for search. Pay/order/book/send/delete style actions still require owner approval. "+
+            "Login, payment card and verification fields are entered by the owner. "+
             "Authentication takes place on the owner's phone. The re-read page is observation, not proof the site completed the task."+
             if(navigationRule) " Use expectedLinkLabel and verifyPageText only for a recoverable-link when you already have evidence of the exact new destination title or line. Never guess it. Otherwise use an ordinary click on the observed ref, then inspect the returned page and choose your next step. The phone may refresh the same link and verifies the new page. On an uncertain outcome only read again." else "",90_000))
     val names=definitions.map{it.name}.toSet()

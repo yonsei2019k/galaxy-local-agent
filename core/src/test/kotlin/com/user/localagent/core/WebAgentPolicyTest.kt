@@ -27,6 +27,16 @@ class WebAgentPolicyTest {
             Element("e1","input",type="text",label="결제 금액 메모"),Element("e1","a",label="IANA-managed Reserved Domains"),
             Element("e1","a",label="Confirmation details"),Element("e1","a",label="Sender guide")).forEach{assertFalse(it.toString(),WebAgentPolicy.riskyControl(it))}
     }
+    @Test fun onlyOrdinaryEditableFieldsQualifyForDirectEntry(){
+        val date=Element("e1","input",type="date",label="출발일",editable=true)
+        assertTrue(WebAgentPolicy.isRoutineInput(date))
+        assertTrue(WebAgentPolicy.isRoutineInput(date.copy(type="text",label="출발역")))
+        assertTrue(WebAgentPolicy.isRoutineInput(date.copy(tag="textarea",type="",label="요청 사항")))
+        assertFalse(WebAgentPolicy.isRoutineInput(date.copy(editable=false)))
+        assertFalse(WebAgentPolicy.isRoutineInput(date.copy(type="password")))
+        assertFalse(WebAgentPolicy.isRoutineInput(date.copy(type="text",autocomplete="one-time-code")))
+        assertFalse(WebAgentPolicy.isRoutineInput(date.copy(type="submit")))
+    }
     @Test fun typedTextBounds(){
         assertTrue(WebAgentPolicy.safeText("서울"));assertTrue(WebAgentPolicy.safeText("2026-11-20"))
         listOf("","x".repeat(501),"1234 5678 9012 3456","110-123-456789","a\u0000b",null).forEach{assertFalse(it.toString(),WebAgentPolicy.safeText(it))}

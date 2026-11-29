@@ -43,6 +43,85 @@ class AppWebAgentDispatchTest {
         assertTrue(browser.execute(choose("fresh")).success)
         assertEquals(listOf("open","read","act"),operations)
     }
+    @Test fun pcTrainSearchTypesTheDateWithoutApprovalAndKeepsPaymentApproval()=runBlocking {
+        val page=buildJsonObject {
+            put("url","https://www.korail.com/ticket/search/general");put("snapshotId","rail-search")
+            put("loginRequired",false)
+            putJsonArray("elements"){
+                addJsonObject {
+                    put("ref","e1");put("tag","input");put("type","date");put("label","출발일")
+                    put("editable",true);put("sensitive",false);put("disabled",false);put("needsApproval",false)
+                }
+                addJsonObject {
+                    put("ref","e2");put("tag","button");put("label","결제하기");put("needsApproval",true)
+                }
+                addJsonObject {
+                    put("ref","e3");put("tag","input");put("type","password");put("label","비밀번호")
+                    put("editable",true);put("sensitive",true);put("disabled",false);put("needsApproval",false)
+                }
+            }
+        }
+        val actions=mutableListOf<JsonObject>()
+        val browser=BrowserAgentTools(PcBrowserToolCatalog,"fixture",{true}){operation,body->
+            if(operation=="act")actions+=body
+            page
+        }
+        browser.execute(open("https://www.korail.com/ticket/search/general").copy(name=PcBrowserToolCatalog.OPEN))
+        fun action(kind:String,ref:String,text:String?=null)=
+            ToolCall("rail",PcBrowserToolCatalog.ACTION,buildJsonObject {
+                put("action",kind);put("ref",ref);put("snapshotId","rail-search");text?.let {put("text",it)}
+            })
+        val departure=action("type","e1","2026-12-05")
+        assertFalse(browser.review(departure).first)
+        assertTrue(browser.execute(departure).success)
+        assertEquals(JsonPrimitive("2026-12-05"),actions.single()["text"])
+        assertTrue(browser.review(action("press_enter","e1")).first)
+        assertTrue(browser.review(action("click","e2")).first)
+        assertFalse(browser.execute(action("click","e2")).success)
+        assertFalse(browser.execute(action("type","e3","fixture")).success)
+        assertEquals(1,actions.size)
+    }
+
+    @Test fun stalePcDateInputUsesFreshUniqueFieldWithoutReplayingOldRef()=runBlocking {
+        fun page(id:String,ref:String,duplicate:Boolean=false)=buildJsonObject {
+            put("url","https://www.korail.com/ticket/search/general");put("snapshotId",id)
+            put("loginRequired",false);put("blocked",false);put("dataOnly",true)
+            putJsonArray("elements"){
+                for(fieldRef in listOf(ref)+if(duplicate)listOf("e8")else emptyList()){
+                    addJsonObject {
+                        put("ref",fieldRef);put("tag","input");put("type","date");put("label","출발일")
+                        put("editable",true);put("sensitive",false);put("disabled",false);put("needsApproval",false)
+                    }
+                }
+            }
+        }
+        val call=ToolCall("rail",PcBrowserToolCatalog.ACTION,buildJsonObject {
+            put("action","type");put("ref","e1");put("snapshotId","old");put("text","2026-12-05")
+        })
+        for(duplicate in listOf(false,true)){
+            val attempts=mutableListOf<String>()
+            val browser=BrowserAgentTools(PcBrowserToolCatalog,"fixture",{true}){operation,body->
+                when(operation){
+                    "open"->page("old","e1")
+                    "read"->page("fresh","e7",duplicate)
+                    else->{
+                        val ref=body.getValue("ref").jsonPrimitive.content
+                        attempts+=ref
+                        if(ref=="e1")buildJsonObject{put("error","SNAPSHOT_STALE")}
+                        else {
+                            assertEquals(JsonPrimitive("fresh"),body["snapshotId"])
+                            page("after","e7")
+                        }
+                    }
+                }
+            }
+            browser.execute(open("https://www.korail.com/ticket/search/general").copy(name=PcBrowserToolCatalog.OPEN))
+            val result=browser.execute(call,canRefreshPage=true)
+            assertEquals(!duplicate,result.success)
+            assertEquals(if(duplicate)listOf("e1")else listOf("e1","e7"),attempts)
+        }
+    }
+
     private fun open(url:String)=ToolCall("open",AppBrowserToolCatalog.OPEN,buildJsonObject{put("url",url)})
     private fun read()=ToolCall("read",AppBrowserToolCatalog.READ,buildJsonObject{})
 
