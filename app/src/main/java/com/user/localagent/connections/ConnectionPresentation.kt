@@ -17,15 +17,19 @@ import kotlinx.coroutines.withContext
 internal const val CONNECTIONS_TITLE = "앱과 서비스 연결"
 internal const val NOL_CONNECTION_ID = "nol"
 
-internal enum class ConnectionBadge(val label:String) {
-    CONNECTED("연결됨"), DISCONNECTED("연결 안 됨"), CHECK("확인 필요"), PERMISSION("권한 필요")
+internal enum class ConnectionBadge(val label:String,val linked:Boolean=false) {
+    CONNECTED("연결됨",linked=true),
+    SAVED("연결됨",linked=true),
+    DISCONNECTED("연결 안 됨"),
+    CHECK("확인 필요"),
+    PERMISSION("권한 필요"),
 }
 
 internal fun connectionBadge(saved:Boolean?, verified:Boolean, configured:Boolean):ConnectionBadge = when {
     !configured || saved==null -> ConnectionBadge.CHECK
     !saved -> ConnectionBadge.DISCONNECTED
     verified -> ConnectionBadge.CONNECTED
-    else -> ConnectionBadge.CHECK
+    else -> ConnectionBadge.SAVED
 }
 
 internal fun usesConnectionSecret(service:ConnectedService):Boolean =
@@ -67,7 +71,7 @@ internal fun rememberConnectionStates(context:Context,revision:Int=0):Map<Connec
 
 @Composable
 internal fun ConnectionStatusChip(badge:ConnectionBadge) {
-    if(badge==ConnectionBadge.CONNECTED)ZipHapStatusTag(badge.label,ZipHapColors.Mint,ZipHapColors.MintSoft)
+    if(badge.linked)ZipHapStatusTag(badge.label,ZipHapColors.Mint,ZipHapColors.MintSoft)
     else ZipHapStatusTag(badge.label)
 }
 

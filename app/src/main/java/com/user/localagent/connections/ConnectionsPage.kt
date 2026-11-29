@@ -105,7 +105,7 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
                         null->{
                             ZipScreenTitle(CONNECTIONS_TITLE,Modifier.testTag("connections-home"))
                             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                                val ready=states.values.count { it.badge==ConnectionBadge.CONNECTED }
+                                val ready=states.values.count { it.badge.linked }
                                 val check=states.values.count { it.badge==ConnectionBadge.CHECK }
                                 ZipHapStatusTag("연결됨 $ready",ZipHapColors.Mint,ZipHapColors.MintSoft)
                                 ZipHapStatusTag("확인 필요 $check")

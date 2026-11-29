@@ -8,7 +8,10 @@ import org.junit.Test
 class ConnectionPresentationTest {
     @Test fun badgesSeparateStoredAccessFromVerificationAndConfiguration(){
         assertEquals(ConnectionBadge.DISCONNECTED,connectionBadge(false,false,true))
-        assertEquals(ConnectionBadge.CHECK,connectionBadge(true,false,true))
+        val saved=connectionBadge(true,false,true)
+        assertEquals(ConnectionBadge.SAVED,saved)
+        assertEquals("연결됨",saved.label)
+        assertTrue(saved.linked)
         assertEquals(ConnectionBadge.CONNECTED,connectionBadge(true,true,true))
         assertEquals(ConnectionBadge.CHECK,connectionBadge(true,true,false))
         assertEquals(ConnectionBadge.CHECK,connectionBadge(null,false,true))

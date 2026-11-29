@@ -105,6 +105,7 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
                 if(tools.any {it.writes})Text(writeCapability(service))
             }
             if(state.connected)com.user.localagent.ui.ZipHapStatusTag(if(state.writeAllowed)"읽기와 쓰기" else "읽기만")
+        if(state.badge==ConnectionBadge.SAVED)com.user.localagent.ui.ZipHapStatusTag("자료 조회 확인 전")
             if(status.isNotBlank())com.user.localagent.ui.ZipHapStatusTag(status)
             if(!state.configured&&state.loaded)Text("이 휴대폰에서 이 서비스의 로그인을 열 수 없어요.")
             if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())

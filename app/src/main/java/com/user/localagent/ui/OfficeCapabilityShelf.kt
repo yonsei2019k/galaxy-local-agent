@@ -87,7 +87,7 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
     val showConnections = matches(CONNECTIONS_TITLE, "메일", "캘린더")
     val showContacts = matches("연락처", "주소록")
     val showMaps = matches("위치", "지도", "길찾기")
-    val accounts = ConnectedService.entries.filter { matches(it.label) }.sortedByDescending { connectionStates[it]?.badge==ConnectionBadge.CONNECTED }
+    val accounts = ConnectedService.entries.filter { matches(it.label) }.sortedByDescending { connectionStates[it]?.badge?.linked==true }
     val phoneApps = ConsumerApp.entries.filter { matches(it.label) }
     val publicSites = (GovernmentService.entries.map { it.label } + LifeServiceCatalog.serviceLabels).filter { matches(it) }
     Column(modifier.fillMaxWidth().imePadding(),verticalArrangement=Arrangement.spacedBy(10.dp)){

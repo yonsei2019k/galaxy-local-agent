@@ -2,9 +2,10 @@ package com.user.localagent
 
 import android.os.Bundle
 import android.content.Intent
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.gms.common.api.ApiException
@@ -19,23 +20,25 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
+import org.junit.Rule
 import org.junit.Test
 
 /** Real SDK preflight. Pending consent is explicitly not a successful account connection. */
 class GoogleAccountAuthorizationValidation {
+    @get:Rule val compose = createEmptyComposeRule()
+
     @Test fun connectRequestedGoogleServicesThroughConsent()=runBlocking {
         val instrumentation=InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("googleConnectionValidationApproved")=="true")
         val context=instrumentation.targetContext
         val hub=ConnectionHub.get(context)
         hub.store.write("google.batch.status",null)
-        fun buttons(view:View):List<Button> = (if(view is Button)listOf(view)else emptyList())+
-            if(view is ViewGroup)(0 until view.childCount).flatMap {buttons(view.getChildAt(it))}else emptyList()
         var state="not_started"
-        ActivityScenario.launch<com.user.localagent.connections.ConnectionsActivity>(Intent(context,com.user.localagent.connections.ConnectionsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use {scenario->
-            scenario.onActivity {activity->
-                buttons(activity.findViewById(android.R.id.content)).single {it.text.toString()=="구글 전체 연결 · 서비스별 권한 확인"}.performClick()
-            }
+        val intent = Intent(context, MainActivity::class.java)
+            .putExtra("open_connections", true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<MainActivity>(intent).use {
+            compose.onNodeWithText("Google 서비스별 권한 확인").performScrollTo().performClick()
             withTimeout(300_000){
                 while(true){
                     state=hub.store.read("google.batch.status")?:"starting"
