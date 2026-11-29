@@ -1,5 +1,28 @@
 # Device validation
 
+## 2152 웹 탐색과 404 대체 문서 확인
+
+같은 Galaxy S26, 같은 ChatGPT 계정과 `gpt-6.2-sol`로 2151에서 사용한 두 공개 웹 과제를 다시 실행했다. 새 서명 APK를 무선 ADB로 설치한 뒤 버전 `2152 / 0.2.49-web.1`과 설치본 SHA-256을 확인했다. SHA-256은 `cad4124c46a967b7a0e4ab1d83f0150e24b55500aa9d2b82a73b663901f9c557`이다.
+
+| 같은 과제 | App Server | CLI |
+|---|---|---|
+| W3C 표 탐색 | 완료 · 42.101초 · 브라우저 열기 1회, 메뉴 클릭 2회 | 완료 · 39.255초 · 브라우저 열기 1회, 메뉴 클릭 2회 |
+| Python 404 복구 | 완료 · 33.052초 · 404 뒤 공식 절을 열어 원문 확인 | 완료 · 36.130초 · 404 뒤 공식 절을 열어 원문 확인 |
+
+W3C 답변 두 건 모두 Paris 52개와 Rome 43개, 차이 9개 및 Sepia 공통 A3·A5, Zodiac 전용 A4와 Angels 전용 A2를 정확히 썼고 두 원문 링크가 있었다. [W3C 숙소 표](https://www.w3.org/WAI/tutorials/tables/multi-level/) [W3C 포스터 표](https://www.w3.org/WAI/tutorials/tables/irregular/)
+
+Python 답변 두 건 모두 3.12에서 추가, 기본 설정에서 디렉터리 심볼릭 링크는 `filenames`에 포함, 링크 추적 시 순환을 자체 감지하지 않는다는 세 항목을 정확히 썼다. App Server가 첫 실패 결과를 받은 뒤 3.330초 만에 대체 원문 열기를 요청했다. 앱 실행 기록에는 첫 열기 `HTTP_404`, 두 번째 열기 `VERIFIED`, 최종 상태 `completed`가 순서대로 남았다. [Python 3.12 공식 Path.walk 문서](https://docs.python.org/3.12/library/pathlib.html#pathlib.Path.walk)
+
+클릭 결과를 알 수 없는 경우를 보호하는 PC 작업기 수정 뒤 App Server 두 과제를 다시 실행했다. 표 탐색 42.112초 및 404 복구 36.066초에 모두 완료했다. 시험용 모델 고정을 제거하고 원래 운영 설정을 복원했다.
+
+상태바용 새 벡터는 밝고 어두운 배경에서 18·24px로 확인했다. S26 작업 진행 알림의 작은 아이콘 ID가 설치본의 새 벡터에 연결되고, 실제 완료 알림에서 새 아이콘이 상태바에 표시되는 것을 확인했다. 웹 과제는 페이지의 메뉴와 본문을 읽는 작업이다.
+
+## 2151 웹 탐색과 실패 복구 실기 비교
+
+같은 Galaxy S26, 2151 설치본, ChatGPT 계정과 `gpt-6.2-sol`을 사용해 두 공개 웹 과제를 CLI와 App Server에서 각각 한 번씩 실행했다. W3C 표 탐색은 둘 다 메뉴 클릭 두 건으로 값과 출처를 정확히 보고했지만, Android는 각각 36,156ms 및 39,106ms에 `execution_not_verified`로 종료했다. App Server에서 계획에 든 별도 페이지 읽기는 호출되지 않았다. CLI의 승인 계획 전체는 확인하지 않았다.
+
+끊어진 Python 문서는 App Server가 404 확인 후 3.494초 만에 올바른 공식 문서로 전환했다. 별도 읽기도 시도했으며 새 계획은 `PLAN_CHANGED`로 거절됐다. 87,314ms에 최종 답변 없이 `SESSION_UNKNOWN`으로 멈췄다. CLI는 159,799ms에 세 항목의 사실상 정확한 답을 반환했으나, 그중 두 항목은 공식 원문과 직접 대조하지 못했다고 보고하고 `execution_not_verified`로 멈췄다. 읽기 전용 과제이며 픽셀 판독이나 쓰기 복구를 시험하지 않았다. 측정 직후 이전 모델 선택과 App Server 운영 설정을 복원했다.
+
 ## 2150 Codex App Server 실기 비교
 
 정식 2149 위에 기존 서명으로 로컬 검증본 2150을 설치했고 기기에서 다시 읽은 APK 해시가 일치했다. 같은 Galaxy S26, APK, ChatGPT 계정과 `gpt-6.2-sol`에서 제공된 합성 발주 과제를 기존 CLI와 App Server로 각각 8턴 실행했다.

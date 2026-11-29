@@ -114,6 +114,17 @@ class TaskHarnessPreconditionRecoveryTest {
         assertTrue(TaskHarness.decide(goal("read_project_file"),listOf(failed),true) is HarnessDecision.Stop)
     }
 
+    @Test fun verifiedPublicBrowserAlternativeResolvesOnlyAnUnappliedOpen(){
+        val tool=PcBrowserToolCatalog.OPEN
+        val missing=buildJsonObject{put("url","https://example.org/missing")}
+        val official=buildJsonObject{put("url","https://example.org/reference#section")}
+        val failure=step(tool,VerificationState.FAILED,missing,true)
+        val found=step(tool,VerificationState.VERIFIED,official)
+        assertTrue(TaskHarness.decide(goal(tool),listOf(failure,found),true) is HarnessDecision.Finish)
+        assertTrue(TaskHarness.decide(goal(tool),listOf(failure),true) is HarnessDecision.Stop)
+        assertTrue(TaskHarness.decide(goal(tool),listOf(step(tool,VerificationState.UNVERIFIED,missing),found),true) is HarnessDecision.Stop)
+    }
+
     @Test fun fullReadRestoredAfterRejectionCanRetryTheUnchangedIntendedEditOnce(){
         val rejected=step("write_project_file",VerificationState.FAILED,fileArgs(),true)
         val refreshed=listOf(rejected,read())

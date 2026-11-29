@@ -58,6 +58,28 @@ class ExternalAgentPhoneCompletionTest {
     @Test fun privateLocalObservationCannotProveCloudCompletion(){
         assertFalse(ExternalAgentPhoneCompletion.matches(capture,plan,evidence(),listOf(actual(withheld=true)),sid))
     }
+    @Test fun destinationReadbackCoversThePlannedReadOnlyForVerifiedPublicLinks(){
+        val tools=listOf(PcBrowserToolCatalog.ACTION,PcBrowserToolCatalog.READ)
+        val scope=ExternalAgentCapture(capture.parentRunId,"thread","branch","project","binding",3,capture.requestDigest,
+            tools.toSet(),true,pcWorkspaceProfile="phone-only",requirePlan=true)
+        val plan=ExternalAgentPlan(AgentPlanState.ACCEPTED,ExternalAgentContract.planDigest(scope,"문서 확인",tools,emptyList()),
+            scope.requestDigest,"문서 확인",tools,emptyList())
+        val click=ExternalAgentProposal(proposal.callId,1,PcBrowserToolCatalog.ACTION,buildJsonObject {
+            put("snapshotId","source");put("action","click");put("ref","e1")
+        },scope.requestDigest,scope.projectBinding,3)
+        val page=buildJsonObject {
+            put("snapshotId","destination");put("url","https://www.example.org/guide")
+            put("publicNavigationReadback",true);put("loginRequired",false);put("text","본문")
+        }
+        fun callback(data:JsonObject,withheld:Boolean=false)=PhoneAgentExecution(scope.parentRunId,scope.projectBinding,3,click,
+            ToolResult(click.callId,true,data.toString(),VerificationState.VERIFIED),withheld)
+        assertEquals(setOf(PcBrowserToolCatalog.ACTION),ExternalAgentPhoneCompletion.requiredForCompletion(plan,listOf(callback(page))))
+        assertTrue(ExternalAgentPhoneCompletion.matches(scope,plan,evidence(plan,click),listOf(callback(page)),sid))
+        listOf(callback(JsonObject(page-"publicNavigationReadback")),callback(page,true),
+            callback(JsonObject(page+("snapshotId" to JsonPrimitive("source"))))).forEach {
+            assertFalse(ExternalAgentPhoneCompletion.matches(scope,plan,evidence(plan,click),listOf(it),sid))
+        }
+    }
     @Test fun serverCompletedCannotReplaceFailedPreparedOrUnverifiedPhoneEffect(){
         listOf(VerificationState.FAILED,VerificationState.PREPARED,VerificationState.UNVERIFIED).forEach{state->
             assertFalse(ExternalAgentPhoneCompletion.matches(capture,plan,evidence(),listOf(actual(ToolResult(proposal.callId,true,"untrusted",state))),sid))

@@ -184,7 +184,8 @@ object TaskHarness {
                 step.evidence.effectNotApplied && ToolInterruptionPolicy.hasNoMutation(step.tool)
             step.evidence.state==VerificationState.FAILED&&!optionalReadFailedWithoutEffect&&!screenReobserved(step,recoveredScreenSteps)&&steps.drop(index+1).none {later->
                 later.evidence.state==VerificationState.VERIFIED&&later.tool==step.tool&&
-                    (readOnly(step.tool)||(rejectedBeforeEffect(step)&&!later.evidence.effectNotApplied&&recoveryTarget(later)==recoveryTarget(step)))
+                    (readOnly(step.tool)||recoveredBrowserOpen(step,later)||
+                        (rejectedBeforeEffect(step)&&!later.evidence.effectNotApplied&&recoveryTarget(later)==recoveryTarget(step)))
             }
         }
         if(unresolvedFailure)return HarnessDecision.Stop("아직 복구·검증되지 않은 실행이 있어 작업 완료를 확인할 수 없습니다.")
@@ -294,6 +295,10 @@ object TaskHarness {
         }
         return null
     }
+    private fun recoveredBrowserOpen(step:HarnessStep,later:HarnessStep):Boolean =
+        step.tool==PcBrowserToolCatalog.OPEN&&step.evidence.effectNotApplied&&!later.evidence.effectNotApplied&&
+            listOf(step,later).all { (it.arguments["url"] as? JsonPrimitive)?.content?.let(WebAgentPolicy::urlAllowed)==true }
+
     private fun readOnly(name:String)=ToolReadPolicy.isReadOnly(name)
     private fun directText(raw:String):String {
         var text=raw.take(6000).trim()

@@ -2792,7 +2792,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             val hostComplete=accepted!=null&&(request.goalSegment==null||accepted.requiredTools.isNotEmpty())&&ExternalAgentPhoneCompletion.matches(capture,accepted,evidence,actual.values.toList(),checkNotNull(bridgeSessionId))&&
                 (if(accepted.requiredTools.isEmpty())requestSteps.isEmpty() else
                     accepted.requiredTools.any { it !in SkillToolCatalog.names } &&
-                    taskGoal?.let{checkedTaskFinish(request,it,requestAuthorizedTools) is HarnessDecision.Finish}==true)
+                    taskGoal?.let{goal->
+                        val required=ExternalAgentPhoneCompletion.requiredForCompletion(accepted,actual.values)
+                        val completionGoal=com.user.localagent.core.TaskGoal(goal.ownerRequest,goal.successCriteria,goal.stepBudget,
+                            goal.requiredTools-(accepted.requiredTools-required),goal.requiredArtifactFormats)
+                        checkedTaskFinish(request,completionGoal,requestAuthorizedTools) is HarnessDecision.Finish
+                    }==true)
             if(resultState!="reported_done"||!hostComplete){
                 publishIncompleteCloudResult(request,resultState,accepted,evidence,actual.values,capture,
                     checkNotNull(bridgeSessionId),controller.stopMetadata(),

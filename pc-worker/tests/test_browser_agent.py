@@ -52,6 +52,40 @@ class WorkSessions(unittest.TestCase):
 
 
 class Policy(unittest.TestCase):
+    def test_only_unchanged_same_origin_link_target_proves_navigation_readback(self):
+        from copy import deepcopy
+        start = 'https://example.org/index'
+        target = 'https://example.org/docs#method'
+        agent = b.BrowserAgent(profile='unused')
+        agent._ensure = lambda: None
+        agent._settle = lambda: None
+        source = {'url':start, 'title':'Index', 'text':'Index', 'truncated':False, 'elements':[
+            {'ref':'e1', 'tag':'a', 'label':'Method', 'plainLink':True, 'actionBinding':[target]}]}
+        current = [source]
+        agent.page = type('Page', (), {'evaluate':lambda *_args, **_kwargs: deepcopy(current[0])})()
+        def click(_ref):
+            current[0] = {'url':target, 'title':'Method', 'text':'Verified document content',
+                          'truncated':False, 'elements':[]}
+        agent._click = click
+        for unchanged in (True, False):
+            current[0] = deepcopy(source)
+            before = agent._read()
+            if not unchanged:
+                current[0]['elements'][0]['actionBinding'] = [start]
+            after = agent.act({'snapshotId':before['snapshotId'], 'action':'click', 'ref':'e1'})
+            self.assertEqual(after.get('publicNavigationReadback', False), unchanged)
+
+    def test_error_document_cannot_be_used_as_a_snapshot(self):
+        agent = b.BrowserAgent(profile='unused')
+        agent.snapshot = {'id':'old'}
+        agent.page = type('Page', (), {'evaluate':lambda *_args, **_kwargs: {
+            'url':'https://example.org/missing', 'httpStatus':404, 'elements':[]}})()
+        self.assertEqual(agent._read(), {'error':'HTTP_404', 'dataOnly':True})
+        self.assertIsNone(agent.snapshot)
+        agent._settle = lambda: None
+        self.assertEqual(agent._observe_action('click', {'ref':'e1'}, {'label':'Open'}, None, 'https://example.org/start'),
+                         {'error':'ACTION_OUTCOME_UNKNOWN', 'navigationError':'HTTP_404', 'dataOnly':True})
+
     def test_display_label_does_not_invalidate_the_observed_action_target(self):
         agent = b.BrowserAgent(profile='unused')
         agent._ensure = lambda: None

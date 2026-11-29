@@ -1,5 +1,8 @@
 package com.user.localagent.externalagent
 
+import com.user.localagent.core.PcBrowserToolCatalog
+import com.user.localagent.core.VerificationState
+import com.user.localagent.core.WebAgentPolicy
 import kotlinx.serialization.json.*
 import uniffi.ziphap_android.NativePhoneObservation
 import uniffi.ziphap_android.NativePhoneReceipt
@@ -8,6 +11,32 @@ import uniffi.ziphap_android.nativePhoneCompletionProven
 
 /** Joins broker metadata to actual local callbacks. Server phone results are never evidence. */
 object ExternalAgentPhoneCompletion {
+    private val publicBrowserTools=setOf(PcBrowserToolCatalog.OPEN,PcBrowserToolCatalog.READ,PcBrowserToolCatalog.ACTION,
+        "search_web","read_webpage")
+
+    /** A verified link click returns a destination snapshot from the same browser session. */
+    fun requiredForCompletion(plan:ExternalAgentPlan,actual:Collection<PhoneAgentExecution>):Set<String> {
+        val required=plan.requiredTools
+        if(PcBrowserToolCatalog.READ !in required||PcBrowserToolCatalog.ACTION !in required||
+            !publicBrowserTools.containsAll(required)||actual.any {it.proposal.tool==PcBrowserToolCatalog.READ})return required
+        val actions=actual.filter{it.proposal.tool==PcBrowserToolCatalog.ACTION}
+        return if(actions.isNotEmpty()&&actions.all(::verifiedLinkReadback))required-PcBrowserToolCatalog.READ else required
+    }
+
+    private fun verifiedLinkReadback(observation:PhoneAgentExecution):Boolean=runCatching {
+        val arguments=observation.proposal.arguments
+        val result=observation.result
+        if(observation.withheldFromCloud||!result.success||result.effectNotApplied||result.verification!=VerificationState.VERIFIED||
+            arguments["action"]!=JsonPrimitive("click")||arguments["approvalId"]!=null)return false
+        val page=Json.parseToJsonElement(result.content).jsonObject
+        val from=arguments["snapshotId"]?.jsonPrimitive?.contentOrNull
+        val to=page["snapshotId"]?.jsonPrimitive?.contentOrNull
+        val url=page["url"]?.jsonPrimitive?.contentOrNull.orEmpty()
+        page["publicNavigationReadback"]==JsonPrimitive(true)&&page["loginRequired"]==JsonPrimitive(false)&&
+            !from.isNullOrBlank()&&!to.isNullOrBlank()&&from!=to&&WebAgentPolicy.urlAllowed(url)&&
+            page["text"]?.jsonPrimitive?.contentOrNull?.isNotBlank()==true
+    }.getOrDefault(false)
+
     fun matches(capture:ExternalAgentCapture,plan:ExternalAgentPlan,evidence:JsonObject,actual:List<PhoneAgentExecution>,
         expectedSessionId:String,publicPartial:Boolean=false):Boolean=
         checkEvidence(capture,plan,evidence,actual,expectedSessionId,publicPartial,false)
@@ -61,7 +90,7 @@ object ExternalAgentPhoneCompletion {
                 !it.withheldFromCloud && it.result.success && !it.result.effectNotApplied &&
                 it.result.verification==com.user.localagent.core.VerificationState.VERIFIED })
             observed
-        } else plan.requiredTools
+        } else if(publicPartial)plan.requiredTools else requiredForCompletion(plan,actual)
         nativePhoneCompletionProven(required.toList(),receipts,observations,publicPartial)
     }.getOrDefault(false)
 }
