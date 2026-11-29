@@ -121,6 +121,9 @@
 .workspace--single .message-label { display: none; }
 .workspace--single .messages { gap: 16px; }
 .workspace--single .message--continued { margin-top: 0; }
+.workspace--single .message-actions { margin: 4px 0 0 -8px; gap: 0; }
+.workspace--single .message-actions .icon-button { color: var(--color-text-faint); }
+.workspace--single .message-actions .icon-button svg { width: 18px; height: 18px; }
 .workspace--single .assistant-text { font-size: 15px; line-height: 1.6; }
 .workspace--single .assistant-text .rich-answer > * { margin-bottom: .85rem; }
 .workspace--single .assistant-text .rich-answer > :last-child { margin-bottom: 0; }

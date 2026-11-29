@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { MotionField } from './MotionField'
 import { Icon } from './Icon'
 import type { IconName } from './Icon'
@@ -102,11 +103,66 @@ function Welcome({ staff, guide, compact, situation, calendarGranted, hasDraft, 
   )
 }
 
-function AnswerMenu({ messageId, enabled, onCopy, onMessageMenu }: {
+/** How long a finger rests on a message before its actions open (the platform's usual long-press time). */
+const LONG_PRESS_MS = 500
+const LONG_PRESS_SLOP = 10
+
+/**
+ * Long-press (touch), right-click and the context-menu key all open the same message actions. Presses that start on
+ * a control or link inside the message keep their own behavior; a scroll or a lifted finger cancels the press.
+ */
+function useMessagePress(onPress: (() => void) | undefined) {
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const start = useRef<{ x: number; y: number } | null>(null)
+  const firedAt = useRef(0)
+  const cancel = useCallback(() => {
+    if (timer.current !== null) clearTimeout(timer.current)
+    timer.current = null
+    start.current = null
+  }, [])
+  useEffect(() => cancel, [cancel])
+  const ownTarget = (target: EventTarget | null) =>
+    !(target instanceof Element && target.closest('button, a, input, textarea, select, summary, label, [role="menu"]'))
+  if (!onPress) return {}
+  return {
+    onPointerDown(event: ReactPointerEvent) {
+      if (event.button > 0 || !ownTarget(event.target)) return
+      cancel()
+      start.current = { x: event.clientX ?? 0, y: event.clientY ?? 0 }
+      timer.current = setTimeout(() => {
+        timer.current = null
+        start.current = null
+        firedAt.current = Date.now()
+        window.getSelection?.()?.removeAllRanges()
+        onPress()
+      }, LONG_PRESS_MS)
+    },
+    onPointerMove(event: ReactPointerEvent) {
+      const from = start.current
+      if (from && Math.hypot((event.clientX ?? 0) - from.x, (event.clientY ?? 0) - from.y) > LONG_PRESS_SLOP) cancel()
+    },
+    onPointerUp: cancel,
+    onPointerCancel: cancel,
+    onPointerLeave: cancel,
+    onContextMenu(event: ReactMouseEvent) {
+      if (!ownTarget(event.target)) return
+      event.preventDefault()
+      cancel()
+      // A touch long-press can also raise contextmenu; the press already opened the actions.
+      if (Date.now() - firedAt.current < 800) return
+      onPress()
+    },
+  }
+}
+
+function AnswerMenu({ messageId, enabled, onCopy, onMessageMenu, openRequest = 0, onClosed }: {
   messageId: string
   enabled: boolean
   onCopy(messageId: string): void
   onMessageMenu(messageId: string): void
+  /** Each increase opens the menu (a long-press or right-click on the message). */
+  openRequest?: number
+  onClosed?(): void
 }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
@@ -116,7 +172,9 @@ function AnswerMenu({ messageId, enabled, onCopy, onMessageMenu }: {
   const close = useCallback((restore: boolean) => {
     setOpen(false)
     if (restore) trigger.current?.focus()
-  }, [])
+    onClosed?.()
+  }, [onClosed])
+  useEffect(() => { if (openRequest > 0 && enabled) setOpen(true) }, [openRequest, enabled])
   useLayoutEffect(() => { if (open) first.current?.focus() }, [open])
   useLayoutEffect(() => {
     if (!open) return
@@ -128,7 +186,7 @@ function AnswerMenu({ messageId, enabled, onCopy, onMessageMenu }: {
     <div className="answer-menu" ref={root} onKeyDown={event => { if (event.key === 'Escape' && open) { event.stopPropagation(); close(true) } }}>
       <button type="button" ref={trigger} className="icon-button icon-button--compact" disabled={!enabled}
         aria-label="답변 메뉴" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen(value => !value)}><Icon name="more" /></button>
+        onClick={() => { if (open) close(false); else setOpen(true) }}><Icon name="more" /></button>
       {open && <div className="answer-menu-list" role="menu" id={menuId} aria-label="답변 동작">
         <button type="button" role="menuitem" ref={first} onClick={() => { close(true); onCopy(messageId) }}>복사</button>
         <button type="button" role="menuitem" onClick={() => { close(true); onMessageMenu(messageId) }}>더 보기</button>
@@ -143,8 +201,10 @@ function dateLabel(message?: ConversationMessage) {
   return message?.sentAt === undefined ? null : conversationDate.format(message.sentAt)
 }
 
-function Message({ message, previous, previousHasCards, previews, enabled, onCopy, onFiles, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
+function Message({ message, previous, previousHasCards, previews, enabled, latest, onCopy, onFiles, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
   message: ConversationMessage
+  /** The newest answer keeps its small action row in view; every other message opens its actions on long-press. */
+  latest?: boolean
   statusActions?: RunStatusActions
   previous?: ConversationMessage
   previousHasCards: boolean
@@ -170,8 +230,16 @@ function Message({ message, previous, previousHasCards, previews, enabled, onCop
   const hasText = !!message.text.trim()
   const statusCard = statusCardFor(message)
   const statusAction = statusCard?.action ? statusActions?.[statusCard.action] : undefined
+  const hasActions = (assistant || user) && hasText
+  const [menuRequest, setMenuRequest] = useState(0)
+  const revealed = menuRequest > 0
+  const hideActions = useCallback(() => setMenuRequest(0), [])
+  const press = useMessagePress(!hasActions || !enabled ? undefined
+    : user ? () => onMessageMenu(message.id) : () => setMenuRequest(value => value + 1))
+  const actionsShown = assistant && (latest || speaking || revealed)
   return (
-    <article className={`message message--${message.role}${assistant && !startsGroup ? ' message--continued' : ''}`} aria-label={user ? '내 메시지' : assistant ? author + ' 답변' : '작업 기록'}>
+    <article className={`message message--${message.role}${assistant && !startsGroup ? ' message--continued' : ''}`} aria-label={user ? '내 메시지' : assistant ? author + ' 답변' : '작업 기록'}
+      {...press}>
       {startsGroup && <div className="message-label"><Character choice={character} size={24} decorative /> {author}</div>}
       {assistant ? <div className="assistant-text">
         {hasText && <RichAnswer text={message.text} onPrepareStay={onPrepareStay} photo={onStayPhoto ? { messageId: message.id, request: onStayPhoto } : undefined} />}
@@ -194,14 +262,15 @@ function Message({ message, previous, previousHasCards, previews, enabled, onCop
         </button>}
         {previews.map(preview => <ResultFigure key={preview.kind + preview.src} preview={preview} />)}
       </div> : <div className="message-text" dir="auto"><StickerText text={message.text} /></div>}
-      {(assistant || user) && !!message.text.trim() && (
-        <div className="message-actions">
+      {hasActions && (
+        <div className={`message-actions${actionsShown ? '' : ' message-actions--quiet'}`}>
           {assistant
             ? <>
                 {onSpeak && <button type="button" className="icon-button icon-button--compact"
                   aria-label={speaking ? '답변 읽기 중지' : '답변 읽어주기'}
                   onClick={() => onSpeak(message.id)}><Icon name={speaking ? 'stop' : 'speaker'} /></button>}
-                <AnswerMenu messageId={message.id} enabled={enabled} onCopy={onCopy} onMessageMenu={onMessageMenu} />
+                <AnswerMenu messageId={message.id} enabled={enabled} onCopy={onCopy} onMessageMenu={onMessageMenu}
+                  openRequest={menuRequest} onClosed={hideActions} />
               </>
             : <button type="button" className="icon-button icon-button--compact" disabled={!enabled}
               aria-label="메시지 메뉴" onClick={() => onMessageMenu(message.id)}><Icon name="more" /></button>}
@@ -269,6 +338,8 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const setHistoryOpen = onHistoryChange ?? setLocalHistoryOpen
   const mood = useCharacterMood(snapshot)
   const messages = snapshot?.ready ? snapshot.messages.filter(item => item.text.trim() || item.executionReport?.length || (item.role === 'assistant' && (item.receipt || item.resultCards?.length)) || statusCardFor(item)) : []
+  let latestAnswerId: string | undefined
+  for (const item of messages) if (item.role === 'assistant' && item.text.trim()) latestAnswerId = item.id
   const website = snapshot?.websiteCard
   const approval = snapshot?.ready ? snapshot.approvalCard : undefined
   const payment = snapshot?.ready ? snapshot.bookingPayment : undefined
@@ -407,7 +478,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
                       websiteAnchor === messages[index - 1].id || approvalAnchor === messages[index - 1].id ||
                       paymentAnchor === messages[index - 1].id))}
                     previews={snapshot?.resultPreviews?.filter(preview => preview.messageId === item.id) ?? []}
-                    speaking={snapshot?.spokenMessageId === item.id}
+                    speaking={snapshot?.spokenMessageId === item.id} latest={item.id === latestAnswerId}
                     onSpeak={enabled && !snapshot?.voiceTalk && !snapshot?.voicePrompt && !snapshot?.inlineLogin &&
                       !snapshot?.websiteCard?.inputHeight && !snapshot?.approvalCard && snapshot?.voiceDraftEpoch !== undefined &&
                       (!snapshot?.busy || snapshot?.spokenMessageId === item.id) ? onSpeak : undefined}
