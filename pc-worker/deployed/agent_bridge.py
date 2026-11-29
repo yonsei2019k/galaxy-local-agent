@@ -611,14 +611,18 @@ class AgentBridge:
         except (BridgeError, UnicodeError, ValueError):
             return False
 
-    def read_recovery_context(self, owner, session_id, capability, *, before_plan=False, settled_only=False):
+    def read_recovery_context(self, owner, session_id, capability, *, before_plan=False, settled_only=False,
+                              finish_public_gap=False):
         """Reconsider safe reads, or finish a planned browser observation without navigating again."""
         with self._lock:
             session, _ = self._session(owner, session_id)
             _require(self._role(session, capability) == "phone", "CAPABILITY_ROLE", 403)
             self._active(session)
             plan = session.plan
-            if not settled_only and before_plan and session.require_plan and session.profile == "phone-only" and plan is None and not session.calls:
+            if finish_public_gap and (session.profile != "phone-only" or plan is None
+                                      or not set(plan["requiredTools"]) <= PUBLIC_WEB_READS):
+                return None
+            if not finish_public_gap and not settled_only and before_plan and session.require_plan and session.profile == "phone-only" and plan is None and not session.calls:
                 return {"planAccepted": False, "acceptedTools": [], "failedReads": [], "observedReads": []}
             browser_tools = {BROWSER_OPEN, BROWSER_READ}
             if (session.require_plan and plan and plan["state"] == "ACCEPTED"
@@ -669,8 +673,23 @@ class AgentBridge:
                     failed.append(entry)
                 else:
                     return None
-            all_required_reads_verified = set(plan["requiredTools"]) <= verified_tools
+            all_required_reads_verified = required <= verified_tools
             out_of_calls = len(session.calls) >= session.max_calls or session.rejected_calls >= MAX_REJECTED_CALLS
+            if finish_public_gap:
+                remaining = [name for name in plan["requiredTools"] if name not in verified_tools]
+                if not observed or not remaining or out_of_calls or session.finalize_reads_only:
+                    return None
+                context = {"planAccepted": True, "acceptedTools": plan["requiredTools"],
+                           "completedReadTools": sorted(verified_tools), "remainingReads": remaining,
+                           "alternateTargetReads": [], "failedReads": failed,
+                           "observedReads": [], "observationsOmitted": False, "finishPublicGap": True}
+                for entry in reversed(observed):
+                    context["observedReads"].insert(0, entry)
+                    if len(canonical(context)) > 16384:
+                        context["observedReads"].pop(0)
+                context["observationsOmitted"] = len(context["observedReads"]) < len(observed)
+                session.read_recovery_tools = frozenset(remaining)
+                return copy.deepcopy(context)
             if (observed and (before_plan or settled_only)
                     and ((all_required_reads_verified and not failed) or
                          (out_of_calls and set(plan["requiredTools"]) <= reads))):

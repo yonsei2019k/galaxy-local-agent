@@ -252,7 +252,7 @@ class AgentProviderSupervisor:
             if self._supports_keyword(runner, "allowed_tools", variadic=False):
                 kwargs["allowed_tools"] = child.tool_names
             total_calls = total_ms = 0
-            for attempt in range(2):
+            for attempt in range(3):
                 started = time.monotonic()
                 try:
                     result = runner(config, bootstrap, request, **kwargs)
@@ -284,18 +284,29 @@ class AgentProviderSupervisor:
                     raise ProviderError("PROVIDER_FINAL_FORMAT")
                 total_calls += result.mcp_calls
                 total_ms += result.elapsed_ms
-                if attempt or not self._supports_keyword(runner, "read_recovery", variadic=False) or revoked():
+                if attempt == 2 or not self._supports_keyword(runner, "read_recovery", variadic=False) or revoked():
                     break
                 remaining = int(child.timeout_seconds - (time.monotonic() - child.started))
                 if remaining <= 0:
                     break
-                recovery = self.bridge.read_recovery_context(owner, sid, capability, before_plan=result.state != "reported_done")
+                if attempt == 1:
+                    previous = kwargs["read_recovery"]
+                    if (result.state not in {"reported_done", "partial"} or previous.get("finishPublicGap")
+                            or not previous.get("remainingReads")):
+                        break
+                    recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
+                else:
+                    recovery = self.bridge.read_recovery_context(owner, sid, capability,
+                                                                 before_plan=result.state != "reported_done")
+                    if recovery is None and result.state in {"reported_done", "partial"}:
+                        recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
                 if recovery is None:
                     break
                 kwargs.update(read_recovery=recovery, timeout=remaining)
                 if recovery.get("browserFollowup"):
                     self._progress(child, {"stage": "verifying", "calls": total_calls})
-                _event("RECONSIDER_READ", total_calls, total_ms)
+                event = "FINISH_PUBLIC_READ_GAP" if recovery.get("finishPublicGap") else "RECONSIDER_READ"
+                _event(event, total_calls, total_ms)
             with self.lock:
                 # Cancellation ACK and publication share this gate. Recheck the broker's
                 # exact current request too; a pre-lock check leaves a revocation race.

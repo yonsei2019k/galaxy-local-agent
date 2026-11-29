@@ -2986,7 +2986,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             resultState != "reported_done" -> "FINAL_PROVIDER_INCOMPLETE"
             else -> "FINAL_EVIDENCE_INCOMPLETE"
         }
+        val uncoveredPublicReads = accepted?.requiredTools.orEmpty().takeIf { required ->
+            links.isNotEmpty() && ExternalAgentContract.PUBLIC_WEB_READS.containsAll(required)
+        }.orEmpty() - actual.filter {
+            !it.withheldFromCloud && it.result.success && !it.result.effectNotApplied &&
+                it.result.verification==VerificationState.VERIFIED
+        }.map { it.proposal.tool }.toSet()
         FailureLog.cloudStop(context,failureCode,stopMetadata,resultState,elapsedMs)
+        if (uncoveredPublicReads.isNotEmpty()) {
+            FailureLog.record(context,"cloud_public_read",null,"MISSING_${uncoveredPublicReads.sorted().joinToString("_")}")
+        }
         FailureLog.taskStop(context,request.runId,"cloud_result",failureCode,null,observedOutcomes)
         val lastScreenAction=actual.lastOrNull { observation ->
             observation.proposal.tool==com.user.localagent.core.ScreenControlToolCatalog.ACTION
@@ -3006,6 +3015,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             null->if(actual.isNotEmpty()&&actual.all{it.withheldFromCloud && it.result.success})
                 "읽은 자료에 개인 정보가 섞여 답에 못 씀"
             else if(links.isEmpty())CloudAgentFinals.unfinishedNotice(actual)
+                else if(uncoveredPublicReads.isNotEmpty()) "추가 웹 조회 필요 · 읽은 자료는 저장"
                 else "찾은 자료까지만 남겨 둠"
         }
         if(browserProgress!=null && authorityPermitted())
