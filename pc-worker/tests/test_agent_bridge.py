@@ -706,6 +706,31 @@ class AgentBridgePlanTests(unittest.TestCase):
         self.assertEqual(403, self.propose("save_note", {"content": "outside accepted scope"})[1][0])
         self.assertEqual(202, self.propose("read_note", note | {"content": "other target"})[1][0])
 
+    def test_public_completion_gap_fences_remaining_read_even_with_large_observation(self):
+        self.grant["phoneTools"] = [note_tool() | {"name": name}
+                                    for name in ("read_webpage", "search_web", "search_shopping")]
+        self.grant["parentRunId"] = self.owner = uid()
+        self._register()
+        self.accept(self.plan(["read_webpage", "search_web"]))
+        page, _ = self.propose("read_webpage", {"content": "first"})
+        _, receipt = self.claim(page)
+        self.post_result(page, receipt, verified() | {"content": "x" * 19000})
+
+        context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
+        self.assertTrue(context["finishPublicGap"])
+        self.assertTrue(context["observationsOmitted"])
+        self.assertEqual(["read_webpage"], context["completedReadTools"])
+        self.assertEqual(["search_web"], context["remainingReads"])
+        self.assertEqual([], context["alternateTargetReads"])
+        self.assertEqual(403, self.propose("read_webpage", {"content": "another"})[1][0])
+        self.assertEqual(403, self.propose("search_shopping", {"content": "other"})[1][0])
+        pending, (status, _) = self.propose("search_web", {"content": "missing lookup"})
+        self.assertEqual(202, status)
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
+        _, receipt = self.claim(pending)
+        self.post_result(pending, receipt)
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
+
     def test_read_recovery_keeps_failed_lookup_retryable(self):
         self.accept()
         first, _ = self.propose()

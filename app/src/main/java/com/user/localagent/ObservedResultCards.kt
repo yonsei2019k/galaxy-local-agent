@@ -17,9 +17,11 @@ internal object ObservedResultCards {
         "calendar", "free_time", "contacts", "clock", "web", "shopping", "youtube", "reminders", "note", "storage",
     )
 
-    fun collect(outcomes: List<ObservedToolOutcome>): JsonArray {
+    fun collect(outcomes: List<ObservedToolOutcome>, includeClock: Boolean = false): JsonArray {
         var chars = 0
-        val cards = outcomes.asReversed().asSequence().mapNotNull(::project).distinctBy { it["kind"] }
+        val cards = outcomes.asReversed().asSequence()
+            .filter { includeClock || it.call.name != "get_current_datetime" }
+            .mapNotNull(::project).distinctBy { it["kind"] }
             .filter { card ->
                 val size = card.toString().length
                 (chars + size <= MAX_CARD_CHARS).also { fits -> if (fits) chars += size }
@@ -27,12 +29,15 @@ internal object ObservedResultCards {
         return JsonArray(cards.asReversed())
     }
 
-    fun read(context: JsonObject): JsonArray? = (context[KEY] as? JsonArray)?.takeIf {
-        it.size in 1..6 && it.all { card ->
-            card is JsonObject && card.string("kind") in kinds &&
-                ((card["rows"] as? JsonArray)?.size ?: 0) in 1..MAX_ROWS
-        }
-    }
+    fun read(context: JsonObject, includeClock: Boolean = true): JsonArray? =
+        (context[KEY] as? JsonArray)?.takeIf { cards ->
+            cards.size in 1..6 && cards.all { card ->
+                card is JsonObject && card.string("kind") in kinds &&
+                    ((card["rows"] as? JsonArray)?.size ?: 0) in 1..MAX_ROWS
+            }
+        }?.let { cards ->
+            if (includeClock) cards else JsonArray(cards.filter { it.jsonObject.string("kind") != "clock" })
+        }?.takeIf { it.isNotEmpty() }
 
     private fun project(observed: ObservedToolOutcome): JsonObject? {
         val (call, result) = observed
@@ -43,7 +48,7 @@ internal object ObservedResultCards {
             when (call.name) {
                 "get_current_datetime" -> {
                     val date = ZonedDateTime.parse(body)
-                    card("clock", listOf(row(date.format(DateTimeFormatter.ISO_LOCAL_TIME),
+                    card("clock", listOf(row(date.withNano(0).format(DateTimeFormatter.ISO_LOCAL_TIME),
                         date.toLocalDate().toString() + " · " + date.zone.id)))
                 }
                 "search_contacts" -> contacts(body)

@@ -27,11 +27,15 @@ export function ObservedResults({ card }: { card: ObservedResultCard }) {
       {row.group && row.group !== card.rows[index - 1]?.group && <span className="observed-date">{row.group}</span>}
       <strong dir="auto">{row.title}</strong>
       {row.detail && <span className="observed-detail" dir="auto">{row.detail}</span>}
-      {row.excerpt && <p className="observed-excerpt" dir="auto">{row.excerpt}</p>}
+      {row.excerpt && card.kind !== 'web' && <p className="observed-excerpt" dir="auto">{row.excerpt}</p>}
       {row.link && <a className="observed-link" href={row.link} rel="noreferrer noopener" referrerPolicy="no-referrer">
         원본 열기
       </a>}
+      {row.excerpt && card.kind === 'web' && <details className="observed-source">
+          <summary>본문 발췌 보기</summary>
+          <p className="observed-excerpt" dir="auto">{row.excerpt}</p>
+        </details>}
     </li>)}</ul>
-    {card.partial && <p className="observed-detail">일부 결과</p>}
+    {card.partial && <p className="observed-detail">{card.kind === 'web' ? '자료 일부 표시' : '일부 결과'}</p>}
   </section>
 }

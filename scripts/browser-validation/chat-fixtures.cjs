@@ -141,7 +141,7 @@ const observedRows = {
   free_time: { title: '14:00 ~ 15:00', group: '2026-11-28' },
   contacts: { title: '예시 연락처', detail: '번호 끝 5678' },
   clock: { title: '14:05:30', detail: '2026-11-28 · 서울 시간' },
-  web: { title: '공개 문서 예시', detail: 'example.com', link: 'https://example.com/document' },
+  web: { title: '공개 문서 예시', detail: 'example.com', excerpt: 'Excerpt from the original public source.', link: 'https://example.com/document' },
   shopping: { title: '예시 상품', detail: '12000 KRW · example.com', link: 'https://example.com/shop' },
   youtube: { title: '영상 예시', detail: '예시 채널' },
   reminders: { title: '우산 챙기기', detail: '2026-11-28 09:00' },

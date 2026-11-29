@@ -2994,7 +2994,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             resultState != "reported_done" -> "FINAL_PROVIDER_INCOMPLETE"
             else -> "FINAL_EVIDENCE_INCOMPLETE"
         }
+        val uncoveredPublicReads = accepted?.requiredTools.orEmpty().takeIf { required ->
+            links.isNotEmpty() && ExternalAgentContract.PUBLIC_WEB_READS.containsAll(required)
+        }.orEmpty() - actual.filter {
+            !it.withheldFromCloud && it.result.success && !it.result.effectNotApplied &&
+                it.result.verification==VerificationState.VERIFIED
+        }.map { it.proposal.tool }.toSet()
         FailureLog.cloudStop(context,failureCode,stopMetadata,resultState,elapsedMs)
+        if (uncoveredPublicReads.isNotEmpty()) {
+            FailureLog.record(context,"cloud_public_read",null,"MISSING_${uncoveredPublicReads.sorted().joinToString("_")}")
+        }
         FailureLog.taskStop(context,request.runId,"cloud_result",failureCode,null,observedOutcomes)
         val lastScreenAction=actual.lastOrNull { observation ->
             observation.proposal.tool==com.user.localagent.core.ScreenControlToolCatalog.ACTION
@@ -3014,6 +3023,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             null->if(actual.isNotEmpty()&&actual.all{it.withheldFromCloud && it.result.success})
                 "읽은 자료에 개인 정보가 섞여 답에 못 씀"
             else if(links.isEmpty())CloudAgentFinals.unfinishedNotice(actual)
+                else if(uncoveredPublicReads.isNotEmpty()) "추가 웹 조회 필요 · 읽은 자료는 저장"
                 else "찾은 자료까지만 남겨 둠"
         }
         if(browserProgress!=null && authorityPermitted())
@@ -4297,7 +4307,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     /** A repeated-action stop is not a finished task: keep it paused with a reason the owner and logs can see. */
     private suspend fun pauseForHarness(request:QueuedChatRequest,reason:String,code:String){
         val required=requestSemanticPlan?.requiredTools.orEmpty()
-        if(com.user.localagent.core.ActionCompletionReport.manages(required,observedOutcomes))publishReceipts(required)
+        if(com.user.localagent.core.ActionCompletionReport.manages(required,observedOutcomes))publishReceipts(required,finished=false)
         hostNotice(request,"같은 동작이 되풀이돼 멈춤 · 아직 안 끝남")
         persistStepEvidence()
         app.repository.chat.updateRun(request.runId,"paused",errorCode=code)
@@ -4318,7 +4328,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val managed=com.user.localagent.core.ActionCompletionReport.manages(required,observedOutcomes)
         val final=if(managed)"" else if(blockedReason==null)raw else ""
         if(written.messageId!=null)lines.value+=ChatLine(written.messageId,"assistant",written.text)
-        else if(managed)publishReceipts(required,raw.takeIf {blockedReason==null})
+        else if(managed)publishReceipts(required,raw.takeIf {blockedReason==null},finished=blockedReason==null)
         else if(final.isNotBlank())answer(final)
         if(blockedReason!=null)hostNotice(request,blockedReason) else if(!managed&&final.isBlank()&&written.messageId==null)hostNotice(request,"빈 답을 받음")
         if(blockedReason!=null){FailureLog.taskStop(context,request.runId,"result_verification","execution_not_verified",null,observedOutcomes);persistStepEvidence();app.repository.chat.updateRun(request.runId,"paused",errorCode="execution_not_verified")}
@@ -4353,22 +4363,25 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
      * the no-false-success check against the proven state ([finished] and every required step verified).
      */
     private suspend fun publishReceipts(required:Set<String>,modelText:String?=null,finished:Boolean=true){
-        val cards = ObservedResultCards.collect(observedOutcomes)
+        val includeClock = finished && required == setOf(ScheduledReadPolicy.CLOCK_TOOL)
+        val cards = ObservedResultCards.collect(observedOutcomes, includeClock)
         val replacePlain = mapOf("get_current_datetime" to "clock", "search_contacts" to "contacts").filter { (tool, kind) ->
             observedOutcomes.count { it.call.name == tool } == 1 &&
                 cards.any { (it as? JsonObject)?.get("kind") == JsonPrimitive(kind) }
         }.keys
-        val report=com.user.localagent.core.ActionCompletionReport.compose(required,observedOutcomes,replacePlain)
+        val report=com.user.localagent.core.ActionCompletionReport.compose(required,observedOutcomes,replacePlain,includeClock)
         val request=activeRequest
         val stored=request?.let {
             runCatching {app.repository.chat.beginAssistant(it.runId)}.onFailure {failure->if(failure is CancellationException)throw failure}
             app.repository.chat.run(it.runId)?.contextJson?.let {json->runCatching {Json.parseToJsonElement(json).jsonObject}.getOrNull()}
         }
         if(request==null||stored==null){
-            answer(com.user.localagent.core.ActionCompletionReport.render(required,observedOutcomes))
+            answer(com.user.localagent.core.ActionCompletionReport.render(required,observedOutcomes,includeClock=includeClock))
             return
         }
-        val withCards = if(cards.isEmpty()) stored else JsonObject(stored + (ObservedResultCards.KEY to cards))
+        val visibleCards = cards.takeIf { it.isNotEmpty() } ?: ObservedResultCards.read(stored, includeClock)
+        val withCards = if (visibleCards == null) JsonObject(stored - ObservedResultCards.KEY)
+            else JsonObject(stored + (ObservedResultCards.KEY to visibleCards))
         app.repository.chat.updateRunContext(request.runId,ActionReceiptCard.write(withCards,report).toString())
         report.text.takeIf {it.isNotBlank()}?.let {answer(it)}
         ModelStatusText.choose(modelText,completed=finished&&report.complete)?.let {answer(it)}

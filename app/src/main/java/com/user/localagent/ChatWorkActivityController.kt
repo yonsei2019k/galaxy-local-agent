@@ -198,7 +198,7 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
             executionReport=report,reportGroup=reportGroup,
             executionReportEndsWithStatus=report.isNotEmpty()&&report.last()==ChatExecutionReport.state(run.status,run.errorCode,context),
             receipt=ActionReceiptCard.read(context),
-            resultCards=ObservedResultCards.read(context),
+            resultCards=ObservedResultCards.read(context, includeClock = !waitingForReply),
             progress=context["hostRunProgressV1"] as? JsonObject,
             runStatus=RunStatusLabels.card(displayStatus,run.errorCode,context).json(),
             canOpenOwnerLogin=run.status=="paused" && (run.errorCode=="waiting_goal_condition"||run.errorCode in BrowserAuthContinuation.reopenablePauses) &&

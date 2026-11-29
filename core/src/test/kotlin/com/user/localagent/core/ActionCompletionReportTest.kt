@@ -68,6 +68,15 @@ class ActionCompletionReportTest {
         assertFalse(missing.contains("기기에서 조회한 시각:"))
         assertTrue(missing.contains("부탁한 일이 다 끝났는지는 아직 모름"))
     }
+    @Test fun planningClockCanBeHiddenWithoutChangingVerification() {
+        val tool = ScheduledReadPolicy.CLOCK_TOOL
+        val clock = observed(tool, VerificationState.VERIFIED, body = "2026-11-29T19:05:15+09:00[Asia/Seoul]")
+        val report = ActionCompletionReport.compose(setOf(tool), listOf(clock), includeClock = false)
+        assertEquals("", report.text)
+        assertTrue(report.receipts.isEmpty())
+        assertTrue(report.complete)
+    }
+
     @Test fun intentReceiptCannotClaimScreenOrSendCompletion(){
         val report=ActionCompletionReport.compose(setOf("prepare_sms"),listOf(observed("prepare_sms",VerificationState.PREPARED,args=buildJsonObject{put("phoneNumber","00000000002");put("message","안내")})))
         val card=report.receipts.single()
