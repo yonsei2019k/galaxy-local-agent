@@ -216,12 +216,14 @@
 }
 .workspace--single .run-status-action:hover { background: var(--color-ink-hover); }
 .workspace--single .receipt-card .execution-report-face { grid-row: 1 / span 9; }
-.workspace--single .receipt-item + .receipt-item { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--color-soft-strong); }
-.workspace--single .receipt-item > strong { display: block; font-size: 15px; font-weight: var(--fw-heavy); color: var(--color-ink); line-height: 1.4; }
-.workspace--single .receipt-card dl { margin: 6px 0 0; display: grid; gap: 4px; }
-.workspace--single .receipt-field { display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr); gap: 8px; }
-.workspace--single .receipt-field dt { color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold); }
-.workspace--single .receipt-field dd { margin: 0; color: var(--color-ink); white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Sections are split by space, not lines. Labels sit in one 72px column so every value starts at the same edge. */
+.workspace--single .receipt-item + .receipt-item { margin-top: 16px; }
+.workspace--single .receipt-item > strong { display: block; font-size: 15px; font-weight: var(--fw-bold); color: var(--color-ink); line-height: 1.35; }
+.workspace--single .receipt-card dl { margin: 8px 0 0; display: grid; gap: 6px; }
+.workspace--single .receipt-field { display: grid; grid-template-columns: 72px minmax(0, 1fr); column-gap: 10px; align-items: baseline; }
+.workspace--single .receipt-field dt { color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold); line-height: 1.45; overflow-wrap: anywhere; word-break: keep-all; }
+.workspace--single .receipt-field dd { margin: 0; color: var(--color-ink); font-size: 14px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; word-break: keep-all; }
+.workspace--single .receipt-incomplete { margin-top: 12px; }
 .workspace--single .receipt-link { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: var(--fw-bold); color: var(--color-ink); }
 
 /* Approval slot and reply choices in the same tone. */
