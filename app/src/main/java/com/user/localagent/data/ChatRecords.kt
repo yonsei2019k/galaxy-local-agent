@@ -111,7 +111,7 @@ class ChatConverters {
     @Query("SELECT * FROM chat_runs WHERE threadId=:threadId ORDER BY createdAt,id") suspend fun runsForThread(threadId:String):List<ChatRunRecord>
     @Query("SELECT * FROM chat_runs WHERE threadId=:threadId AND branchId=:branchId AND (id NOT LIKE 'scheduled-read-%' OR userMessageId IS NOT NULL) ORDER BY createdAt DESC,id DESC LIMIT 1")
     suspend fun latestBranchRun(threadId:String,branchId:String):ChatRunRecord?
-    @Query("SELECT * FROM chat_runs WHERE status='scheduled' AND id LIKE 'scheduled-read-%' ORDER BY createdAt,id") suspend fun scheduledReads():List<ChatRunRecord>
+    @Query("SELECT * FROM chat_runs WHERE status IN ('scheduled','queued') AND id LIKE 'scheduled-read-%' ORDER BY createdAt,id") suspend fun scheduledReads():List<ChatRunRecord>
     @Query("SELECT * FROM chat_runs WHERE id=:id") fun observeRun(id:String):Flow<ChatRunRecord?>
     @Query("SELECT COUNT(*) FROM chat_runs WHERE id IN (:ids) AND threadId=:threadId AND projectId IS :projectId")
     suspend fun countScopedRuns(ids:List<String>,threadId:String,projectId:String?):Int
@@ -626,8 +626,15 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             record
         }
 
-    internal suspend fun pendingScheduledReads(): List<Pair<String, ScheduledReadRequest>> = dao.scheduledReads().mapNotNull {
-        runCatching { it.id to Json.decodeFromString<ScheduledReadRequest>(it.contextJson) }.getOrNull()
+    internal suspend fun pendingScheduledReadWakeups(): List<Pair<String, Long>> = dao.scheduledReads().mapNotNull { row ->
+        if (!ScheduledReadPolicy.isId(row.id)) return@mapNotNull null
+        runCatching {
+            if (row.status == "queued") {
+                val request = com.user.localagent.QueuedChatRequest.fromJson(row.contextJson)
+                check(request.runId == row.id && request.scheduledReadTool in ScheduledReadPolicy.localReads)
+                row.id to 0L
+            } else row.id to Json.decodeFromString<ScheduledReadRequest>(row.contextJson).atEpochMillis
+        }.getOrNull()
     }
 
     /** The same encrypted run row changes from dormant to queued exactly once, in the message transaction. */

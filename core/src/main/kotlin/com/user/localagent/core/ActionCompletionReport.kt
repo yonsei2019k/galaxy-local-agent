@@ -106,6 +106,11 @@ object ActionCompletionReport {
                 }
             }else if(result.verification==VerificationState.PREPARED){
                 when(call.name){
+                    ScheduledReadToolCatalog.CREATE -> {
+                        val report=renderScheduledRead(call,result)
+                        if(report==null)receipt(ReceiptStatus.UNVERIFIED) else section().append(report)
+                        observationIncomplete=true
+                    }
                     "prepare_sms"->receipt(ReceiptStatus.PREPARED,"받는 번호" to value("phoneNumber"),"문자 내용" to value("message"))
                     "prepare_email"->receipt(ReceiptStatus.PREPARED,"받는 주소" to value("to"),"제목" to value("subject"),"본문" to value("body"))
                     "prepare_calendar_event"->receipt(ReceiptStatus.PREPARED,"일정" to value("title"),
@@ -326,6 +331,8 @@ object ActionCompletionReport {
         if (result.id != call.id || receipt.flag("runResultVerified") != false) return null
         val status = receipt.text("status")
         if (call.name == ScheduledReadToolCatalog.CREATE) {
+            if (result.verification == VerificationState.PREPARED)
+                return if (status == ScheduledReadPolicy.SCHEDULED) "${ScheduledReadPolicy.REGISTRATION_PENDING_LABEL}\n예약 번호 $id" else null
             return when (status) {
                 ScheduledReadPolicy.SCHEDULED ->
                     "조회 예약 넣음 · 결과는 원래 대화에\n예약 번호 $id"

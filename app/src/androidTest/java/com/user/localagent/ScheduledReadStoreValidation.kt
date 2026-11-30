@@ -3,6 +3,8 @@ package com.user.localagent
 import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
+import androidx.work.await
 import com.user.localagent.core.ScheduledReadPolicy
 import com.user.localagent.data.ChatStore
 import com.user.localagent.data.LocalDatabase
@@ -10,9 +12,12 @@ import com.user.localagent.data.LocalRepository
 import com.user.localagent.data.ProjectSettings
 import java.security.SecureRandom
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.*
 import org.junit.Test
@@ -20,6 +25,43 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScheduledReadStoreValidation {
+    @Test fun rearmingMissingAndroidWorkKeepsOnePendingOccurrence() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = (context.applicationContext as LocalAgentApplication).container
+        val chat = app.repository.chat
+        val system = WorkManager.getInstance(context)
+        val project = chat.createProject("QA schedule recovery ${UUID.randomUUID()}",
+            ProjectSettings(memoryMode = "off", useOwnerMemory = false, learnOwnerFacts = false))
+        val room = chat.createThread(project.id, "QA schedule recovery")
+        val registration = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+        var id: String? = null
+        try {
+            val due = System.currentTimeMillis() + 120_000
+            val row = chat.scheduleRead(registration.id, "Synthetic clock", "Read device clock once", due,
+                ScheduledReadPolicy.CLOCK_TOOL, clockReceiptOnly = true)
+            id = row.id
+            fun pending() = system.getWorkInfosForUniqueWork(row.id).get(5, TimeUnit.SECONDS)
+                .filterNot { it.state.isFinished }
+
+            assertTrue(pending().isEmpty())
+            app.scheduledReads.restore()
+            val armed = pending().single()
+            app.scheduledReads.restore()
+            assertEquals(armed.id, pending().single().id)
+            assertEquals(row, chat.run(row.id))
+        } finally {
+            withContext(NonCancellable) {
+                id?.let { schedule ->
+                    chat.cancelScheduledRead(registration.id, schedule)
+                    system.cancelUniqueWork(schedule).await()
+                }
+                chat.updateRun(registration.id, "completed")
+                chat.deleteProject(project.id)
+                check(chat.thread(room.id) == null && chat.project(project.id) == null)
+            }
+        }
+    }
+
     @Test fun sameOccurrenceStartsOnceAndOnlyItsRoomCanStopIt() = runBlocking(Dispatchers.IO) {
         isolated { chat ->
             val owner = chat.createThread(title="Scheduled fixture A")
@@ -30,13 +72,16 @@ class ScheduledReadStoreValidation {
             suspend fun register()=chat.scheduleRead(original.id,"Fixture","Original request",due,"search_notes")
             val scheduled = register()
             assertEquals(scheduled.id,register().id)
+            assertEquals(listOf(scheduled.id to due),chat.pendingScheduledReadWakeups())
             assertEquals(ScheduledReadPolicy.SCHEDULED,chat.promoteScheduledRead(scheduled.id,due-1)?.status)
             assertTrue(runCatching { chat.cancelScheduledRead(outside.id,scheduled.id) }.isFailure)
             val queued = checkNotNull(chat.promoteScheduledRead(scheduled.id,due))
             assertEquals("queued",queued.status)
+            assertEquals(listOf(scheduled.id to 0L),chat.pendingScheduledReadWakeups())
             assertEquals(queued.userMessageId,chat.promoteScheduledRead(scheduled.id,due)?.userMessageId)
             assertEquals("Original request",QueuedChatRequest.fromJson(queued.contextJson).text)
             chat.startRun(queued.id)
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
             assertEquals(ScheduledReadPolicy.STOP_REQUESTED,chat.cancelScheduledRead(original.id,queued.id).errorCode)
             assertTrue(runCatching { chat.verifyScheduledRead(queued.id,owner.id) }.isFailure)
             chat.recoverInterruptedRuns()
@@ -57,6 +102,7 @@ class ScheduledReadStoreValidation {
             assertEquals("scheduled_scope_changed",chat.promoteScheduledRead(revoked.id,due)?.errorCode)
             assertEquals("cancelled",chat.promoteScheduledRead(cancelled.id,due)?.status)
             assertTrue(chat.queuedRuns().isEmpty())
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
         }
     }
 
