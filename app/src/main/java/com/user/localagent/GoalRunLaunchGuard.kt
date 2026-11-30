@@ -257,8 +257,9 @@ internal fun goalSegmentDecision(parent:ChatRunRecord,goal:GoalDefinition,scopeK
     if(ledger.any {goalUncertainFailure(it.step)})return pause(GoalAutopilotPauseReason.FAILED_STEP)
     if(ledger.any {PreparedHandoff.pendingEffect(it.step)})return pause(GoalAutopilotPauseReason.OWNER_HANDOFF)
     val transient=goalTransientFailure(parent)
-    val retryableWithoutEffect=transient && goalSafeExtendedRetry(parent,request)
-    if(transient&&!retryableWithoutEffect&&segment.transientRetries>=GoalSegmentBinding.MAX_TRANSIENT_RETRIES)return pause(GoalAutopilotPauseReason.TRANSIENT_FAILURE)
+    val repeatedRead=transient && parent.errorCode in readOnlyReplanCodes
+    val retryableWithoutEffect=transient && !repeatedRead && goalSafeExtendedRetry(parent,request)
+    if(transient&&!repeatedRead&&!retryableWithoutEffect&&segment.transientRetries>=GoalSegmentBinding.MAX_TRANSIENT_RETRIES)return pause(GoalAutopilotPauseReason.TRANSIENT_FAILURE)
     if(!transient&&!goalMayResumeFrom(parent)&&parent.status!="paused")return pause(GoalAutopilotPauseReason.STOPPED)
     var completedMedia=false
     var resumedArtifactAuth=false
@@ -340,12 +341,32 @@ private val readOnlyReplanCodes=setOf("reasoning_budget_exhausted","partial_veri
 private val transientPauseCodes=setOf(GOAL_BROWSER_READ_RETRY,WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_busy","planning_pc_unavailable","tool_call_truncated")
 internal fun goalTransientFailure(parent:ChatRunRecord):Boolean {
     val code=parent.errorCode?:return false
+    if(code==CloudStartupFailure.REGISTER_OFFLINE||code==CloudStartupFailure.LEGACY_REGISTER_UNAVAILABLE)
+        return runCatching {
+            val request=QueuedChatRequest.fromJson(parent.contextJson)
+            val segment=request.goalSegment?:return false
+            val context=Json.parseToJsonElement(parent.contextJson).jsonObject
+            val journal=context["sharedEngineState"] as? JsonObject?:return false
+            parent.status in setOf("paused","failed") && request.allowExternalAgent && request.externalAgentRevision!=null &&
+                request.capturedPcRevision!=null && com.user.localagent.externalagent.ExternalAgentSettings.isCloud(request.modelId) &&
+                request.previousSteps.isEmpty() && "externalAgentPlan" !in context && journal["calls"]==JsonArray(emptyList()) &&
+                !goalRunEffectsUnresolved(parent,segment.scopeKey)
+        }.getOrDefault(false)
     if(code=="partial_recoverable_provider"||code in retryableCloudProviderStops||code.matches(cloudConnectionFailure)) {
         val request=runCatching {QueuedChatRequest.fromJson(parent.contextJson)}.getOrNull()?:return false
         val segment=request.goalSegment?:return false
         return parent.status in setOf("paused","failed")&&!goalRunEffectsUnresolved(parent,segment.scopeKey)
     }
-    if(code==WebsiteExecutionPolicy.RECONNECT_CODE||code==GOAL_BROWSER_READ_RETRY||code in readOnlyReplanCodes)
+    if(code in readOnlyReplanCodes)return runCatching {
+        val request=QueuedChatRequest.fromJson(parent.contextJson)
+        val segment=request.goalSegment?:return false
+        val fresh=request.previousSteps.drop(request.goalReadbackSeedCount)
+        // After two unproductive attempts, give the model the checkpoint and a chance to try a different source.
+        parent.status=="paused" && segment.noProgressSegments>=GoalSegmentBinding.MAX_NO_PROGRESS-2 && request.continuation==null &&
+            fresh.isNotEmpty() && fresh.all {ToolReadPolicy.isReadOnly(it.tool) && it.evidence.state==VerificationState.VERIFIED} &&
+            request.goal?.let { !hasNewGoalProgress(request,it) }==true
+    }.getOrDefault(false)
+    if(code==WebsiteExecutionPolicy.RECONNECT_CODE||code==GOAL_BROWSER_READ_RETRY)
         return runCatching {goalSafeExtendedRetry(parent,QueuedChatRequest.fromJson(parent.contextJson))}.getOrDefault(false)
     return when(parent.status) {
         "failed"->code in transientFailureCodes||code.matches(Regex("PC_BRIDGE_TIMEOUT_[A-Z_]{1,64}"))
@@ -361,14 +382,10 @@ internal fun goalTransientRetryDelayMs(attempt:Int):Long = when(attempt) {
 
 /** Repeated waits need a host-proven preflight failure or a planning failure before any tool dispatch. */
 private fun goalSafeExtendedRetry(parent:ChatRunRecord,request:QueuedChatRequest):Boolean {
+    // Only the new, pre-send health check distinguishes an outage from a rejected registration.
+    if(parent.errorCode==CloudStartupFailure.REGISTER_OFFLINE)return true // goalTransientFailure verified the empty journal
     if(parent.status!="paused")return false
     val fresh=request.previousSteps.drop(request.goalReadbackSeedCount)
-    if(parent.errorCode in readOnlyReplanCodes) {
-        val segment=request.goalSegment?:return false
-        return segment.noProgressSegments>=GoalSegmentBinding.MAX_NO_PROGRESS-1 && request.continuation==null &&
-            fresh.isNotEmpty() && fresh.all {ToolReadPolicy.isReadOnly(it.tool) && it.evidence.state==VerificationState.VERIFIED} &&
-            request.goal?.let { !hasNewGoalProgress(request,it) }==true
-    }
     if(parent.errorCode in setOf("planning_pc_busy","planning_pc_unavailable","tool_call_truncated")||
         parent.errorCode?.matches(planningTimeoutCode)==true)return fresh.isEmpty()
     val last=fresh.lastOrNull()?:return false

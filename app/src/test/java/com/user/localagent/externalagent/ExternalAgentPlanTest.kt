@@ -70,6 +70,29 @@ class ExternalAgentPlanTest {
         assertEquals(1,plans);assertEquals(1,b.acknowledgements);assertEquals(0,effects)
         b.offerCall("get_current_datetime");controller.pumpOnce();assertEquals(1,effects)
     }
+    @Test fun slowPlanSaveRetriesBeforeAcknowledgingAndOuterCancellationStillCancels()=runBlocking {
+        for(mode in listOf("recover","timeout","cancel")){
+            val c=capture();val b=Broker(c);var saves=0
+            val controller=ExternalAgentController(c,b,{live(c)},{error("no tool before plan")},{},
+                checkpointTimeoutMs=30,onPlan={
+                    saves++
+                    if(mode=="cancel")throw kotlinx.coroutines.CancellationException("owner")
+                    if(saves==1 || mode=="timeout")kotlinx.coroutines.awaitCancellation()
+                    b.persisted=true
+                    true
+                })
+            controller.start();b.offer(plan(c))
+            val outcome=runCatching {controller.pumpOnce()}
+            when(mode){
+                "recover"->assertEquals(ExternalAgentController.Pump.PLAN_ACCEPTED,outcome.getOrThrow())
+                "timeout"->assertTrue((outcome.exceptionOrNull() as PhoneCheckpointTimeout).savingPlan)
+                else->assertTrue(outcome.exceptionOrNull() is kotlinx.coroutines.CancellationException)
+            }
+            assertEquals(if(mode=="cancel")1 else 2,saves)
+            assertEquals(if(mode=="recover")1 else 0,b.acknowledgements)
+            assertEquals(0,b.claims)
+        }
+    }
     @Test fun planAckLossDoesNotRepeatTheHostSelectionAndCannotWidenTheCapturedOrSelectedTools()=runBlocking {
         for(committed in listOf(false,true)){
             val c=capture();val b=Broker(c);var plans=0;var effects=0

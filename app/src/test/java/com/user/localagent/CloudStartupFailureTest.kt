@@ -33,6 +33,20 @@ class CloudStartupFailureTest {
         assertFalse(failure.message.orEmpty().contains("private diagnostic"))
     }
 
+    @Test fun onlyNetworkLossBeforeRegistrationCarriesTheOfflineRetryCode() {
+        val offline=com.user.localagent.compute.PcRegistrationOffline()
+        assertTrue(com.user.localagent.compute.registrationConnectionFailure(java.net.ConnectException()))
+        assertTrue(com.user.localagent.compute.registrationConnectionFailure(java.net.NoRouteToHostException()))
+        assertTrue(com.user.localagent.compute.registrationConnectionFailure(SocketTimeoutException()))
+        assertFalse(com.user.localagent.compute.registrationConnectionFailure(javax.net.ssl.SSLHandshakeException("pin")))
+        assertFalse(com.user.localagent.compute.registrationConnectionFailure(SecurityException("network permission")))
+        assertFalse(com.user.localagent.compute.registrationConnectionFailure(com.user.localagent.compute.PcUnavailable()))
+        assertEquals(CloudStartupFailure.REGISTER_OFFLINE,CloudStartupFailure(CloudStartupStage.REGISTER,offline).code)
+        assertNotEquals(CloudStartupFailure.REGISTER_OFFLINE,CloudStartupFailure(CloudStartupStage.LAUNCH,offline).code)
+        assertNotEquals(CloudStartupFailure.REGISTER_OFFLINE,CloudStartupFailure(CloudStartupStage.REGISTER,
+            com.user.localagent.externalagent.PcAgentBridgeRejected("PC_BRIDGE_HTTP_401")).code)
+    }
+
     @Test fun checkpointCleanupCannotHideTheFirstFailure() {
         val primary=CloudStartupFailure(CloudStartupStage.LAUNCH,IllegalStateException())
         val cleanup=IllegalStateException("checkpoint persistence failed")

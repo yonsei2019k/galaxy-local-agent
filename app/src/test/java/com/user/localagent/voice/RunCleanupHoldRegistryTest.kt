@@ -4,6 +4,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RunCleanupHoldRegistryTest {
+    @Test fun expiredCleanupDeadlineNeverRevokesAnActiveOrQueuedRun() {
+        var now=0L
+        val holds=RunCleanupHoldRegistry {now}
+        checkNotNull(holds.acquire("parent",RunCleanupHoldRegistry.MAX_HOLD_MILLIS))
+        assertFalse(holds.shouldReleaseTracking("parent","completed",0L))
+        now=31*60_000L
+        for(status in listOf("queued","running","waiting_approval"))
+            assertFalse(holds.shouldReleaseTracking("parent",status,now))
+        assertTrue(holds.shouldReleaseTracking("parent","completed",now))
+        assertFalse(holds.shouldReleaseTracking("missing",null,55_000L))
+        assertTrue(holds.shouldReleaseTracking("missing",null,now))
+    }
     @Test fun terminalParentStaysHeldUntilChildHandoffClosesLease() {
         var now=100L
         val holds=RunCleanupHoldRegistry {now}

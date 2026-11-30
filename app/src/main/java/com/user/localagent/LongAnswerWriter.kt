@@ -189,7 +189,8 @@ internal class LongAnswerWriter(private val app:AppContainer,private val request
 
     private suspend fun saveCheckpoint(snapshot: ContinuationSnapshot, summary: GenerationSummary?): Boolean {
         val payload = writerCheckpoint(request, snapshot, summary) ?: return false
-        chat.updateRunContext(request.runId, payload)
+        if(request.scheduledReadTool!=null)chat.checkpointScheduledAnswer(request.runId,payload)
+        else chat.updateRunContext(request.runId, payload)
         return true
     }
 

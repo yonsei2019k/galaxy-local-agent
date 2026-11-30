@@ -22,6 +22,11 @@ internal class RunCleanupHoldRegistry(private val elapsedMillis:()->Long) {
     }
 
     @Synchronized fun isHeld(runId:String):Boolean {expire();return runId in entries}
+    fun shouldReleaseTracking(runId:String,status:String?,ageMillis:Long):Boolean {
+        if(status in setOf("queued","running","waiting_approval"))return false
+        if(status==null&&ageMillis<=60_000L)return false
+        return !isHeld(runId)
+    }
     @Synchronized fun clear(runId:String) {entries.remove(runId)}
     @Synchronized fun clear() {entries.clear()}
 

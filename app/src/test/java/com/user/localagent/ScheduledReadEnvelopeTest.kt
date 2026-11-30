@@ -2,6 +2,13 @@ package com.user.localagent
 
 import com.user.localagent.core.ConversationPrivacy
 import com.user.localagent.core.ScheduledReadPolicy
+import com.user.localagent.core.HarnessStep
+import com.user.localagent.core.ObservedToolOutcome
+import com.user.localagent.core.StepEvidence
+import com.user.localagent.core.ToolCall
+import com.user.localagent.core.ToolResult
+import com.user.localagent.core.VerificationState
+import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -15,6 +22,22 @@ class ScheduledReadEnvelopeTest {
     @Test fun roundTripRetainsOriginalTextAndOneLocalRead() {
         assertEquals(request, QueuedChatRequest.fromJson(request.toJson()))
         assertNull(QueuedChatRequest.fromJson(request.copy(scheduledReadTool=null).toJson()).scheduledReadTool)
+    }
+
+    @Test fun clockRedeliveryRequiresSameOccurrenceAndAnActualVerifiedRead() {
+        val tool=ScheduledReadPolicy.CLOCK_TOOL
+        val original=request.copy(scheduledReadTool=tool,scheduledClockReceiptOnly=true)
+        val call=ToolCall("clock-receipt",tool,buildJsonObject {})
+        val value="2026-11-29T09:00:00+09:00[Asia/Seoul]"
+        val result=ToolResult(call.id,true,value,VerificationState.VERIFIED,"fixture")
+        val marker=checkNotNull(ScheduledClockObservation.capture(original,ObservedToolOutcome(call,result)))
+        val saved=JsonObject(mapOf(ScheduledClockObservation.KEY to marker))
+        val recorded=original.copy(previousSteps=listOf(HarnessStep(call,StepEvidence(tool,VerificationState.VERIFIED,"fixture"))))
+        assertEquals(ObservedToolOutcome(call,result),ScheduledClockObservation.restore(recorded,saved))
+        assertNull(ScheduledClockObservation.restore(original,saved))
+        assertNull(ScheduledClockObservation.restore(recorded.copy(runId=ScheduledReadPolicy.ID_PREFIX+"b".repeat(64)),saved))
+        assertNull(ScheduledClockObservation.capture(original,ObservedToolOutcome(call,result.copy(verification=VerificationState.UNVERIFIED))))
+        assertNull(ScheduledClockObservation.capture(original,ObservedToolOutcome(call,result.copy(content="not a timestamp"))))
     }
 
     @Test fun fastClockMarkerSurvivesPromotionPayloadAndRejectsAnotherTool() {

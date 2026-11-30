@@ -1,5 +1,9 @@
 package com.user.localagent.automation
 
+import com.user.localagent.GOAL_LAUNCH_COMMIT
+import com.user.localagent.GOAL_STOP_REQUESTED
+import com.user.localagent.goalLaunchCommit
+import com.user.localagent.requireGoalRunBinding
 import com.user.localagent.core.GoalCriterionStatus
 import com.user.localagent.core.GoalDefinition
 import com.user.localagent.core.GoalStatus
@@ -18,6 +22,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 
 /** One current goal per chat, using the existing encrypted Room note and captured scope. */
 class ChatGoalStore(private val repository:LocalRepository) {
@@ -57,6 +63,45 @@ class ChatGoalStore(private val repository:LocalRepository) {
         checkLive(bound)
         decode(readback,bound.thread).also{check(it==saved)}
     }}
+
+    /** The child row, its caller's launch receipt and the goal's final revision share one Room commit. */
+    internal suspend fun linkQueuedRun(
+        access: ChatAccessScope, expected: GoalDefinition, runId: String, launchCall: Pair<String, String>?,
+        enqueue: suspend (GoalDefinition) -> Unit,
+    ): GoalDefinition = withContext(Dispatchers.IO) {
+        MUTATION.withLock {
+            val bound = bind(access.threadId, access)
+            val note = checkNotNull(bound.note)
+            check(decode(note, bound.thread) == expected && runId !in expected.linkedRunIds)
+            val linked = expected.copy(
+                status = GoalStatus.ACTIVE, linkedRunIds = expected.linkedRunIds + runId,
+                updatedAt = maxOf(System.currentTimeMillis(), Math.incrementExact(expected.updatedAt)),
+            ).validate()
+            bound.scoped.saveGoalNote(access.threadId, codec.encodeToString(linked), note) {
+                checkLive(bound)
+                check(repository.chat.run(runId) == null)
+                enqueue(linked)
+                val row = checkNotNull(repository.chat.run(runId))
+                check(row.status == "queued" && row.startedAt == null)
+                val request = requireGoalRunBinding(linked, row)
+                check(request.goal == linked)
+                check((request.parentGoalStartRunId == null) == (launchCall == null))
+                request.parentGoalStartRunId?.let { parentId ->
+                    val parent = checkNotNull(repository.chat.run(parentId))
+                    check(parent.status == "running" && parent.errorCode != GOAL_STOP_REQUESTED &&
+                        parent.threadId == row.threadId && parent.branchId == row.branchId && parent.projectId == row.projectId)
+                    val prior = Json.parseToJsonElement(parent.contextJson).jsonObject
+                    check(GOAL_LAUNCH_COMMIT !in prior)
+                    val receipt = goalLaunchCommit(request, checkNotNull(launchCall))
+                    repository.chat.updateRunContext(parentId, JsonObject(prior + (GOAL_LAUNCH_COMMIT to receipt)).toString())
+                }
+                verifyRunLinks(linked)
+                verifyEvidence(linked)
+                checkLive(bound)
+            }
+            linked
+        }
+    }
 
     suspend fun delete(threadId:String) {deleteInternal(threadId,null,null,null)}
     suspend fun deleteGuarded(expectedAccess:ChatAccessScope,goalId:String,expectedUpdatedAt:Long):Boolean {

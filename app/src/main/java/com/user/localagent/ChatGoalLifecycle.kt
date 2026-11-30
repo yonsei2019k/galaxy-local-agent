@@ -16,8 +16,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.jsonObject
 import java.util.UUID
 
 /** A linked ID alone does not authorize stopping a run belonging to different goal work. */
@@ -155,9 +153,6 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
             val priorLedger=if(nextSegment!=null)history else if(renewBudget)goalLedgerForRenewedWindow(history,archive,goal) else compactGoalLedger(history,archive,goal)
                 ?:throw GoalAutopilotPaused(GoalAutopilotPauseReason.TOOL_BUDGET)
             if(entryBudget!=null&&!renewBudget&&history.size-entryBudget.phaseStartCalls>=GoalSegmentBinding.PHASE_TOOL_CALLS)throw GoalAutopilotPaused(GoalAutopilotPauseReason.TOOL_BUDGET)
-            val active=withContext(NonCancellable) {
-                goals.saveGuarded(access,goal.copy(status=GoalStatus.ACTIVE)).also {writtenGoal=it}
-            }
             currentCoroutineContext().ensureActive();check(callerJob.isActive)
             val runId=UUID.randomUUID().toString().also {reserved=it}
             val segment=nextSegment?.binding?:checkNotNull(entryBudget).let {budget->GoalSegmentBinding(goal.id,budget.originalGoalVersion,goalWorkDigest(goal),access.scopeKey,
@@ -165,7 +160,6 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
                 activeElapsedMs=budget.activeElapsedMs,budgetWindow=budget.budgetWindow,budgetBaseToolCalls=if(renewBudget)history.size else budget.budgetBaseToolCalls,
                 archivedCalls=history.size-priorLedger.size,archivedObservations=if(history.size!=priorLedger.size)archive.encode() else "")}
             check(segment.scopeKey==access.scopeKey&&segment.scopeRevision==access.threadRevision&&segment.useOwnerMemory==access.useOwnerMemory&&segment.memoryEnabled==access.memoryEnabled){"목표의 캡처된 자료 접근 범위가 변경되었습니다."}
-            val pendingGoal=active.copy(linkedRunIds=(active.linkedRunIds+runId).distinct())
             val pcBinding=capturedPcDataBinding
             val browserRoot=sources.lastOrNull()?.let {QueuedChatRequest.fromJson(it.contextJson)}?.takeIf {
                 it.goal?.let { capturedGoal->sameGoalWork(capturedGoal,goal) }==true
@@ -174,47 +168,36 @@ internal suspend fun ChatRunCoordinator.queueBoundedGoalRun(access:ChatAccessSco
                 ?.let(QueuedChatRequest::fromJson)?.takeIf {old->old.goal?.let {sameGoalWork(it,goal)}==true}
             val readback=nextSegment?.readback?:ownerReadback
             var captured:QueuedChatRequest?=null
-            app.repository.chat.enqueueUserRun(access.threadId,branchId,ownerInstruction,modelId,thinking,runId=runId,
-                expectedGoalQuestion=answered){user,run->
-                QueuedChatRequest(run.id,access.threadId,branchId,access.projectId,ownerInstruction,modelId,thinking,emptyList(),user.id,
-                    allowTools=capturedAllowTools,mode=capturedMode,previousSteps=readback?.steps.orEmpty(),
-                    readbackObligations=readback?.forRun(runId),goalReadbackSeedCount=readback?.steps?.size?:0,
-                    workspaceBinding=binding,goal=pendingGoal,parentGoalStartRunId=parentGoalStartRunId,pcDataBinding=pcBinding,capturedPcRevision=capturedPcRevision,allowCloudText=allowCloudText,
-                    allowExternalAgent=capturedAllowExternalAgent,externalAgentRevision=capturedExternalAgentRevision,
-                    kakaoReadBinding=capturedKakaoReadBinding,pcImageRecoveryAllowed=capturedPcImageRecoveryAllowed,
-                    goalSegment=segment,goalLedger=priorLedger,capturedPcTextDefault=capturedPcTextDefault,
-                    browserWorkRootRunId=browserRoot?.takeUnless {it==segment.rootRunId},
-                    goalOwnerReplyParentId=answered?.id,goalOwnerReplyParentDigest=answered?.let {goalDigest(it.contextJson)},
-                    goalWorkObservations=workSource?.goalWorkObservations?:JsonArray(emptyList())).also {request->
-                        parent?.let {requireSameGoalAuthority(QueuedChatRequest.fromJson(it.contextJson),request)}
-                        // Historical data cannot cross a changed cloud consent/model/branch boundary.
-                        sources.forEach {
-                            requireSameGoalAuthority(QueuedChatRequest.fromJson(it.contextJson),request)
-                        }
-                        cancelledBeforeStart.forEach {requireSameGoalAuthority(it,request)}
-                        captured=request
-                    }.toJson().also {ownedContexts+=it}
-            }
-            currentCoroutineContext().ensureActive();check(callerJob.isActive)
-            if(parentGoalStartRunId!=null){
-                val caller=checkNotNull(app.repository.chat.run(parentGoalStartRunId))
-                check(caller.status=="running"&&caller.errorCode!=GOAL_STOP_REQUESTED&&
-                    caller.threadId==access.threadId&&caller.branchId==branchId&&caller.projectId==access.projectId)
-                val prior=Json.parseToJsonElement(caller.contextJson).jsonObject
-                app.repository.chat.updateRunContext(caller.id,JsonObject(prior+
-                    (GOAL_LAUNCH_COMMIT to goalLaunchCommit(checkNotNull(captured),checkNotNull(launchCall)))).toString())
-            }
             val linked=withContext(NonCancellable) {
-                goals.saveGuarded(access,pendingGoal).also {writtenGoal=it}
+                goals.linkQueuedRun(access,goal,runId,launchCall) { committedGoal ->
+                    check(callerJob.isActive)
+                    check(parent==null||app.repository.chat.run(parent.id)==parent)
+                    app.repository.chat.enqueueUserRun(access.threadId,branchId,ownerInstruction,modelId,thinking,runId=runId,
+                        expectedGoalQuestion=answered){user,run->
+                        QueuedChatRequest(run.id,access.threadId,branchId,access.projectId,ownerInstruction,modelId,thinking,emptyList(),user.id,
+                            allowTools=capturedAllowTools,mode=capturedMode,previousSteps=readback?.steps.orEmpty(),
+                            readbackObligations=readback?.forRun(runId),goalReadbackSeedCount=readback?.steps?.size?:0,
+                            workspaceBinding=binding,goal=committedGoal,parentGoalStartRunId=parentGoalStartRunId,pcDataBinding=pcBinding,capturedPcRevision=capturedPcRevision,allowCloudText=allowCloudText,
+                            allowExternalAgent=capturedAllowExternalAgent,externalAgentRevision=capturedExternalAgentRevision,
+                            kakaoReadBinding=capturedKakaoReadBinding,pcImageRecoveryAllowed=capturedPcImageRecoveryAllowed,
+                            goalSegment=segment,goalLedger=priorLedger,capturedPcTextDefault=capturedPcTextDefault,
+                            browserWorkRootRunId=browserRoot?.takeUnless {it==segment.rootRunId},
+                            goalOwnerReplyParentId=answered?.id,goalOwnerReplyParentDigest=answered?.let {goalDigest(it.contextJson)},
+                            goalWorkObservations=workSource?.goalWorkObservations?:JsonArray(emptyList())).also {request->
+                                parent?.let {requireSameGoalAuthority(QueuedChatRequest.fromJson(it.contextJson),request)}
+                                // Historical data cannot cross a changed cloud consent/model/branch boundary.
+                                sources.forEach {
+                                    requireSameGoalAuthority(QueuedChatRequest.fromJson(it.contextJson),request)
+                                }
+                                cancelledBeforeStart.forEach {requireSameGoalAuthority(it,request)}
+                                captured=request
+                            }.toJson().also {ownedContexts+=it}
+                    }
+                    check(callerJob.isActive)
+                }.also { writtenGoal=it }
             }
-            currentCoroutineContext().ensureActive();check(callerJob.isActive)
-            val request=checkNotNull(captured).copy(goal=GoalDefinition.parse(linked.toJson()))
-            val context=request.toJson().also {ownedContexts+=it}
-            app.repository.chat.updateRunContext(runId,context)
-            val saved=checkNotNull(app.repository.chat.run(runId))
-            check(saved.status=="queued"&&saved.startedAt==null&&saved.contextJson==context&&
-                requireGoalRunBinding(linked,saved).toJson()==context&&goals.loadGuarded(access)==linked){"목표와 실제 대기 작업의 저장 결과를 확인하지 못했습니다."}
-            check(app.repository.chat.accessScope(access.threadId)==access)
+            val request=checkNotNull(captured)
+            check(request.goal==linked && app.repository.chat.accessScope(access.threadId)==access)
             currentCoroutineContext().ensureActive();check(callerJob.isActive)
             if(!com.user.localagent.voice.AgentRunService.track(this.context,runId,access.threadId,ownerInstruction,
                     recoverGoal=true,previousGoalRunId=nextSegment?.binding?.parentRunId)||

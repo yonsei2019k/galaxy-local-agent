@@ -874,7 +874,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val record = queueMutation.withLock {
             val chat=app.repository.chat
             val saved=chat.promoteScheduledRead(id)
-            val row=if(saved?.status in setOf("running","waiting_approval")&&executionForRun(id)==null)
+            val row=if(saved?.status in setOf("running","waiting_approval")&&id !in admittingRuns&&executionForRun(id)==null)
                 chat.recoverOrphanedRun(checkNotNull(saved)) else saved
             if (row?.status == "queued" && queued.value.none { it.runId == id }) {
                 queued.value = queued.value + QueuedChatRequest.fromJson(row.contextJson)
@@ -893,10 +893,6 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
         if (row.status == "running" && row.errorCode == ScheduledReadPolicy.STOP_REQUESTED) stopScheduledRun(id,row.threadId)
         row
-    }
-
-    internal suspend fun interruptScheduledRead(id: String) = withContext(Dispatchers.Main.immediate) {
-        app.repository.chat.interruptScheduledRead(id)?.let { stopScheduledRun(id,it.threadId) }
     }
 
     private fun stopScheduledRun(id: String, threadId: String) {
@@ -949,7 +945,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                                     com.user.localagent.integrations.AppWebAgent.WorkBinding(candidate.runId,candidate.threadId,candidate.branchId))
                             }
                             checkAdmissionStop()
-                            if(candidate.continuation!=null)app.repository.chat.resumeRun(candidate.runId)
+                            if(candidate.continuation!=null && !(candidate.scheduledReadTool!=null &&
+                                    app.repository.chat.run(candidate.runId)?.status=="queued"))app.repository.chat.resumeRun(candidate.runId)
                             else app.repository.chat.startRun(candidate.runId,recordGoalAdmission=candidate.goalSegment!=null)
                             admittingRuns+=candidate.runId
                             goalRunCallerJobs.remove(candidate.runId)
@@ -1121,7 +1118,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val thread=chat.thread(threadId)?.takeUnless {it.archived}?:return@withLock
         val access=chat.accessScope(thread.id)
         var goal=goals.loadGuarded(access)?:return@withLock
-        var parent=goal.linkedRunIds.lastOrNull()?.let {chat.run(it)}?:return@withLock
+        val parentId=goal.linkedRunIds.lastOrNull()
+        if(parentId==null){
+            // Old releases could commit ACTIVE before the first authorized run was linked.
+            if(goal.status==GoalStatus.ACTIVE && trackedRunId==null){
+                val paused=goals.saveGuarded(access,goal.copy(status=GoalStatus.PAUSED))
+                if(selectedThreadId.value==threadId)goalState.value=paused
+            }
+            return@withLock
+        }
+        var parent=chat.run(parentId)?:return@withLock
         if(goal.status==GoalStatus.COMPLETE) {
             if(trackedRunId==null||trackedRunId==parent.id)finalizeCompletedGoal(access,goal,parent)
             return@withLock
@@ -1342,7 +1348,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val time=java.time.Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
         val notice=when(parent.errorCode) {
             GOAL_BROWSER_READ_RETRY->"페이지 읽기가 느림 · ${time}에 다시 보기"
-            WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_busy","planning_pc_unavailable"->"PC 연결 기다리는 중 · ${time}에 다시 보기"
+            WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_busy","planning_pc_unavailable",CloudStartupFailure.REGISTER_OFFLINE->"PC 연결 기다리는 중 · ${time}에 다시 보기"
             else->"남은 단계 저장 · ${time}에 다시 해 보기"
         }
         app.repository.chat.noteGoalRetry(parent,"scheduled",notice)
@@ -2339,13 +2345,18 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
 
     private suspend fun runApprovedClockSchedule(request: QueuedChatRequest) {
         val tool = ScheduledReadPolicy.CLOCK_TOOL
-        if (request.previousSteps.isNotEmpty()) {
+        val recovered=if(request.previousSteps.isEmpty())null else app.repository.chat.run(request.runId)?.let {
+            ScheduledClockObservation.restore(request,Json.parseToJsonElement(it.contextJson).jsonObject)
+        }
+        if (request.previousSteps.isNotEmpty() && recovered==null) {
             publishActionFinal(request, setOf(tool), "전에 한 기록이 있어 다시 안 봄", true)
             return
         }
         requestAuthorizedTools = setOf(tool)
-        val call = ToolRegistry.validate(ToolCall(UUID.randomUUID().toString(), tool, buildJsonObject {}))
-        val result = runTool(call)
+        val result = if(recovered!=null) {
+            observedOutcomes+=recovered
+            recovered.result
+        } else runTool(ToolRegistry.validate(ToolCall(UUID.randomUUID().toString(), tool, buildJsonObject {})))
         val verified = result.success && result.verification == VerificationState.VERIFIED
         val notice = if (verified) "정한 시각 확인함" else "정한 시각 못 봄"
         publishActionFinal(request, setOf(tool), notice, !verified)
@@ -2607,8 +2618,14 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     waitingForApproval=true
                     result
                 }
-            },recordActual={entry->
-                check(actual.put(entry.proposal.callId,entry)==null)
+            },recordActual=record@{entry->
+                val cached=actual[entry.proposal.callId]
+                if(cached!=null){
+                    check(cached.proposal===entry.proposal && cached.result===entry.result)
+                    persistStepEvidence()
+                    return@record
+                }
+                actual[entry.proposal.callId]=entry
                 if(entry.withheldFromCloud&&entry.proposal.tool in ExternalAgentContract.PUBLIC_WEB_READS)
                     FailureLog.record(context,"cloud_public_read",null,"PUBLIC_READ_WITHHELD")
                 // Same as the local path: a handed-off Intent stops the run before the model can repeat it.
@@ -2835,6 +2852,28 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 if(evidence!=null)throw PrivateResearchReadReady(evidence)
             }
             publishActionFinal(request,requestAuthorizedTools,"개인 정보가 있어 바깥으로 안 보냄",true,"private_result_withheld",action="choose_model",instruction="모델 메뉴 → 개인정보 · 로컬")
+        } catch(error:com.user.localagent.externalagent.PhoneCheckpointTimeout){
+            currentCoroutineContext().ensureActive()
+            val stop=controller.stopMetadata()
+            FailureLog.cloudStop(context,checkNotNull(error.message),stop,lastProviderState,android.os.SystemClock.elapsedRealtime()-bridgeStarted)
+            // Local effects have their own write-ahead journal. Only resume from the exact saved
+            // result; a claimed remote call or an in-memory observation is insufficient evidence.
+            persistStepEvidence()
+            val row=checkNotNull(app.repository.chat.run(request.runId))
+            val segment=request.goalSegment
+            val saved=QueuedChatRequest.fromJson(row.contextJson)
+            val entry=stop.pendingCallId?.let(actual::get)
+            val checkpointMatches=if(error.savingPlan) stop.pending==null && actual.isEmpty()
+                else entry!=null && saved.previousSteps.lastOrNull()?.let {
+                    it.tool==entry.proposal.tool && it.arguments==entry.proposal.arguments &&
+                        it.evidence.state==entry.result.verification && it.evidence.effectNotApplied==entry.result.effectNotApplied
+                }==true && (com.user.localagent.core.ToolReadPolicy.isReadOnly(entry.proposal.tool) ||
+                    entry.result.effectNotApplied || segment!=null && assessGoalReadback(saved,segment.scopeKey).pending.isNotEmpty())
+            val resume=segment!=null && checkpointMatches && authority().permits(capture) &&
+                cloudProviderCheckpointSettled(row,request,null)
+            val code=if(resume)"partial_recoverable_provider" else "execution_not_verified"
+            publishActionFinal(request,requestAuthorizedTools,
+                if(resume)"확인한 것 저장 · 끊긴 곳부터 다시 봄" else "저장이 늦어 결과 확인 필요",true,code)
         } catch(error:com.user.localagent.externalagent.PcAgentBridgeTimeout){
             val stop=controller.stopMetadata()
             FailureLog.cloudStop(context,error.stageCode,stop,lastProviderState,android.os.SystemClock.elapsedRealtime()-bridgeStarted)
@@ -3250,6 +3289,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val planning=error as? com.user.localagent.planning.SemanticPlanningException
         val planningTimeout=planning?.reasonCode?.let {it.startsWith("planning_")&&it.endsWith("_timeout")}==true
         val planningDeferred=planningTimeout||planning?.reasonCode in setOf("planning_pc_busy","planning_pc_required","planning_pc_unavailable")
+        val deferred=planningDeferred || request.goalSegment!=null && startup?.code==CloudStartupFailure.REGISTER_OFFLINE
         val errorCode=startup?.code?:planning?.reasonCode
             ?:(error as? com.user.localagent.externalagent.PcAgentBridgeTimeout)?.stageCode
             ?:error.javaClass.simpleName
@@ -3264,9 +3304,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     else->if(planningDeferred)"생각할 시간이 모자라 잠깐 미룸" else "문제가 생겨 끝내지 못함"
                 })
             withContext(NonCancellable){runCatching {persistStepEvidence()};runCatching {sealLocalGoalJournal(request)}}
-            app.repository.chat.updateRun(request.runId,if(planningDeferred)"paused"else"failed",errorCode)
+            app.repository.chat.updateRun(request.runId,if(deferred)"paused"else"failed",errorCode)
         }
-        status.value=if(planningDeferred)"잠깐 미룸"else"문제가 생김"
+        status.value=if(deferred)"잠깐 미룸"else"문제가 생김"
     }
 
     private suspend fun answer(text:String) {
@@ -3327,7 +3367,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             (pcAuthOrigin?.let { mapOf(BrowserAuthContinuation.PC_LOGIN_ORIGIN_KEY to JsonPrimitive(it)) }.orEmpty())+
             (pcAuthTask?.let {mapOf(BrowserAuthContinuation.PC_LOGIN_TASK_PAGE_KEY to JsonPrimitive(it))}.orEmpty())
         val report=ChatExecutionReport.checkpoint(request,original,observedOutcomes.lastOrNull(),requestSteps.size) { app.repository.chat.run(it) }
-        val observedCards = ObservedResultCards.collect(observedOutcomes)
+        val observedCards = ObservedResultCards.collect(observedOutcomes,includeClock=request.scheduledClockReceiptOnly)
         val progress = try {
             observedRunProgress(request)
         } catch (cancel: CancellationException) {
@@ -3335,7 +3375,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         } catch (_: Exception) {
             null
         }
+        val clock=ScheduledClockObservation.capture(request,observedOutcomes.lastOrNull())
         val withReport = (updatedContext - "hostRunProgressV1") + (ChatExecutionReport.KEY to report.json()) +
+            clock?.let {mapOf(ScheduledClockObservation.KEY to it)}.orEmpty() +
             (progress?.let { mapOf("hostRunProgressV1" to it) }.orEmpty()) +
             (observedCards.takeIf { it.isNotEmpty() }?.let { mapOf(ObservedResultCards.KEY to it) }.orEmpty())
         val base=if(naverReturnPage==null)withReport else
@@ -5211,7 +5253,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     Json.parseToJsonElement(parent.contextJson).jsonObject["hostGoalWake"] is JsonObject)
                     record.copy(resumedOnceFor=null) else record
                 val pcNeeded=ExternalAgentSettings.isCloud(original.modelId) || original.capturedPcTextDefault!=null ||
-                    transientRetry && parent.errorCode in setOf(com.user.localagent.core.WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_unavailable","planning_pc_busy")
+                    transientRetry && parent.errorCode in setOf(com.user.localagent.core.WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_unavailable","planning_pc_busy",CloudStartupFailure.REGISTER_OFFLINE)
                 val pcAvailable=now>=record.deadlineAt || !pcNeeded || com.user.localagent.compute.PcTransport(context).available()!=null
                 if(stopPending())return@withLock false
                 when (val outcome=GoalWaitPolicy.onWake(acceptedRecord,event,System.currentTimeMillis(),ZoneId.systemDefault(),pcAvailable)) {

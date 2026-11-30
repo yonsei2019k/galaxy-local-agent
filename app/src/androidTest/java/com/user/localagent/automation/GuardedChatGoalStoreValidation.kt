@@ -4,7 +4,13 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.user.localagent.GOAL_LAUNCH_COMMIT
+import com.user.localagent.QueuedChatRequest
+import com.user.localagent.goalLaunchCommit
 import com.user.localagent.core.*
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import com.user.localagent.data.LocalDatabase
 import com.user.localagent.data.LocalRepository
 import kotlinx.coroutines.Dispatchers
@@ -64,6 +70,61 @@ class GuardedChatGoalStoreValidation {
             assertEquals(saved,store.loadGuarded(scope))
         }
     }}
+
+    @Test fun goalLaunchRollsBackAtEachWriteAndCommitsOnlyOneLinkedRun() = runBlocking(Dispatchers.IO) {
+        fixture { repo, store, db ->
+            val project = repo.chat.createProject("Synthetic launch")
+            val thread = repo.chat.createThread(project.id)
+            val scope = repo.chat.accessScope(thread.id)
+            val original = store.saveGuarded(scope, draft(thread.id, project.id))
+            val caller = repo.chat.enqueueUserRun(thread.id, thread.activeBranchId, "launch", "auto", false) { user, row ->
+                QueuedChatRequest(row.id, row.threadId, row.branchId, row.projectId, "launch", "auto", false,
+                    emptyList(), user.id).toJson()
+            }.let { repo.chat.startRun(it.id) }
+            val originalMessages = repo.chat.messages(thread.id).first()
+            val id = UUID.randomUUID().toString()
+            val call = UUID.randomUUID().toString() to GoalToolCatalog.START
+            suspend fun launch() = store.linkQueuedRun(scope, original, id, call) { linked ->
+                repo.chat.enqueueUserRun(thread.id, thread.activeBranchId, "work", "auto", false, runId = id) { user, row ->
+                    QueuedChatRequest(row.id, row.threadId, row.branchId, row.projectId, "work", "auto", false,
+                        emptyList(), user.id, goal = linked, parentGoalStartRunId = caller.id).toJson()
+                }
+            }
+
+            val writes = listOf(
+                "BEFORE INSERT ON chat_runs WHEN NEW.id='$id'",
+                "BEFORE INSERT ON chat_runs WHEN NEW.id='${caller.id}'",
+                "BEFORE INSERT ON notes WHEN NEW.collection='chat-goals'",
+                "AFTER INSERT ON notes WHEN NEW.collection='chat-goals'",
+            )
+            for (write in writes) {
+                db.openHelper.writableDatabase.execSQL("CREATE TRIGGER abort_goal_launch $write BEGIN SELECT RAISE(ABORT,'synthetic launch cut'); END")
+                try {
+                    assertTrue(runCatching { launch() }.isFailure)
+                } finally {
+                    db.openHelper.writableDatabase.execSQL("DROP TRIGGER abort_goal_launch")
+                }
+                assertEquals(original, store.loadGuarded(scope))
+                assertEquals(caller, repo.chat.run(caller.id))
+                assertNull(repo.chat.run(id))
+                assertEquals(originalMessages, repo.chat.messages(thread.id).first())
+            }
+
+            val linked = launch()
+            assertEquals(GoalStatus.ACTIVE, linked.status)
+            assertEquals(listOf(id), linked.linkedRunIds)
+            val child = checkNotNull(repo.chat.run(id))
+            val request = QueuedChatRequest.fromJson(child.contextJson)
+            assertEquals(linked, request.goal)
+            val parentContext = Json.parseToJsonElement(checkNotNull(repo.chat.run(caller.id)).contextJson).jsonObject
+            assertEquals(goalLaunchCommit(request, call), parentContext[GOAL_LAUNCH_COMMIT])
+            assertTrue(runCatching { launch() }.isFailure)
+            repeat(2) {
+                assertEquals(linked, ChatGoalStore(repo).loadGuarded(scope))
+                assertEquals(listOf(id), repo.chat.queuedRuns().map { it.id })
+            }
+        }
+    }
 
     private fun draft(thread:String,project:String?)=GoalDefinition(threadId=thread,projectId=project,
         outcome="SYNTHETIC_GOAL_OUTCOME",criteria=listOf(GoalCriterion(text="SYNTHETIC_OBSERVABLE_RESULT")))

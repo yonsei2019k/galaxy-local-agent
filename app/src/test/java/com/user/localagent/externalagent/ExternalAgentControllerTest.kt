@@ -53,6 +53,29 @@ class ExternalAgentControllerTest {
     }
     private suspend fun rejected(block:suspend()->Unit){assertTrue(runCatching{block()}.isFailure)}
 
+    @Test fun slowReceiptRetriesOnlyStorageOfTheExactExecutedCall()=runBlocking {
+        for(recover in listOf(true,false)){
+            val c=capture();val b=Broker()
+            val result=ToolResult(callId,true,"observed",VerificationState.VERIFIED)
+            var writes=0;var executions=0
+            val controller=ExternalAgentController(c,b,{live(c)},{executions++;result},{
+                assertSame(result,it.result)
+                writes++
+                if(!recover || writes==1)awaitCancellation()
+            },{1},checkpointTimeoutMs=30)
+            controller.start();b.offer(proposal(c))
+            val outcome=runCatching {controller.pumpOnce()}
+            assertEquals(2,writes);assertEquals(1,executions);assertEquals(1,b.claims)
+            if(recover){
+                assertEquals(ExternalAgentController.Pump.REPORTED_CACHED,outcome.getOrThrow())
+                assertEquals(1,b.reports)
+            }else{
+                assertFalse((outcome.exceptionOrNull() as PhoneCheckpointTimeout).savingPlan)
+                assertEquals(0,b.reports)
+            }
+        }
+    }
+
     @Test fun defaultOrRevokedExternalAuthorityNeverRegistersAndToolCaptureIsImmutable()=runBlocking {
         val c=capture(allowed=false);val broker=Broker()
         val controller=ExternalAgentController(c,broker,{live(c)},{error("no execution")},{error("no receipt")},{1})

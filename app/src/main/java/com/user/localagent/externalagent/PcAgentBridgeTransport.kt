@@ -66,8 +66,14 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
         require(method in setOf("GET","POST")&&(method!="GET"||body==null))
         phoneCapability?.let { require(it.matches(Regex("[A-Za-z0-9_-]{32,256}"))) }
         currentCoroutineContext().ensureActive()
-        val config=captured?:transport.available(computeOwner=parentRunId)?.also { captured=it }?:throw PcUnavailable()
-        val live=settings.snapshot()?:throw PcUnavailable()
+        val registration=path=="/v1/agent/sessions" && method=="POST"
+        val config=captured?:run {
+            val route=if(registration)transport.checkRegistrationRoute(parentRunId)
+                ?:throw PcAgentBridgeRejected("PC_REGISTRATION_ROUTE_UNCONFIRMED")
+                else transport.available(computeOwner=parentRunId)?:throw PcUnavailable()
+            route.also { captured=it }
+        }
+        val live=settings.snapshot()?:throw PcAgentBridgeRejected("BRIDGE_PAIRING_CHANGED")
         check(live.serverId==config.serverId&&live.certificateSha256==config.certificateSha256&&live.token==config.token){"BRIDGE_PAIRING_CHANGED"}
         val bytes=body?.toString()?.toByteArray(Charsets.UTF_8)
         require(bytes==null||bytes.size<=ExternalAgentContract.MAX_WIRE_BYTES)
@@ -89,7 +95,7 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
                     it.write(bytes)
                 }
                 val status=connection.responseCode
-                if(status !in 200..299&&(path.endsWith("/launch")||path.endsWith("/provider")||path.endsWith("/room-session-capabilities"))){
+                if(status !in 200..299&&(registration||path.endsWith("/launch")||path.endsWith("/provider")||path.endsWith("/room-session-capabilities"))){
                     val payload=try {
                         connection.errorStream?.use {stream->
                             val buffer=ByteArray(129)

@@ -6,6 +6,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
 import androidx.work.await
 import com.user.localagent.core.ScheduledReadPolicy
+import com.user.localagent.core.HarnessStep
+import com.user.localagent.core.ObservedToolOutcome
+import com.user.localagent.core.StepEvidence
+import com.user.localagent.core.ToolCall
+import com.user.localagent.core.ToolResult
+import com.user.localagent.core.VerificationState
+import com.user.localagent.inference.InferenceOptions
 import com.user.localagent.data.ChatStore
 import com.user.localagent.data.LocalDatabase
 import com.user.localagent.data.LocalRepository
@@ -14,10 +21,19 @@ import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.buildJsonObject
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.*
 import org.junit.Test
@@ -25,6 +41,54 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScheduledReadStoreValidation {
+    @Test fun coordinatorRedeliversOriginalClockCardWithoutAnotherClockExecution() = runBlocking(Dispatchers.IO) {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val app=(context.applicationContext as LocalAgentApplication).container
+        val chat=app.repository.chat
+        val project=chat.createProject("QA orphan clock ${UUID.randomUUID()}",
+            ProjectSettings(memoryMode="off",useOwnerMemory=false,learnOwnerFacts=false))
+        val room=chat.createThread(project.id,"QA orphan clock")
+        val owner=chat.startRun(chat.createRun(room.id,room.activeBranchId).id)
+        var schedule:String?=null
+        try {
+            val due=System.currentTimeMillis()+60_000
+            val tool=ScheduledReadPolicy.CLOCK_TOOL
+            val id=chat.scheduleRead(owner.id,"Fixture","Read device clock exactly once",due,tool,true).id
+            schedule=id
+            val queued=checkNotNull(chat.promoteScheduledRead(id,due))
+            val original=QueuedChatRequest.fromJson(queued.contextJson)
+            val output=chat.beginAssistant(id)
+            chat.startRun(id)
+            val call=ToolCall(UUID.randomUUID().toString(),tool,buildJsonObject {})
+            val result=ToolResult(call.id,true,"2026-03-04T05:06:07+09:00[Asia/Seoul]",VerificationState.VERIFIED,"fixture")
+            val marker=checkNotNull(ScheduledClockObservation.capture(original,ObservedToolOutcome(call,result)))
+            val afterRead=original.copy(previousSteps=listOf(HarnessStep(call,StepEvidence(tool,result.verification,"fixture"))))
+            chat.updateRunContext(id,JsonObject(Json.parseToJsonElement(afterRead.toJson()).jsonObject +
+                (ScheduledClockObservation.KEY to marker)).toString())
+            app.scopedRuns.deliverScheduledRead(id)
+            app.scopedRuns.deliverScheduledRead(id)
+            withTimeout(60_000L) {chat.awaitScheduledRead(id)}
+            val finished=checkNotNull(chat.run(id))
+            assertEquals("completed",finished.status)
+            assertEquals(output.id,chat.assistantForRun(id)?.id)
+            val card=checkNotNull(ObservedResultCards.read(Json.parseToJsonElement(finished.contextJson).jsonObject)).single()
+            assertTrue(card.toString().contains("05:06:07"))
+            assertEquals(1,QueuedChatRequest.fromJson(finished.contextJson).previousSteps.count {it.tool==tool})
+            assertTrue(app.repository.workTrace.page(room.id,id).events.none {
+                it.event.toolName==tool && it.event.code==com.user.localagent.data.WorkTraceCode.TOOL_STARTED
+            })
+        } finally {
+            withContext(NonCancellable) {
+                schedule?.let {id->
+                    app.scopedRuns.cancelScheduledRead(owner.id,id)
+                    WorkManager.getInstance(context).cancelUniqueWork(id).await()
+                }
+                chat.updateRun(owner.id,"completed")
+                chat.deleteProject(project.id)
+            }
+        }
+    }
+
     @Test fun rearmingMissingAndroidWorkKeepsOnePendingOccurrence() = runBlocking(Dispatchers.IO) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val app = (context.applicationContext as LocalAgentApplication).container
@@ -81,11 +145,82 @@ class ScheduledReadStoreValidation {
             assertEquals(queued.userMessageId,chat.promoteScheduledRead(scheduled.id,due)?.userMessageId)
             assertEquals("Original request",QueuedChatRequest.fromJson(queued.contextJson).text)
             chat.startRun(queued.id)
-            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+            assertEquals(listOf(scheduled.id to 0L),chat.pendingScheduledReadWakeups())
             assertEquals(ScheduledReadPolicy.STOP_REQUESTED,chat.cancelScheduledRead(original.id,queued.id).errorCode)
             assertTrue(runCatching { chat.verifyScheduledRead(queued.id,owner.id) }.isFailure)
             chat.recoverInterruptedRuns()
             assertEquals("cancelled",chat.promoteScheduledRead(queued.id,due)?.status)
+        }
+    }
+
+    @Test fun stoppingObserverAndRedeliveringOrphanPreserveSingleOccurrence() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val room=chat.createThread(title="Scheduled preemption")
+            val caller=chat.startRun(chat.createRun(room.id,room.activeBranchId).id)
+            val due=System.currentTimeMillis()+60_000
+            val id=chat.scheduleRead(caller.id,"Test clock","Check the clock",due,ScheduledReadPolicy.CLOCK_TOOL,true).id
+            val queued=checkNotNull(chat.promoteScheduledRead(id,due))
+            val output=chat.beginAssistant(id)
+            val running=chat.startRun(id)
+            coroutineScope {
+                val observer=launch(start=CoroutineStart.UNDISPATCHED){chat.awaitScheduledRead(id)}
+                observer.cancelAndJoin()
+            }
+            assertEquals(running,chat.run(id))
+            assertEquals(running,chat.promoteScheduledRead(id,due))
+            assertEquals(0,chat.recoverInterruptedRuns(setOf(id)))
+            val restored=checkNotNull(chat.recoverOrphanedRun(running))
+            assertEquals("queued",restored.status)
+            assertEquals(queued.userMessageId,restored.userMessageId)
+            assertEquals(output.id,chat.beginAssistant(id).id)
+            assertNull(chat.recoverOrphanedRun(running))
+            assertEquals(1,chat.queuedRuns().count {it.id==id})
+            chat.startRun(id)
+            assertTrue(runCatching {chat.startRun(id)}.isFailure)
+            chat.verifyScheduledRead(id,room.id)
+            chat.interruptScheduledRead(id,room.id)
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+            chat.recoverInterruptedRuns()
+            assertEquals("cancelled",chat.run(id)?.status)
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+        }
+    }
+
+    @Test fun orphanWithVerifiedReadResumesOnlyItsSavedTextAndRevocationWins() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val project=chat.createProject("Scheduled orphan scope")
+            val room=chat.createThread(project.id,"Scheduled partial")
+            val caller=chat.startRun(chat.createRun(room.id,room.activeBranchId).id)
+            val due=System.currentTimeMillis()+60_000
+            val tool=ScheduledReadPolicy.CLOCK_TOOL
+            val id=chat.scheduleRead(caller.id,"Test clock","Explain the clock result",due,tool).id
+            val queued=checkNotNull(chat.promoteScheduledRead(id,due))
+            val request=QueuedChatRequest.fromJson(queued.contextJson)
+            val step=HarnessStep(tool,buildJsonObject {},StepEvidence(tool,VerificationState.VERIFIED,"fixture"))
+            chat.startRun(id)
+            chat.updateRunContext(id,request.copy(previousSteps=listOf(step)).toJson())
+            val output=chat.beginAssistant(id)
+            val first=chat.beginSegment(id,output.id,1)
+            val cursor=ContinuationSnapshot(output.id,"gemma-e2b","Explain the clock result","",emptyList(),InferenceOptions(),2)
+            chat.checkpointScheduledAnswer(id,request.copy(continuation=cursor).toJson())
+            chat.appendChunk(id,output.id,first.id,0,"First part.")
+            chat.recoverInterruptedRuns()
+            val restored=checkNotNull(chat.run(id))
+            assertEquals("queued",restored.status)
+            val pending=QueuedChatRequest.fromJson(restored.contextJson)
+            assertFalse(pending.allowTools)
+            assertEquals(cursor.messageId,pending.continuation?.messageId)
+            assertEquals(tool,pending.previousSteps.single().tool)
+            assertEquals("First part.",chat.fullMessageText(output.id))
+            chat.startRun(id)
+            assertTrue(runCatching {chat.appendChunk(id,output.id,first.id,1,"stale bytes")}.isFailure)
+            val second=chat.beginSegment(id,output.id,2)
+            chat.appendChunk(id,output.id,second.id,0," Second part.")
+            assertEquals("First part. Second part.",chat.fullMessageText(output.id))
+            chat.updateProject(project.id,settings=ProjectSettings(disabledTools=setOf(tool)))
+            chat.recoverInterruptedRuns()
+            assertEquals("scheduled_scope_changed",chat.run(id)?.errorCode)
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
         }
     }
 
@@ -116,6 +251,9 @@ class ScheduledReadStoreValidation {
             chat.startRun(scheduled.id)
             val message = chat.beginAssistant(scheduled.id)
             val segment = chat.beginSegment(scheduled.id, message.id, 1)
+            val request=QueuedChatRequest.fromJson(checkNotNull(chat.run(scheduled.id)).contextJson)
+            val savedText=ContinuationSnapshot(message.id,"gemma-e2b","Read time","",emptyList(),InferenceOptions(),2)
+            chat.checkpointScheduledAnswer(scheduled.id,request.copy(continuation=savedText).toJson())
             chat.appendChunk(scheduled.id, message.id, segment.id, 0, "Recorded before stop")
 
             val stopping = chat.cancelScheduledRead(owner.id, scheduled.id)
@@ -136,6 +274,20 @@ class ScheduledReadStoreValidation {
             val closed = chat.updateRun(scheduled.id, "completed")
             assertEquals("cancelled", closed.status)
             assertEquals(ScheduledReadPolicy.STOP_REQUESTED, closed.errorCode)
+            assertTrue(runCatching {chat.queueResumeRun(closed.id)}.isFailure)
+
+            val other=chat.scheduleRead(owner.id,"Second clock","Read time",due+1,"get_current_datetime").id
+            val pending=checkNotNull(chat.promoteScheduledRead(other,due+1))
+            val otherMessage=chat.beginAssistant(other)
+            chat.startRun(other)
+            val initial=QueuedChatRequest.fromJson(pending.contextJson)
+            val proof=HarnessStep("get_current_datetime",buildJsonObject {},StepEvidence("get_current_datetime",VerificationState.VERIFIED,"fixture"))
+            chat.updateRunContext(other,initial.copy(previousSteps=listOf(proof)).toJson())
+            chat.checkpointScheduledAnswer(other,initial.copy(continuation=savedText.copy(messageId=otherMessage.id)).toJson())
+            chat.updateRun(other,"paused")
+            chat.queueResumeRun(other)
+            assertEquals("cancelled",chat.cancelScheduledRead(owner.id,other).status)
+            assertTrue(chat.queuedRuns().none {it.id==other})
         }
     }
 

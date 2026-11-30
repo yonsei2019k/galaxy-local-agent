@@ -91,6 +91,37 @@ class AgentBridgeTests(unittest.TestCase):
                 "revision": pending["claimRevision"], "result": result or verified()}
         return body, self.phone_request("POST", "/result", body)
 
+    def test_closed_sessions_release_capacity_but_cannot_be_replayed(self):
+        revision = self.phone_request("GET")[1]["revision"]
+        self.assertEqual(200, self.phone_request("POST", "/close", {"revision": revision})[0])
+        for _ in range(70):
+            owner = uid()
+            status, session = self.broker.dispatch_authenticated(
+                "POST", self.base, owner, dict(self.grant, parentRunId=owner))
+            self.assertEqual(201, status)
+            url = self.base + "/" + session["sessionId"]
+            status, confirmed = self.broker.dispatch_authenticated("GET", url, owner, capability=session["phoneCapability"])
+            self.assertEqual(200, status)
+            self.assertEqual(200, self.broker.dispatch_authenticated(
+                "POST", url + "/close", owner, {"revision": confirmed["revision"]}, session["phoneCapability"])[0])
+        self.assertEqual(410, self.phone_request("GET")[0])
+        self.assertEqual(409, self.broker.dispatch_authenticated("POST", self.base, self.owner, self.grant)[0])
+        self.assertLessEqual(len(self.broker._sessions), 64)
+
+    def test_capacity_sweep_keeps_live_and_uncertain_calls(self):
+        self.broker._limit = 2
+        call, _ = self.propose("save_note", {"content": "synthetic"})
+        self.claim(call)
+        def register():
+            owner = uid()
+            return self.broker.dispatch_authenticated("POST", self.base, owner, dict(self.grant, parentRunId=owner))
+        self.assertEqual(201, register()[0])
+        self.assertEqual(429, register()[0])
+        self.clock.value += PHONE_LEASE_MS
+        self.assertEqual(201, register()[0])
+        self.assertEqual("UNKNOWN_EFFECT", self.phone_request("GET")[1]["pendingCall"]["state"])
+        self.assertEqual(429, register()[0])
+
     def test_caps_are_role_bound_and_private_bootstrap_is_not_a_route(self):
         self.assertNotIn("agentCapability", self.created)
         self.assertNotIn("phoneCapability", self.agent_request("GET")[1])

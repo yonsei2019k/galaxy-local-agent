@@ -21,7 +21,6 @@ import java.time.OffsetDateTime
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -32,7 +31,10 @@ import kotlinx.serialization.json.put
 
 internal class ScheduledReadWork(private val context: Context, private val app: AppContainer) {
     private val recovery = ScheduledReadRecovery(
-        isPending = { id -> app.repository.chat.run(id)?.status in setOf(ScheduledReadPolicy.SCHEDULED, "queued") },
+        isPending = { id -> app.repository.chat.run(id)?.let { row ->
+            row.errorCode != ScheduledReadPolicy.STOP_REQUESTED &&
+                row.status in setOf(ScheduledReadPolicy.SCHEDULED, "queued", "running")
+        } == true },
         arm = ::arm,
     )
 
@@ -114,7 +116,8 @@ class ScheduledReadWorker(context: Context, parameters: WorkerParameters) : Coro
                 Result.success()
             }
         } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) {runCatching {app.scopedRuns.interruptScheduledRead(id)}}
+            // WorkManager owns this observer. The coordinator owns the execution and the
+            // cancel action records the owner's stop in Room before stopping that execution.
             throw cancelled
         } catch (error: Exception) {
             FailureLog.record(applicationContext, "scheduled_read_dispatch", error, "schedule_dispatch_failed")

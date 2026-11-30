@@ -1,5 +1,7 @@
 package com.user.localagent
 
+import com.user.localagent.compute.PcRegistrationOffline
+import com.user.localagent.compute.PcUnavailable
 import com.user.localagent.externalagent.PcAgentBridgeTimeout
 import com.user.localagent.externalagent.PcAgentBridgeRejected
 import com.user.localagent.externalagent.PcAgentProviderBusy
@@ -28,10 +30,14 @@ internal class CloudStartupFailure(val stage:CloudStartupStage,cause:Exception):
         is PcAgentBridgeTimeout -> cause.stageCode
         is PcAgentProviderBusy -> "PROVIDER_BUSY"
         is PcAgentBridgeRejected -> cause.code
+        is PcRegistrationOffline -> if(stage==CloudStartupStage.REGISTER)REGISTER_OFFLINE else stage.logStage+"_PcUnavailable"
+        is PcUnavailable -> if(stage==CloudStartupStage.REGISTER)"PC_REGISTER_UNCONFIRMED" else stage.logStage+"_"+cause.javaClass.simpleName
         else -> cause.message?.takeIf {it in localCodes}?:stage.logStage+"_"+cause.javaClass.simpleName
     }
 
     companion object {
+        const val REGISTER_OFFLINE="pc_register_offline_before_send"
+        const val LEGACY_REGISTER_UNAVAILABLE="cloud_register_PcUnavailable"
         private val localCodes=setOf("INVALID_OFFICE_PERSONA","PRIVATE_CLOUD_INPUT",
             "BRIDGE_OWNER_REQUEST_CHANGED","BRIDGE_PAIRING_CHANGED")
     }

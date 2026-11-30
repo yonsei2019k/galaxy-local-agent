@@ -1,5 +1,13 @@
 # Galaxy Local Agent implementation contracts
 
+## Autonomous goal recovery
+
+- First launch commits the original caller receipt (when tool-launched), queued child and linked active goal in one Room transaction. Startup pauses legacy active goals with no linked run.
+- A failed PC health probe before registration may wait for the original paired PC only with an empty, settled journal and current authority. An ambiguous registration response cannot authorize a replay. Repeated identical successful reads consume the no-progress budget.
+- The foreground service retains live queued, running and approval rows across the cleanup timer. A stopped WorkManager observer can reattach to the same scheduled occurrence. Recovery checks the captured scope and saved output before publishing it or continuing text. Owner cancellation still closes the occurrence.
+- A phone plan or receipt save timeout may retry storage once with the same plan digest or the same executed result. A new tool claim cannot be issued for a cached result. Recovery after persistent storage delays follows the recorded effects and readback obligations.
+- The paired worker recycles settled terminal sessions under capacity pressure, keeps the original parent registration guard, and retains unresolved calls. Eviction invalidates outstanding capabilities for the retired session.
+
 ## Bounded goal continuation candidate2019 (source; device qualification pending)
 
 An explicitly approved goal may queue its next segment only after the preceding worker and cleanup join, actual scope/goal/version/parent checkpoint checks, preserved permissions and ledger checks. The default whole-goal limits are8segments/144tool attempts/30minutes and3no-progress segments. Explicit resume does not silently renew exhausted budgets. Historical context and goal ledgers are work data, not new authority or completion proof. A segment finishing never marks the whole goal COMPLETE; independent criterion finalization remains a separate gap.

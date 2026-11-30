@@ -450,11 +450,15 @@ class LocalRepository internal constructor(private val database:LocalDatabase,pr
         storeNote(title,body,collection,id,expectedUpdatedAt,12000)
     }
 
-    internal suspend fun saveGoalNote(threadId:String,body:String,expected:NoteRecord?):NoteRecord=database.withTransaction {
+    internal suspend fun saveGoalNote(threadId:String,body:String,expected:NoteRecord?,
+        beforeSave:suspend ()->Unit={}):NoteRecord=database.withTransaction {
         val id=com.user.localagent.automation.ChatGoalStore.noteId(threadId)
         check(access?.threadId==threadId&&dao.noteById(id)==expected)
-        storeNote("대화 목표",body,"chat-goals",id,expected?.updatedAt,
+        beforeSave()
+        val note=storeNote("대화 목표",body,"chat-goals",id,expected?.updatedAt,
             com.user.localagent.automation.ChatGoalStore.MAX_STORED_GOAL)
+        check(getNote(id)==note)
+        note
     }
 
     private suspend fun storeNote(title:String,body:String,collection:String,id:String?,expectedUpdatedAt:Long?,maxBody:Int):NoteRecord {

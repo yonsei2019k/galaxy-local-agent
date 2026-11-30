@@ -436,11 +436,26 @@ class AgentBridge:
         _require(session is not None, "SESSION_MISSING_OR_RESTART_REVOKED", 410)
         _require(hmac.compare_digest(session.owner, owner), "SESSION_AUTHORITY", 403)
         now = self._now()
+        self._expire_session(session, now)
+        return session, now
+
+    def _expire_session(self, session, now):
         if session.state == "ACTIVE" and now >= session.deadline:
             self._revoke(session, "EXPIRED")
         if session.state == "ACTIVE" and now - session.phone_seen >= PHONE_LEASE_MS:
             self._revoke(session, "REVOKED")
-        return session, now
+
+    def _make_room(self, now):
+        if len(self._sessions) < self._limit:
+            return
+        # Keep recent receipts until space is needed. An old capability then gets
+        # 410, while the parent-run tombstone still forbids a second registration.
+        for session in self._sessions.values():
+            self._expire_session(session, now)
+            if session.state in ("CLOSED", "REVOKED", "EXPIRED") and session.active is None:
+                del self._sessions[session.session_id]
+                return
+        raise BridgeError("SESSION_CAPACITY", 429)
 
     @staticmethod
     def _role(session, capability):
@@ -526,8 +541,8 @@ class AgentBridge:
         _require(bool(catalog), "EMPTY_TOOL_CATALOG")
         _bounded_json(list(catalog.values()), 200_000)
         _require(owner not in self._owners, "PARENT_ALREADY_REGISTERED", 409)
-        _require(len(self._sessions) < self._limit, "SESSION_CAPACITY", 429)
         now = self._now()
+        self._make_room(now)
         phone, agent = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         s = _Session(str(uuid.uuid4()), owner, project, authority, digest, profile, catalog,
                      hashlib.sha256(phone.encode("ascii")).hexdigest(), agent, now + ttl,

@@ -242,7 +242,7 @@ class AgentRunService:Service() {
             return info.importance<=ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
         }
     }
-    private class Tracked(val threadId:String,val text:String,val token:String?,val since:Long=System.currentTimeMillis()){
+    private class Tracked(val threadId:String,val text:String,val token:String?,val since:Long=android.os.SystemClock.elapsedRealtime()){
         var approvalNotified=false
         var recovering=false
         var recoveryNoticeShown=false
@@ -314,9 +314,8 @@ class AgentRunService:Service() {
                     }
                 }else run.approvalNotified=false
                 val row=withContext(Dispatchers.IO){app.repository.chat.run(runId)}
-                val age=System.currentTimeMillis()-run.since
-                val done=if(row==null)age>60_000L else row.status !in setOf("queued","running","waiting_approval")
-                if(age>=RunCleanupHoldRegistry.MAX_HOLD_MILLIS||(done&&!cleanupHolds.isHeld(runId))){
+                val age=android.os.SystemClock.elapsedRealtime()-run.since
+                if(cleanupHolds.shouldReleaseTracking(runId,row?.status,age)){
                     runs.remove(runId)
                     cleanupHolds.clear(runId)
                     run.token?.let{RunKeepAlive.acknowledge(runId,it,false,"FOREGROUND_TRACKING_ENDED")}

@@ -12,6 +12,10 @@ import uniffi.ziphap_android.nativeCanWithholdPublicRead
 internal class PrivateResultWithheld(val kind: com.user.localagent.core.ConversationPrivacy.MatchKind) :
     IllegalStateException("PRIVATE_RESULT_WITHHELD")
 
+internal class PhoneCheckpointTimeout(val savingPlan:Boolean) : java.io.IOException(
+    if (savingPlan) "PHONE_PLAN_CHECKPOINT_TIMEOUT" else "PHONE_RESULT_CHECKPOINT_TIMEOUT"
+)
+
 enum class AgentSessionState { ACTIVE,CANCELLING,REVOKED,CLOSED,EXPIRED }
 data class AgentSessionSnapshot(
     val sessionId:String,val revision:Long,val state:AgentSessionState,val expiresAtEpochMs:Long,
@@ -51,7 +55,7 @@ class PhoneAgentExecution internal constructor(
  * A foreground child of one captured phone request. No background authority, automatic approval,
  * tool/intent classification, unknown-effect replay, raw-input upload or persistent session resume.
  * [execute] MUST use the existing scoped permission/approval executor and recheck live authority
- * immediately before every effect. [recordActual] joins its actual outcome to the parent host ledger.
+ * immediately before every effect. [recordActual] must accept the same call/result on a storage retry.
  */
 class ExternalAgentController(
     private val capture:ExternalAgentCapture,private val client:ExternalAgentClient,
@@ -60,6 +64,7 @@ class ExternalAgentController(
     private val recordActual:suspend(PhoneAgentExecution)->Unit,
     private val monotonicMs:()->Long={System.nanoTime()/1_000_000},
     private val heartbeatMs:Long=5000,
+    private val checkpointTimeoutMs:Long=10_000,
     private val onPlan:(suspend(ExternalAgentPlan)->Boolean)?=null,
 ) {
     enum class Phase { NEW,ACTIVE,EXECUTING,RESULT_PENDING,CANCELLED,UNKNOWN,CLOSED }
@@ -131,8 +136,10 @@ class ExternalAgentController(
         if(planAccepted==null){
             fence()
             // The callback must validate/select TaskGoal/readback and persist the encrypted context BEFORE true.
-            val accepted=withTimeout(10_000){checkNotNull(onPlan).invoke(plan)}
-            decidedPlan=plan;planAccepted=accepted
+            decidedPlan=plan
+            val accepted=withTimeoutOrNull(checkpointTimeoutMs){checkNotNull(onPlan).invoke(plan)}
+                ?:throw PhoneCheckpointTimeout(savingPlan=true)
+            planAccepted=accepted
         }
         fence()
         val accepted=checkNotNull(planAccepted)
@@ -163,10 +170,13 @@ class ExternalAgentController(
         val outgoing=if(kind==null)result else publicResultForCloud(entry.proposal.tool,result)
         if(!entry.recorded){
             // Preserve an actual effect even if cancellation arrives after execute returned.
-            withContext(NonCancellable){withTimeout(10_000){
+            val recorded=withContext(NonCancellable){withTimeoutOrNull(checkpointTimeoutMs){
                 recordActual(PhoneAgentExecution(capture.parentRunId,capture.projectBinding,capture.authorityRevision,
                     entry.proposal,result,withheldFromCloud=kind!=null&&outgoing?.success!=true))
+                true
             }}
+            currentCoroutineContext().ensureActive()
+            if(recorded!=true)throw PhoneCheckpointTimeout(savingPlan=false)
             entry.recorded=true
         }
         fence()
@@ -193,7 +203,17 @@ class ExternalAgentController(
             "이 공개 자료는 개인정보 보호 확인을 통과하지 못해 사용할 수 없습니다. 기존 허용 도구로 다른 공개 출처를 확인하거나 이미 확인한 자료만 답변에 사용하세요.",
             VerificationState.FAILED,"PUBLIC_READ_WITHHELD",effectNotApplied=true)
     }
-    suspend fun pumpOnce():Pump=gate.withLock {
+    suspend fun pumpOnce():Pump {
+        return try {
+            pumpWithLock()
+        } catch(timeout:PhoneCheckpointTimeout) {
+            currentCoroutineContext().ensureActive()
+            // An unacknowledged plan keeps its digest; a claimed call already has its cached outcome.
+            // Neither path can acquire another claim to retry this storage operation.
+            pumpWithLock()
+        }
+    }
+    private suspend fun pumpWithLock():Pump=gate.withLock {
         check(phase in setOf(Phase.ACTIVE,Phase.RESULT_PENDING)){"BRIDGE_NOT_ACTIVE"}
         fence()
         pending?.let { return@withLock send(it) }

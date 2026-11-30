@@ -62,19 +62,63 @@ class GoalTransientRetryTest {
     }
 
     @Test fun unchangedReadOnlyResearchGetsADelayedReplanButOwnerAndWriteStepsDoNot() {
-        val r=request().copy(goalSegment=segment().copy(noProgressSegments=2))
+        val verified=step().let { HarnessStep(it.tool,it.arguments,it.evidence.copy(observationDigest="1".repeat(16))) }
+        val r=request(steps=listOf(verified))
         fun row(q:QueuedChatRequest,code:String)=ChatRunRecord(id=q.runId,threadId=q.threadId,branchId=q.branchId,
             userMessageId=q.userMessageId,projectId=q.projectId,modelId=q.modelId,thinking=q.thinking,status="paused",contextJson=q.toJson(),errorCode=code,
             startedAt=started,finishedAt=started+100,updatedAt=started+100)
         val previousGoal=goal.copy(linkedRunIds=listOf("earlier",r.runId))
         val previousSegment=segment().copy(rootRunId="earlier",segmentIndex=2,totalSegments=2,parentRunId="earlier",
-            parentCheckpointDigest="a".repeat(64),consumedToolCalls=1,noProgressSegments=2)
+            parentCheckpointDigest="a".repeat(64),consumedToolCalls=1,noProgressSegments=1)
         val repeated=r.copy(goal=previousGoal,goalSegment=previousSegment,goalLedger=listOf(GoalLedgerEntry("earlier",0,r.previousSteps.single())))
         val checkpoint=row(repeated,"partial_verified_sources")
         assertTrue(goalTransientFailure(checkpoint))
-        assertTrue(goalSegmentDecision(checkpoint,previousGoal,"scope",started+100,false) is GoalSegmentDecision.Continue)
+        val lastTry=goalSegmentDecision(checkpoint,previousGoal,"scope",started+100,false) as GoalSegmentDecision.Continue
+        assertEquals(2,lastTry.binding.noProgressSegments)
+        val finalGoal=previousGoal.copy(linkedRunIds=previousGoal.linkedRunIds+"final-read")
+        val finalTry=repeated.copy(runId="final-read",goal=finalGoal,goalSegment=lastTry.binding,goalLedger=lastTry.ledger)
+        val unchanged=row(finalTry,"partial_verified_sources")
+        pause(GoalAutopilotPauseReason.NO_PROGRESS,goalSegmentDecision(unchanged,finalGoal,"scope",started+200,false))
+        val changedStep=HarnessStep(verified.tool,verified.arguments,verified.evidence.copy(observationDigest="2".repeat(16)))
+        val changed=row(finalTry.copy(previousSteps=listOf(changedStep)),"partial_verified_sources")
+        assertEquals(0,(goalSegmentDecision(changed,finalGoal,"scope",started+200,false) as GoalSegmentDecision.Continue).binding.noProgressSegments)
         assertFalse(goalTransientFailure(row(repeated,"awaiting_owner_input")))
         assertFalse(goalTransientFailure(row(repeated.copy(previousSteps=listOf(step(tool="save_note"))),"partial_verified_sources")))
+    }
+
+    @Test fun onlyAPreRegistrationOutageWithAnEmptySealedJournalGetsExtendedPcWaits() {
+        val original=request(retries=2,steps=emptyList()).copy(modelId=com.user.localagent.externalagent.ExternalAgentSettings.MODEL_ID)
+        val checkpoint=buildJsonObject {
+            put("binding",goalJournalBinding(original,"scope"))
+            put("calls",buildJsonArray {});put("inFlight",JsonNull);put("inFlightTool",JsonNull)
+            put("uncertain",false);put("closed",true);put("budget",18);put("startedAtMs",started);put("deadlineAtMs",started+1_000)
+            put("events",buildJsonArray {
+                listOf("created","started").forEachIndexed {i,type->add(buildJsonObject {
+                    put("sequence",i+1);put("timestampMs",started+i);put("kind",buildJsonObject {put("type",type)})
+                })}
+            })
+        }
+        fun context(journal:JsonObject)=JsonObject(Json.parseToJsonElement(original.toJson()).jsonObject+
+            ("sharedEngineState" to journal)).toString()
+        val offline=CloudStartupFailure(CloudStartupStage.REGISTER,com.user.localagent.compute.PcRegistrationOffline()).code
+        val parent=ChatRunRecord(id=original.runId,threadId=original.threadId,branchId=original.branchId,projectId=original.projectId,
+            userMessageId=original.userMessageId,modelId=original.modelId,thinking=false,status="paused",contextJson=context(checkpoint),errorCode=offline,
+            startedAt=started,finishedAt=started+100,updatedAt=started+100)
+        assertTrue(goalTransientFailure(parent))
+        val next=goalSegmentDecision(parent,goal,"scope",started+100,false) as GoalSegmentDecision.Continue
+        assertEquals(0,next.binding.noProgressSegments)
+        val wait=GoalWaitRecord("retry",goal.id,parent.threadId,parent.branchId,parent.id,original.externalAgentRevision,
+            WaitCondition.AtTime(started+30_000,false),started,started,started+100_000,dayKey="1970-01-01",transientParentDigest=goalRetryParentDigest(parent))
+        assertTrue(wait.matchesTransientParent(parent))
+        assertFalse(wait.matchesTransientParent(parent.copy(status="cancelled")))
+        assertFalse(goalTransientFailure(parent.copy(contextJson=original.toJson())))
+        assertFalse(goalTransientFailure(parent.copy(contextJson=context(JsonObject(checkpoint+("closed" to JsonPrimitive(false)))))))
+        assertFalse(goalTransientFailure(parent.copy(contextJson=context(JsonObject(checkpoint+("calls" to buildJsonArray { add("already-started") }))))))
+        assertFalse(goalTransientFailure(parent.copy(errorCode=CloudStartupFailure(CloudStartupStage.REGISTER,com.user.localagent.compute.PcUnavailable()).code)))
+        val legacy=parent.copy(status="failed",errorCode=CloudStartupFailure.LEGACY_REGISTER_UNAVAILABLE)
+        assertTrue(goalTransientFailure(legacy))
+        pause(GoalAutopilotPauseReason.TRANSIENT_FAILURE,goalSegmentDecision(legacy,goal,"scope",started+100,false))
+        assertFalse(goalTransientFailure(legacy.copy(contextJson=original.toJson())))
     }
 
     @Test fun waitingForPlanningCanCrossTheLastSegmentWithoutDroppingOriginalScope() {
