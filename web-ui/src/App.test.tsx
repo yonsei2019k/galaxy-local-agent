@@ -152,6 +152,26 @@ describe('live work in the conversation', () => {
     click('주말')
     expect(requests().filter(request => request.action === 'chooseReply')).toHaveLength(1)
   })
+
+  it('shows the same recorded outcome once and keeps the action and evidence beside its own answer', () => {
+    mount()
+    const reason = '다시 읽는 도중에 연결이 끊겼어요.'
+    const result = { id: 'partial', role: 'assistant', text: '저장 요청까지 보냈어요.', executionReport: ['메모 수정 요청 보냄'],
+      runStatus: { phase: 'incomplete', label: '작업 미완료', reason, action: 'open_pc_connection', actionLabel: 'PC 연결 보기' } }
+    const withReport = { ...task, phase: 'incomplete', assistantMessageId: result.id, detail: reason, liveReport: { plan, updates: [recovered] } }
+    const view = { ...base, messages: [user, result], tasks: [withReport] }
+    snapshot(view)
+    const transcript = host.querySelector('.messages')!
+    expect(transcript.textContent?.split(reason)).toHaveLength(2)
+    expect(transcript.querySelector('.run-status-card')).toBeNull()
+    expect(transcript.querySelector('details.execution-report')?.textContent).toContain(result.executionReport[0])
+    click('PC 연결 보기')
+    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'connections' } })
+    for (const other of [{ ...withReport, assistantMessageId: 'another' }, { ...withReport, detail: '' }, { ...withReport, liveReport: undefined }]) {
+      snapshot({ ...view, tasks: [other] })
+      expect(transcript.querySelector('.run-status-reason')?.textContent).toBe(reason)
+    }
+  })
 })
 
 describe('booking payment handoff', () => {

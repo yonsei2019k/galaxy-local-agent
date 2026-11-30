@@ -824,6 +824,7 @@ class MainActivity : ComponentActivity() {
                                 if(latestQuestion&&activity.replyChoices.isNotEmpty())
                                     put("choices",JsonArray(activity.replyChoices.map{it.toJson()}))
                                 activity.userMessageId?.let{put("messageId",it)}
+                                put("assistantMessageId",activity.assistantMessageId)
                                 if(activity.canOpenOwnerLogin&&inlineCredentials==null&&!connectionsOpen&&runForRoom==null)
                                     put("canReopenLogin",true)
                                 put("label",activity.userMessageId?.let(requestTitles::get)?.takeIf(String::isNotBlank)?:

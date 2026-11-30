@@ -112,6 +112,7 @@ export interface Task {
   detail: string
   canCancel: boolean
   messageId?: string
+  assistantMessageId?: string
   evidence?: Evidence[]
   choices?: ReplyChoice[]
   goalOwnerReply?: boolean
@@ -379,6 +380,7 @@ function liveReport(value: unknown): value is LiveWorkReport {
 function task(value: unknown): value is Task {
   return record(value) && strings(value, 'id', 'phase', 'label', 'detail') &&
     typeof value.canCancel === 'boolean' && (value.messageId === undefined || typeof value.messageId === 'string') &&
+    (value.assistantMessageId === undefined || typeof value.assistantMessageId === 'string') &&
     (value.canReopenLogin === undefined || typeof value.canReopenLogin === 'boolean') &&
     (value.progress === undefined || runProgress(value.progress)) &&
     (value.liveReport === undefined || liveReport(value.liveReport)) &&

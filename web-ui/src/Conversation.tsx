@@ -203,13 +203,14 @@ function dateLabel(message?: ConversationMessage) {
   return message?.sentAt === undefined ? null : conversationDate.format(message.sentAt)
 }
 
-function Message({ message, previous, previousHasCards, previews, enabled, latest, onCopy, onFiles, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
+function Message({ message, previous, previousHasCards, reportedWork, previews, enabled, latest, onCopy, onFiles, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
   message: ConversationMessage
   /** The newest answer keeps its small action row in view; every other message opens its actions on long-press. */
   latest?: boolean
   statusActions?: RunStatusActions
   previous?: ConversationMessage
   previousHasCards: boolean
+  reportedWork?: Task
   previews: ResultPreview[]
   enabled: boolean
   onCopy(messageId: string): void
@@ -232,6 +233,8 @@ function Message({ message, previous, previousHasCards, previews, enabled, lates
   const hasText = !!message.text.trim()
   const statusCard = statusCardFor(message)
   const statusAction = statusCard?.action ? statusActions?.[statusCard.action] : undefined
+  const statusAlreadyShown = hasText && statusCard && reportedWork?.phase === statusCard.phase &&
+    (!statusCard.reason || reportedWork.detail === statusCard.reason)
   const hasActions = (assistant || user) && hasText
   const [menuRequest, setMenuRequest] = useState(0)
   const revealed = menuRequest > 0
@@ -245,9 +248,12 @@ function Message({ message, previous, previousHasCards, previews, enabled, lates
       {startsGroup && <div className="message-label"><Character choice={character} size={24} decorative /> {author}</div>}
       {assistant ? <div className="assistant-text">
         {hasText && <RichAnswer text={message.text} onPrepareStay={onPrepareStay} photo={onStayPhoto ? { messageId: message.id, request: onStayPhoto } : undefined} />}
-        {statusCard && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
+        {statusCard && !statusAlreadyShown && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
+        {statusAlreadyShown && statusCard.instruction && <p className="run-status-instruction" dir="auto">{statusCard.instruction}</p>}
+        {statusAlreadyShown && statusAction && statusCard.actionLabel &&
+          <button type="button" className="run-status-action" disabled={!enabled} onClick={statusAction}>{statusCard.actionLabel}</button>}
         {/* The host's structured run report (not model text) as a grey card with a resting 집순이 face. */}
-        {!statusCard && !!report.length && <details className="execution-report" aria-label="확인한 내용" open={reportActive} key={reportActive ? "in-progress" : "settled"}>
+        {(!statusCard || statusAlreadyShown) && !!report.length && <details className="execution-report" aria-label="확인한 내용" open={reportActive} key={reportActive ? "in-progress" : "settled"}>
           <summary>확인한 내용</summary>
           <div className="execution-report-content">
             <span className="execution-report-face" aria-hidden="true"><Character choice={character} size={40} decorative /></span>
@@ -486,9 +492,14 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
               {messages.map((item, index) => {
                 const date = dateLabel(item)
                 const newDay = date !== null && date !== dateLabel(messages[index - 1])
+                const previous = messages[index - 1]
+                const adjacentWork = previous?.role === 'user' ? [
+                  ...(cardsByMessage.get(previous.id) ?? []),
+                  ...(websiteAnchor === previous.id ? [websiteWork ?? loginWork] : []),
+                ].find(task => task?.liveReport && task.phase !== 'clarification_record' && task.assistantMessageId === item.id) : undefined
                 return <Fragment key={item.id}>
                   {newDay && <div className="conversation-date">{date}</div>}
-                  <Message message={item} previous={messages[index - 1]}
+                  <Message message={item} previous={previous} reportedWork={adjacentWork}
                     previousHasCards={newDay || (index > 0 && (
                       !!cardsByMessage.get(messages[index - 1].id)?.length ||
                       websiteAnchor === messages[index - 1].id || approvalAnchor === messages[index - 1].id ||
