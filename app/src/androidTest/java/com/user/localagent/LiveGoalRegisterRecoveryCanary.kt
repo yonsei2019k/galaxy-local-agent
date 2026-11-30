@@ -1,0 +1,164 @@
+package com.user.localagent
+
+import android.os.Bundle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.user.localagent.compute.PcComputeSettings
+import com.user.localagent.compute.PcRegistrationOffline
+import com.user.localagent.core.*
+import com.user.localagent.data.ProjectSettings
+import com.user.localagent.engine.RustExecutionJournal
+import com.user.localagent.externalagent.ExternalAgentSettings
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/** Seeds an explicitly synthetic pre-send outage. The timer, successor, PC plan and file read must all be real. */
+@RunWith(AndroidJUnit4::class)
+class LiveGoalRegisterRecoveryCanary {
+    @Test fun scopedOfflineParentResumesThroughRealPcAndReadsTheFixtureOnce() = runBlocking(Dispatchers.IO) {
+        val test=InstrumentationRegistry.getInstrumentation()
+        val args=InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("liveGoalRecoveryApproved")=="true")
+        val context=test.targetContext
+        val version=context.packageManager.getPackageInfo(context.packageName,0).longVersionCode
+        check(version==args.getString("expectedVersion")?.toLongOrNull())
+        val app=(context.applicationContext as LocalAgentApplication).container
+        val coordinator=app.scopedRuns
+        val chat=app.repository.chat
+        check(!coordinator.hasActiveRuns.value && !coordinator.busy.value && chat.queuedRuns().isEmpty() && !app.imageStudio.state.value.running)
+        val model=ExternalAgentSettings.MODEL_ID
+        val authority=ExternalAgentSettings.get(context,model).capture()
+        check(authority.enabled && authority.allowsPersonalData && PcComputeSettings.get(context).snapshot()!=null)
+        val pcRevision=PcComputeSettings.get(context).captureTextAuthority().revision
+        val tag="qa-goal-reconnect-"+UUID.randomUUID()
+        val file="fixture.txt"
+        val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
+        val allowed=setOf("read_project_file")
+        val settings=ProjectSettings(modelId=model,useOwnerMemory=false,learnOwnerFacts=false,disabledTools=ToolRegistry.definitions.keys-allowed)
+        val project=chat.createProject(tag,settings)
+        val room=chat.createThread(project.id,tag)
+        val workspace=app.workspaceFor(project.id)
+        val access=chat.accessScope(room.id)
+        fun status(stage:String)=test.sendStatus(2,Bundle().apply {putString("goalReconnectStage",stage)})
+        var waitId:String?=null
+        try {
+            check(!workspace.state.value.external && workspace.list().isEmpty())
+            workspace.write(file,secret)
+            val text="현재 프로젝트에서 read_project_file로 fixture.txt 파일을 정확히 한 번 읽고 파일에 실제로 적힌 확인 코드를 답하세요. 파일을 변경하지 마세요."
+            val user=chat.addMessage(room.id,room.activeBranchId,"user",text)
+            val parent=chat.createRun(room.id,room.activeBranchId,user.id,model)
+            val goal=coordinator.goals.saveGuarded(access,GoalDefinition(threadId=room.id,projectId=project.id,outcome=text,
+                criteria=listOf(GoalCriterion(text="파일에서 실제로 읽은 확인 코드 제시")),status=GoalStatus.ACTIVE,linkedRunIds=listOf(parent.id)))
+            val segment=GoalSegmentBinding(goal.id,goal.updatedAt,goalWorkDigest(goal),access.scopeKey,access.threadRevision,
+                access.useOwnerMemory,access.memoryEnabled,parent.id,null,null,1,System.currentTimeMillis(),0,0)
+            val request=QueuedChatRequest(parent.id,room.id,room.activeBranchId,project.id,text,model,false,emptyList(),user.id,
+                workspaceBinding=workspace.bindingFingerprint(),goal=goal,goalSegment=segment,capturedPcRevision=pcRevision,
+                allowExternalAgent=true,externalAgentRevision=authority.revision)
+            chat.updateRunContext(parent.id,request.toJson())
+            chat.startRun(parent.id)
+            val profile=buildJsonObject {
+                put("profileId","subscription-codex");put("provider","codex_cli");put("modelId","provider-configured")
+                put("reasoning",JsonNull);put("maxToolCalls",18);put("deadlineMs",330_000);put("cloudAuthorized",true)
+            }
+            val checkpoint=RustExecutionJournal(goalJournalBinding(request,access.scopeKey).toString(),profile.toString()).use {
+                Json.parseToJsonElement(it.sealCheckpoint()).jsonObject
+            }
+            check(checkpoint.getValue("calls").jsonArray.isEmpty())
+            val contextJson=JsonObject(Json.parseToJsonElement(request.toJson()).jsonObject+
+                mapOf("sharedEngineState" to checkpoint,"goalActiveMs" to JsonPrimitive(1L))).toString()
+            val saved=chat.updateRun(parent.id,"paused",CloudStartupFailure(CloudStartupStage.REGISTER,PcRegistrationOffline()).code,contextJson)
+            check(goalTransientFailure(saved))
+            status("synthetic_offline_checkpoint")
+
+            ActivityScenario.launch(MainActivity::class.java).use {
+                coordinator.recoverVisibleGoal(parent.id,room.id)
+                val wait=checkNotNull(app.goalWaits.store.get(goal.id))
+                waitId=wait.id
+                check(wait.matchesTransientParent(saved))
+                val work=WorkManager.getInstance(context)
+                suspend fun jobs()=withContext(Dispatchers.IO) {
+                    work.getWorkInfosForUniqueWork("goal-wait-"+wait.id).get(10,TimeUnit.SECONDS)
+                }
+                coordinator.recoverVisibleGoal(parent.id,room.id)
+                check(jobs().size==1)
+                status("one_retry_registered")
+                withTimeout(420_000) {
+                    while(true) {
+                        val runs=chat.runsForThread(room.id)
+                        val children=runs.filter {it.id!=parent.id}.map {it to QueuedChatRequest.fromJson(it.contextJson)}
+                        val direct=children.filter {(_,child)->child.goalSegment?.parentRunId==parent.id}
+                        check(direct.size<=1) { "More than one direct successor for one offline checkpoint" }
+                        val reads=children.sumOf {(_,child)->child.previousSteps.drop(child.goalReadbackSeedCount).count {it.tool=="read_project_file"}}
+                        check(reads<=1) { "Fixture was read more than once" }
+                        for((row,child) in direct) {
+                            check(child.goal?.id==goal.id && child.goalSegment?.rootRunId==parent.id &&
+                                child.projectId==project.id && child.threadId==room.id && child.branchId==room.activeBranchId)
+                            check(child.capturedPcRevision==pcRevision && child.externalAgentRevision==authority.revision)
+                            check(child.previousSteps.all {it.tool in allowed})
+                            val exactRead=child.previousSteps.drop(child.goalReadbackSeedCount).singleOrNull {step->step.tool=="read_project_file" &&
+                                step.arguments["path"]==JsonPrimitive(file) && step.evidence.state==VerificationState.VERIFIED}
+                            val observation=child.goalWorkObservations.any {item->item.jsonObject.let {observed->
+                                observed["sourceRunId"]==JsonPrimitive(row.id) && observed["tool"]==JsonPrimitive("read_project_file") &&
+                                    observed.getValue("excerpt").jsonPrimitive.content.contains(secret)
+                            }}
+                            val phoneReply=chat.assistantForRun(row.id)?.text.orEmpty()
+                            if(exactRead!=null && observation && secret in phoneReply && row.status=="completed") {
+                                val receipt=checkNotNull(Json.parseToJsonElement(row.contextJson).jsonObject["externalAgentReceipt"]?.jsonObject)
+                                check(receipt["sessionClosed"]==JsonPrimitive(true) && receipt["actualPhoneCalls"]==JsonPrimitive(1))
+                                val state=jobs().single().state
+                                if(!state.isFinished) continue
+                                check(state==WorkInfo.State.SUCCEEDED)
+                                status("same_goal_real_pc_file_result_verified")
+                                return@withTimeout
+                            }
+                            if(row.status in setOf("failed","interrupted","cancelled"))
+                                error("Successor ended before the verified read: "+row.errorCode.orEmpty().take(80))
+                        }
+                        delay(250)
+                    }
+                }
+            }
+            assertEquals(secret,workspace.read(file))
+        } finally {
+            withContext(NonCancellable) {
+                val current=checkNotNull(chat.project(project.id))
+                check(current.title==tag && current.workspaceKey==project.id && current.settings==settings)
+                check(chat.threads.first().filter {it.projectId==project.id}.map {it.id}==listOf(room.id))
+                coordinator.goalMutation.lock()
+                try {
+                    coordinator.goals.loadGuarded(access)?.let { latest ->
+                        if(latest.status!=GoalStatus.COMPLETE)coordinator.goals.saveGuarded(access,latest.copy(status=GoalStatus.PAUSED))
+                    }
+                } finally { coordinator.goalMutation.unlock() }
+                withContext(Dispatchers.Main.immediate) { coordinator.stopThreadWork(room.id) }
+                withTimeout(30_000) {
+                    while(chat.runsForThread(room.id).any {it.status in setOf("queued","running","waiting_approval")} ||
+                        withContext(Dispatchers.Main.immediate){coordinator.executionForThread(room.id)!=null})delay(100)
+                }
+                coordinator.goals.loadGuarded(access)?.let { savedGoal ->
+                    app.goalWaits.store.get(savedGoal.id)?.let {wait->
+                        check(wait.threadId==room.id && wait.branchId==room.activeBranchId)
+                        app.goalWaits.cancel(wait)
+                        app.goalWaits.store.get(savedGoal.id)?.let {app.goalWaits.store.remove(it)}
+                    }
+                }
+                waitId?.let { WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+it).result.get(10,TimeUnit.SECONDS) }
+                check(!workspace.state.value.external && workspace.list().all {it.path==file})
+                workspace.discard()
+                chat.deleteProject(project.id,true)
+                check(chat.project(project.id)==null)
+                status("qa_project_removed")
+            }
+        }
+    }
+}
