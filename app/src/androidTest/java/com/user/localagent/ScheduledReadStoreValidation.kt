@@ -162,6 +162,7 @@ class ScheduledReadStoreValidation {
             val caller=chat.startRun(chat.createRun(room.id,room.activeBranchId).id)
             val due=System.currentTimeMillis()+60_000
             val id=chat.scheduleRead(caller.id,"Test clock","Check the clock",due,ScheduledReadPolicy.CLOCK_TOOL,true).id
+            chat.updateRun(caller.id,"completed")
             val queued=checkNotNull(chat.promoteScheduledRead(id,due))
             val output=chat.beginAssistant(id)
             val running=chat.startRun(id)
@@ -172,6 +173,7 @@ class ScheduledReadStoreValidation {
             assertEquals(running,chat.run(id))
             assertEquals(running,chat.promoteScheduledRead(id,due))
             assertEquals(0,chat.recoverInterruptedRuns(setOf(id)))
+            assertEquals(running,chat.run(id))
             val restored=checkNotNull(chat.recoverOrphanedRun(running))
             assertEquals("queued",restored.status)
             assertEquals(queued.userMessageId,restored.userMessageId)
