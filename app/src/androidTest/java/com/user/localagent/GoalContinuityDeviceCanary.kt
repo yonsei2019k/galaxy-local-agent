@@ -130,7 +130,11 @@ class GoalContinuityDeviceCanary {
         repo.chat.startRun(run.id)
         val clock = GoalActiveClock()
         val binding = goalJournalBinding(request, access.scopeKey).toString()
-        val call = ToolCall("read-fixture", "read_note", buildJsonObject { put("id", note.id) })
+        val call = ToolRegistry.validate(ToolCall("read-fixture", "read_note", buildJsonObject {
+            put("id", note.id)
+            put("scope", note.collection)
+            put("expectedUpdatedAt", note.updatedAt.toString())
+        }))
         val journal = RustExecutionJournal(binding, localGoalJournalProfile(request))
         GoalEffectRecorder(journal, { binding }) { checkpoint ->
             val envelope = Json.parseToJsonElement(request.toJson()).jsonObject
