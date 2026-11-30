@@ -61,6 +61,10 @@ internal fun observedGoalProgress(call:ToolCall,result:ToolResult):String? {
     val observation=when {
         call.name in goalBrowserTools -> {
             val page=payload?:return null
+            if(result.verificationSummary==com.user.localagent.compute.PC_DESTINATION_OBSERVED) {
+                val destination=com.user.localagent.compute.pcNavigationDestination(call,page)?:return null
+                return goalDigest("link\n"+destination)
+            }
             if (result.verificationSummary == BrowserNavigationRule.VERIFIED_SUMMARY) {
                 if (page["navigationRuleStatus"] != JsonPrimitive("verified")) return null
                 val url = (page["url"] as? JsonPrimitive)?.contentOrNull ?: return null
@@ -205,6 +209,8 @@ internal fun goalCriterionMatches(criterion:GoalCriterion,step:HarnessStep,goal:
 
 internal fun goalMilestoneKey(step:HarnessStep):String? =
     if(step.evidence.outcomeProof!=null) "proof:"+step.evidence.outcomeProof
+    else if(step.tool in setOf(PcBrowserToolCatalog.OPEN,PcBrowserToolCatalog.ACTION) &&
+        step.evidence.summary==com.user.localagent.compute.PC_DESTINATION_OBSERVED) goalProgressKey(step)
     else if(step.tool in setOf(AppBrowserToolCatalog.ACTION,PcBrowserToolCatalog.ACTION) &&
         step.evidence.summary==BrowserNavigationRule.VERIFIED_SUMMARY && BrowserNavigationRule.VERIFY in step.arguments) goalProgressKey(step)
     else if(step.tool in goalBrowserTools) null

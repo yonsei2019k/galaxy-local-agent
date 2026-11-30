@@ -75,19 +75,24 @@ internal class GoalWaitWork(private val context: Context) {
     }
 
     suspend fun confirmAuth(binding:String):Boolean {
-        val previous=store.all().singleOrNull { it.condition==WaitCondition.OwnerAuth(binding) && it.observedEvent==null && it.stopReason==null &&
-            it.resumedOnceFor!=it.id && it.deadlineAt>System.currentTimeMillis() } ?: return false
-        val confirmed=previous.copy(id=java.util.UUID.randomUUID().toString(),observedEvent=WakeEvent.OWNER_AUTH_DONE)
+        val now=System.currentTimeMillis()
+        val (previous,confirmed)=store.all().mapNotNull {record ->
+            if(record.condition!=WaitCondition.OwnerAuth(binding)) return@mapNotNull null
+            record.confirmOwnerAuth(binding,now,java.util.UUID.randomUUID().toString())?.let {record to it}
+        }.singleOrNull()?:return false
         if(!store.replace(confirmed,previous))return false
         val app=(context.applicationContext as? LocalAgentApplication)?.container
         app?.scopedRuns?.scope?.launch {
-            repeat(40) {
-                if(!confirmed.ordinaryBrowserAuth)app.scopedRuns.prepareScheduledGoalWait(confirmed)
-                val handled=if(confirmed.ordinaryBrowserAuth)app.scopedRuns.wakeBrowserAuth(confirmed)
-                    else app.scopedRuns.isGoalWaitReady(confirmed)&&app.scopedRuns.wakeGoal(confirmed,WakeEvent.OWNER_AUTH_DONE)
-                if(handled)return@launch
-                delay(250)
-            }
+            try {
+                repeat(40) {
+                    if(!confirmed.ordinaryBrowserAuth)app.scopedRuns.prepareScheduledGoalWait(confirmed)
+                    val handled=if(confirmed.ordinaryBrowserAuth)app.scopedRuns.wakeBrowserAuth(confirmed)
+                        else app.scopedRuns.isGoalWaitReady(confirmed)&&app.scopedRuns.wakeGoal(confirmed,WakeEvent.OWNER_AUTH_DONE)
+                    if(handled)return@launch
+                    delay(250)
+                }
+            } catch(cancel:CancellationException){throw cancel}
+              catch(error:Exception){FailureLog.record(context,"goal_auth_wake",error)}
         }
         arm(confirmed)
         return true
@@ -130,7 +135,9 @@ internal class GoalWaitWork(private val context: Context) {
         }
         val event=record.observedEvent?:return
         val app=(context.applicationContext as? LocalAgentApplication)?.container?:return
-        if(app.scopedRuns.isGoalWaitReady(record))app.scopedRuns.wakeGoal(record,event)
+        wakeVisible(record) {
+            if(app.scopedRuns.isGoalWaitReady(record))app.scopedRuns.wakeGoal(record,event)
+        }
     }
 
     suspend fun resumeConfirmedBrowserAuth(threadId:String,parentRunId:String) {
@@ -139,7 +146,17 @@ internal class GoalWaitWork(private val context: Context) {
                 it.observedEvent==WakeEvent.OWNER_AUTH_DONE&&it.stopReason==null&&it.resumedOnceFor!=it.id
         }?:return
         val app=(context.applicationContext as? LocalAgentApplication)?.container?:return
-        app.scopedRuns.wakeBrowserAuth(record)
+        wakeVisible(record) { app.scopedRuns.wakeBrowserAuth(record) }
+    }
+
+    private suspend fun wakeVisible(record:GoalWaitRecord,wake:suspend ()->Unit) {
+        try {
+            wake()
+        } catch(cancel:CancellationException){throw cancel}
+          catch(error:Exception){
+            FailureLog.record(context,"goal_visible_wake",error)
+            armAfterWake(record)
+        }
     }
 }
 
@@ -210,7 +227,6 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     private suspend fun pollPcMedia(app:com.user.localagent.AppContainer,record:GoalWaitRecord,
         condition:WaitCondition.MediaEnd):Result {
-        val now=System.currentTimeMillis()
         val parent=app.repository.chat.run(record.parentRunId)?:return Result.success()
         val request=com.user.localagent.QueuedChatRequest.fromJson(parent.contextJson)
         val probe=try {
@@ -224,9 +240,12 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
         if (!app.scopedRuns.isGoalWaitReady(record)) {
             return if (app.scopedRuns.settleUnreadyGoalWait(record)) Result.success() else Result.retry()
         }
+        val now=System.currentTimeMillis()
         val observation=(probe as? PairedMediaRead.Observed)?.page
         val player=observation?.player
-        val moved=player!=null&&record.playingPositionMs?.let { player.positionMs>=it+100 }==true
+        val elapsed=now-(record.lastMediaSampleAt?:record.createdAt)
+        val advanceSample=player!=null && player.positionMs!=player.durationMs
+        val moved=player!=null && advanceSample && record.playingPositionMs?.let { player.positionMs>=it+100 }==true
         val lastProgress=record.lastMediaProgressAt?:record.createdAt
         val event=when {
             now-record.createdAt !in 0 until GoalWaitPolicy.MEDIA_MAX_MS -> WakeEvent.MEDIA_LIMIT
@@ -235,8 +254,10 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
             observation?.loginRequired==true -> WakeEvent.LOGIN_EXPIRED
             observation==null||player==null||observation.pageUrl!=condition.pageUrl||
                 player.playerId+":"+player.epoch!=condition.playerSignature -> WakeEvent.PLAYER_GONE
-            MediaEndWatcher.endedDuringHandoff(player,record.playingPositionMs,record.playingDurationMs,
-                now-(record.lastMediaSampleAt?:record.createdAt)) -> WakeEvent.MEDIA_ENDED
+            player.seeking || record.playingPositionMs?.let {
+                player.positionMs-it !in 0..(elapsed.coerceAtLeast(0)*player.rate+2_000).toLong()
+            }==true -> WakeEvent.MEDIA_STALLED
+            MediaEndWatcher.endedDuringHandoff(player,record.playingPositionMs,record.playingDurationMs,elapsed) -> WakeEvent.MEDIA_ENDED
             player.ended -> WakeEvent.PLAYER_GONE
             !moved&&now-lastProgress>=GoalWaitPolicy.MEDIA_STALL_MS -> WakeEvent.MEDIA_STALLED
             else -> null
@@ -246,10 +267,12 @@ class GoalWaitWorker(context: Context, params: WorkerParameters) : CoroutineWork
             if(!app.goalWaits.store.replace(observed,record))return Result.success()
             return if(app.scopedRuns.wakeGoal(observed,event))Result.success() else Result.retry()
         }
+        // Some players report the final position one sample before they set ended.
+        // Retain the last pre-end position and its timestamp together.
         val next=record.copy(id=java.util.UUID.randomUUID().toString(),
             mediaPollAt=now+GoalWaitPolicy.mediaPollDelay(player?.positionMs,player?.durationMs,player?.rate,moved),lastMediaProgressAt=if(moved)now else lastProgress,
-            playingPositionMs=player?.positionMs?:record.playingPositionMs,
-            lastMediaSampleAt=if(player==null)record.lastMediaSampleAt else now)
+            playingPositionMs=if(advanceSample)player?.positionMs else record.playingPositionMs,
+            lastMediaSampleAt=if(advanceSample)now else record.lastMediaSampleAt)
         if(app.goalWaits.store.replace(next,record))app.goalWaits.arm(next)
         return Result.success()
     }

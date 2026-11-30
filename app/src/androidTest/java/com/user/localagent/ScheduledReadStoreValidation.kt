@@ -150,6 +150,7 @@ class ScheduledReadStoreValidation {
             chat.startRun(queued.id)
             assertEquals(listOf(scheduled.id to 0L),chat.pendingScheduledReadWakeups())
             assertEquals(ScheduledReadPolicy.STOP_REQUESTED,chat.cancelScheduledRead(original.id,queued.id).errorCode)
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
             assertTrue(runCatching { chat.verifyScheduledRead(queued.id,owner.id) }.isFailure)
             chat.recoverInterruptedRuns()
             assertEquals("cancelled",chat.promoteScheduledRead(queued.id,due)?.status)
@@ -281,6 +282,75 @@ class ScheduledReadStoreValidation {
                     assertEquals("queued",chat.recoverOrphanedRun(started)?.status)
                 }else assertEquals("scheduled_output_unconfirmed",restored.errorCode)
             }
+        }
+    }
+
+    @Test fun processDeathBeforeReadReusesBothMessagesAndNeverReplaysPublishedOutput() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val room = chat.createThread(title="Scheduled recovery")
+            val owner = chat.startRun(chat.createRun(room.id,room.activeBranchId).id)
+            val due = System.currentTimeMillis()+120_000
+            val schedule = chat.scheduleRead(owner.id,"Clock","Clock once",due,ScheduledReadPolicy.CLOCK_TOOL,clockReceiptOnly=true)
+            val queued = checkNotNull(chat.promoteScheduledRead(schedule.id,due))
+            val answer = chat.beginAssistant(schedule.id)
+            val started = chat.startRun(schedule.id)
+            val recovered = checkNotNull(chat.recoverOrphanedRun(started))
+            assertEquals("queued",recovered.status)
+            assertEquals(queued.contextJson,recovered.contextJson)
+            assertEquals(queued.userMessageId,recovered.userMessageId)
+            assertEquals(answer.id,chat.beginAssistant(schedule.id).id)
+            assertNull(chat.recoverOrphanedRun(started))
+            chat.startRun(schedule.id)
+            chat.verifyScheduledRead(schedule.id,room.id)
+            chat.writeRunAnswer(schedule.id,"Saved clock result")
+            chat.recoverInterruptedRuns()
+            assertEquals("interrupted",chat.run(schedule.id)?.status)
+            assertEquals("Saved clock result",chat.fullMessageText(answer.id))
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+        }
+    }
+
+    @Test fun orphanedReadCannotUseRevokedAuthority() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val project = chat.createProject("Scheduled scope change")
+            val room = chat.createThread(project.id,"Clock scope")
+            val owner = chat.startRun(chat.createRun(room.id,room.activeBranchId).id)
+            val due = System.currentTimeMillis()+120_000
+            val schedule = chat.scheduleRead(owner.id,"Notes","Read my notes",due,"search_notes")
+            chat.promoteScheduledRead(schedule.id,due)
+            val started = chat.startRun(schedule.id)
+            chat.updateProject(project.id,settings=ProjectSettings(disabledTools=setOf("search_notes")))
+            assertEquals("scheduled_scope_changed",chat.recoverOrphanedRun(started)?.errorCode)
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+        }
+    }
+
+    @Test fun futureReminderRepairsMissingAndObsoleteWorkOnce() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = (context.applicationContext as LocalAgentApplication).container
+        val system = WorkManager.getInstance(context)
+        val due = System.currentTimeMillis()+TimeUnit.HOURS.toMillis(4)
+        val record = app.repository.saveReminder("QA future reminder",due)
+        val workName = "reminder-delivery-${record.id}"
+        fun active() = system.getWorkInfosForUniqueWork(workName).get(5,TimeUnit.SECONDS).filterNot { it.state.isFinished }
+        try {
+            assertFalse(app.scheduler.verifyScheduled(record))
+            assertTrue(app.scheduler.restorePending(onlyMissing=true))
+            val first = active().single().id
+            val edited = app.repository.saveReminder("QA edited reminder",due+60_000,record.group,record.id,record.updatedAt)
+            assertFalse(app.scheduler.verifyScheduled(edited))
+            assertTrue(app.scheduler.restorePending(onlyMissing=true))
+            val current = active().single().id
+            assertNotEquals(first,current)
+            assertTrue(app.scheduler.verifyScheduled(edited))
+            assertTrue(app.scheduler.restorePending(onlyMissing=true))
+            assertEquals(current,active().single().id)
+        } finally {
+            app.scheduler.withMutation {
+                app.repository.deleteReminder(record.id)
+                app.scheduler.cancel(record.id)
+            }
+            system.cancelUniqueWork(workName).await()
         }
     }
 

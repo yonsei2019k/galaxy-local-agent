@@ -37,6 +37,9 @@ class MediaEndWatcherTest {
     @Test fun acceptsPlausibleEndBetweenVerifiedPlaybackAndWatcherStart() {
         val end=initial.copy(positionMs=56_000,paused=true,ended=true)
         assertTrue(MediaEndWatcher.endedDuringHandoff(end,52_000,56_000,4_000))
+        assertTrue(MediaEndWatcher.endedDuringHandoff(end,55_950,56_000,5_000))
+        assertFalse(MediaEndWatcher.endedDuringHandoff(end.copy(positionMs=55_951),55_950,56_000,5_000))
+        assertFalse(MediaEndWatcher.endedDuringHandoff(end.copy(seeking=true),55_950,56_000,5_000))
         assertFalse(MediaEndWatcher.endedDuringHandoff(end,1_000,56_000,4_000))
         assertFalse(MediaEndWatcher.endedDuringHandoff(end.copy(seeking=true),52_000,56_000,4_000))
         assertFalse(MediaEndWatcher.endedDuringHandoff(end,52_000,55_000,4_000))

@@ -203,6 +203,33 @@ class ExternalAgentController(
             "이 공개 자료는 개인정보 보호 확인을 통과하지 못해 사용할 수 없습니다. 기존 허용 도구로 다른 공개 출처를 확인하거나 이미 확인한 자료만 답변에 사용하세요.",
             VerificationState.FAILED,"PUBLIC_READ_WITHHELD",effectNotApplied=true)
     }
+    /** The host owns this post-login observation. Provider calls can queue during it but cannot execute here. */
+    internal suspend fun readAfterOwnerAuth(call:ToolCall,read:suspend ()->ToolResult):ToolResult=gate.withLock {
+        check(phase==Phase.ACTIVE && planAccepted==true && pending==null)
+        require(call.name in setOf("read_pc_browser_page","read_app_browser_page") &&
+            call.name in capture.phoneTools && call.arguments.isEmpty())
+        val result=executeWithHeartbeat(read) {
+            fence()
+            check(accept(client.poll()).state==AgentSessionState.ACTIVE){"BRIDGE_NOT_ACTIVE"}
+        }
+        fence()
+        check(result.id==call.id){"BRIDGE_EXECUTOR_ID"}
+        result
+    }
+
+    private suspend fun executeWithHeartbeat(work:suspend ()->ToolResult,pulse:suspend ()->Unit):ToolResult=coroutineScope {
+        val task=async { fence();work() }
+        executionJob=task
+        try {
+            while (!task.isCompleted) {
+                val result=withTimeoutOrNull(heartbeatMs){ task.await() }
+                if(result!=null)return@coroutineScope result
+                pulse()
+            }
+            task.await()
+        } finally { executionJob=null }
+    }
+
     suspend fun pumpOnce():Pump {
         return try {
             pumpWithLock()
@@ -250,23 +277,14 @@ class ExternalAgentController(
         fence()
         phase=Phase.EXECUTING
         try {
-            val actual=coroutineScope {
-                val task=async { fence();execute(call) }.also { executionJob=it }
-                var result:ToolResult?=null
-                while(result==null){
-                    result=withTimeoutOrNull(heartbeatMs){task.await()}
-                    if(result==null){
-                        // Read-only lease renewal while THIS claimed call awaits its own approval/effect.
-                        // It does not grant approval; execute's original permission/consent fence still owns that.
-                        val elapsed=monotonicMs()-startedAt
-                        check(!locallyCancelled&&elapsed>=0&&elapsed<capture.expiresAfterMs&&current().sameCapturedAuthority(capture)){"BRIDGE_AUTHORITY_CHANGED"}
-                        val pulse=accept(client.poll())
-                        val pulseCall=checkNotNull(pulse.pending)
-                        require(pulse.state==AgentSessionState.ACTIVE&&pulseCall.state==AgentPhoneCallState.CLAIMED&&
-                            pulseCall.fingerprint()==proposal.fingerprint()){"BRIDGE_CLAIM_LOST"}
-                    }
-                }
-                checkNotNull(result)
+            val actual=executeWithHeartbeat({execute(call)}) {
+                // Keep only the existing claim alive while the phone waits for approval or the effect.
+                val elapsed=monotonicMs()-startedAt
+                check(!locallyCancelled&&elapsed>=0&&elapsed<capture.expiresAfterMs&&current().sameCapturedAuthority(capture)){"BRIDGE_AUTHORITY_CHANGED"}
+                val pulse=accept(client.poll())
+                val pulseCall=checkNotNull(pulse.pending)
+                require(pulse.state==AgentSessionState.ACTIVE&&pulseCall.state==AgentPhoneCallState.CLAIMED&&
+                    pulseCall.fingerprint()==proposal.fingerprint()){"BRIDGE_CLAIM_LOST"}
             }
             require(actual.id==proposal.callId){"BRIDGE_EXECUTOR_ID"}
             entry.result=actual;pending=entry;phase=Phase.RESULT_PENDING
@@ -275,7 +293,7 @@ class ExternalAgentController(
         }catch(error:Throwable){
             phase=if(entry.result!=null)Phase.RESULT_PENDING else Phase.UNKNOWN
             throw error
-        }finally{ executionJob=null }
+        }
     }
     /** Idempotent revocation; an interrupted claimed effect remains unknown and cannot be replayed. */
     suspend fun cancel():AgentSessionSnapshot? {

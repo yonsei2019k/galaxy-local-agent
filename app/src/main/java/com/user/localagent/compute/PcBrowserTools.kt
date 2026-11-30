@@ -388,6 +388,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         remember(result)
         return ToolResult(call.id,true,compact(result),VerificationState.VERIFIED,
             when {
+                pcNavigationDestination(call,result)!=null -> PC_DESTINATION_OBSERVED
                 result["pageChanged"]==JsonPrimitive(false)->"$where 클릭 후 화면 전환 미확인"
                 result["performed"]==null->"$where 페이지를 실제로 읽음"
                 else->"$where 동작 후 페이지를 다시 읽음"
@@ -689,7 +690,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
             put("hint","이전 버튼은 누르지 않았어요. 같은 사이트를 새로 읽었어요. 현재 화면에서 목표에 맞는 항목을 다시 선택하세요.")
             put("currentPage",Json.parseToJsonElement(compact(page)))
         }
-        return failure.copy(content=response.toString(),verificationSummary="이전 버튼은 누르지 않음 · 현재 페이지 다시 확인")
+        return failure.copy(content=response.toString(),verificationSummary=PC_STALE_ACTION_READBACK)
     }
 
     private fun refused(call:ToolCall,error:String,shown:Boolean?=null,attemptedControl:String?=null)=ToolResult(call.id,false,
@@ -788,6 +789,43 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         }.getOrNull()}))
         put("dataOnly",true)
     }.toString()
+}
+
+internal const val PC_DESTINATION_OBSERVED = "PC에서 대상 페이지 도착 확인"
+internal const val PC_STALE_ACTION_READBACK = "이전 버튼은 누르지 않음 · 현재 페이지 다시 확인"
+private val destinationIdFields=setOf("courseid","lessonid","productid","roomid","itemid","vendoritemid","bookingid")
+
+/** A host observation of a destination, not proof that an order or other task completed. */
+internal fun pcNavigationDestination(call:ToolCall,page:JsonObject):String? {
+    if(call.name!=PcBrowserToolCatalog.OPEN && call.name!=PcBrowserToolCatalog.ACTION)return null
+    if(page["loginRequired"]!=JsonPrimitive(false) || page["blocked"]==JsonPrimitive(true) ||
+        page["externalHandoffBlocked"]==JsonPrimitive(true) || page["error"]!=null)return null
+    fun text(key:String)=(page[key] as? JsonPrimitive)?.takeIf {it.isString}?.content
+    if(text("snapshotId").isNullOrBlank() || text("text").isNullOrBlank())return null
+    val url=text("url")?:return null
+    val uri=runCatching {URI(url).normalize()}.getOrNull()?:return null
+    if(!uri.scheme.equals("https",ignoreCase=true) || uri.port !in setOf(-1,443) || uri.rawUserInfo!=null || !WebAgentPolicy.urlAllowed(url))return null
+    val host=uri.host?.lowercase(Locale.ROOT)?:return null
+    val path=uri.rawPath.orEmpty().ifEmpty {"/"}
+    if(call.name==PcBrowserToolCatalog.OPEN) {
+        val requested=(call.arguments["url"] as? JsonPrimitive)?.content?:return null
+        val target=runCatching {URI(requested).normalize()}.getOrNull()?:return null
+        if(!target.scheme.equals("https",ignoreCase=true) || !host.equals(target.host,ignoreCase=true) ||
+            target.rawUserInfo!=null || target.port !in setOf(-1,443) || target.rawPath.orEmpty().ifEmpty {"/"}!=path ||
+            target.rawQuery!=uri.rawQuery || target.rawFragment!=uri.rawFragment)return null
+    } else if(call.arguments["action"]!=JsonPrimitive("click") || page["publicNavigationReadback"]!=JsonPrimitive(true))return null
+    // Keep stable object identifiers in the digest input. A session ID on an unrelated site
+    // or an arbitrary tracking parameter must not turn a reload into a new milestone.
+    val keys=if(host in setOf("kairb.org","www.kairb.org") && path.startsWith("/cme/"))
+        destinationIdFields+"sid" else destinationIdFields
+    val identifiers=uri.rawQuery.orEmpty().split('&').mapNotNull { part->
+        val key=part.substringBefore('=').lowercase(Locale.ROOT)
+        if(key in keys)key to part.substringAfter('=',"") else null
+    }.groupBy({it.first},{it.second}).toSortedMap().mapNotNull { (key,values)->
+        val value=values.singleOrNull()?:return@mapNotNull null
+        if(value.length in 1..20 && value.all {it in '0'..'9'}) "$key=$value" else null
+    }
+    return host+path+if(identifiers.isEmpty())"" else identifiers.joinToString("&",prefix="?")
 }
 
 internal fun matchesCompletedMediaWait(wait:WaitCondition.MediaEnd?,url:String,sample:BrowserMediaSample):Boolean =

@@ -7,6 +7,17 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GoalRunLaunchGuardTest {
+    @Test fun parkedGoalRetriesUnavailableAuthorityLookupButBlocksConfirmedRevocation() {
+        val dbBusy=IllegalStateException("store unavailable")
+        fun lookup(readRevision:()->Long)=parkedAuthorityMatches {
+            requireGoalAuthority(readRevision()==7L){"revision changed"}
+        }
+        assertSame(dbBusy,runCatching {lookup {throw dbBusy}}.exceptionOrNull())
+        assertTrue(lookup {7L})
+        assertFalse(lookup {8L})
+        val cancelled=kotlinx.coroutines.CancellationException("cancelled")
+        assertSame(cancelled,runCatching {lookup {throw cancelled}}.exceptionOrNull())
+    }
     private val childId="10000000-0000-4000-8000-000000000001"
     private val parentId="20000000-0000-4000-8000-000000000002"
     private fun goal()=GoalDefinition("goal-a","thread-a","project-a","Synthetic goal",listOf(GoalCriterion("c-a","Actual output")),

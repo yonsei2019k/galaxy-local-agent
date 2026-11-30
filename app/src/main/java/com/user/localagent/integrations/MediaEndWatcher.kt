@@ -25,7 +25,8 @@ internal class MediaEndWatcher(
             val moved=sample.positionMs-start
             return sample.ended && !sample.seeking && duration==earlierDuration &&
                 start in 0 until duration && sample.positionMs in (duration-250)..(duration+250) &&
-                elapsedMs in 0..GoalWaitPolicy.MEDIA_MAX_MS && moved in 100..(elapsedMs*sample.rate+2_000).toLong()
+                elapsedMs in 1..GoalWaitPolicy.MEDIA_MAX_MS &&
+                moved in minOf(100L,duration-start)..(elapsedMs*sample.rate+2_000).toLong()
         }
     }
 

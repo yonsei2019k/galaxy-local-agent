@@ -1,6 +1,11 @@
 package com.user.localagent.integrations
 
 import com.user.localagent.compute.BrowserAgentTools
+import com.user.localagent.core.HarnessStep
+import com.user.localagent.core.StepEvidence
+import com.user.localagent.goalMilestoneKey
+import com.user.localagent.goalOutcomeProof
+import com.user.localagent.observedGoalProgress
 import com.user.localagent.core.AppBrowserToolCatalog
 import com.user.localagent.core.PcBrowserToolCatalog
 import com.user.localagent.core.ToolCall
@@ -23,6 +28,37 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppWebAgentDispatchTest {
+    @Test fun verifiedPcDestinationsEarnDistinctMilestonesWithoutProvingCompletion()=runBlocking {
+        val base="https://www.kairb.org"
+        var page=buildJsonObject {}
+        val browser=BrowserAgentTools(PcBrowserToolCatalog,"fixture",{true}){_,_->page}
+        suspend fun visit(requested:String, actual:String=requested, login:Boolean=false):String? {
+            val call=open(base+requested).copy(name=PcBrowserToolCatalog.OPEN)
+            page=buildJsonObject {
+                put("url",base+actual);put("snapshotId","current");put("loginRequired",login)
+                put("text","Page content for the selected date");putJsonArray("elements"){}
+            }
+            val result=browser.execute(call)
+            val evidence=StepEvidence(call.name,result.verification,result.verificationSummary,
+                progressDigest=observedGoalProgress(call,result))
+            assertNull(goalOutcomeProof(call,result))
+            return goalMilestoneKey(HarnessStep(call,evidence))
+        }
+        val first=visit("/catalog")
+        assertTrue(first!=null)
+        assertTrue(visit("","/")!=null)
+        assertEquals(first,visit("/catalog?day=2"))
+        val lesson=visit("/cme/vod_pop.php?sid=1932&utm_source=first")
+        assertTrue(lesson!=null)
+        assertEquals(lesson,visit("/cme/vod_pop.php?utm_source=other&sid=1932"))
+        assertTrue(visit("/cme/vod_pop.php?sid=1933")?.let {it!=lesson}==true)
+        assertEquals(first,visit("/catalog?sid=4521&session=old"))
+        assertTrue(visit("/catalog/item")?.let {it!=first}==true)
+        assertNull(visit("/catalog","/redirected"))
+        assertNull(visit("/catalog?day=2","/catalog?day=3"))
+        assertNull(visit("/catalog",login=true))
+    }
+
     @Test fun stalePcChoiceReadsNewControlsThenExecutesOnlyTheNewChoice()=runBlocking {
         val operations=mutableListOf<String>()
         val observed=snapshot(false)
@@ -38,6 +74,9 @@ class AppWebAgentDispatchTest {
         val refused=browser.execute(choose("obsolete"),canRefreshPage=true)
         assertFalse(refused.success)
         assertTrue(refused.effectNotApplied)
+        val rejected=choose("obsolete")
+        val history=listOf(com.user.localagent.core.HarnessStep(rejected,com.user.localagent.goalToolStepEvidence(rejected,refused)))
+        assertTrue(com.user.localagent.BrowserAuthContinuation.safeBeforeLogin(history))
         assertTrue(refused.content.contains("fresh"))
         assertEquals(listOf("open","read"),operations)
         assertTrue(browser.execute(choose("fresh")).success)

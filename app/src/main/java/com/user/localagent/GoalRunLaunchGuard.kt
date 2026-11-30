@@ -467,9 +467,20 @@ internal fun requireSameGoalAuthority(original:QueuedChatRequest,next:QueuedChat
     }}
 }
 
+internal class GoalAuthorityChanged(message:String):IllegalStateException(message)
+
+internal inline fun requireGoalAuthority(matches:Boolean,message:()->String) {
+    if(!matches)throw GoalAuthorityChanged(message())
+}
+
+internal inline fun parkedAuthorityMatches(checkAuthority:()->Unit):Boolean = try {
+    checkAuthority()
+    true
+} catch(_:GoalAuthorityChanged){false}
+
 internal fun requireGoalSegmentScope(request:QueuedChatRequest,access:ChatAccessScope) {
     val segment=request.goalSegment?:return
-    check(request.threadId==access.threadId&&request.projectId==access.projectId&&segment.scopeKey==access.scopeKey&&
+    requireGoalAuthority(request.threadId==access.threadId&&request.projectId==access.projectId&&segment.scopeKey==access.scopeKey&&
         segment.scopeRevision==access.threadRevision&&segment.useOwnerMemory==access.useOwnerMemory&&segment.memoryEnabled==access.memoryEnabled) {
         "목표 구간의 원래 자료 접근 범위·버전이 변경되었습니다."
     }

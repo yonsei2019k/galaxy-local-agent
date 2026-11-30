@@ -2,6 +2,12 @@ package com.user.localagent
 
 import com.user.localagent.compute.BrowserAgentTools
 import com.user.localagent.core.HarnessStep
+import com.user.localagent.core.AppBrowserToolCatalog
+import com.user.localagent.core.PcBrowserToolCatalog
+import com.user.localagent.core.BrowserNavigationRule
+import com.user.localagent.core.ObservedToolOutcome
+import com.user.localagent.compute.PC_DESTINATION_OBSERVED
+import com.user.localagent.compute.PC_STALE_ACTION_READBACK
 import com.user.localagent.core.ToolReadPolicy
 import com.user.localagent.core.VerificationState
 import com.user.localagent.core.ToolResult
@@ -135,13 +141,25 @@ internal object BrowserAuthContinuation {
             ?:pcTaskFromSteps(QueuedChatRequest.fromJson(contextJson).previousSteps,origin)
     }
 
-    fun pcTaskFromSteps(steps:List<HarnessStep>,origin:String):String? {
+    fun pcTaskFromSteps(steps:List<HarnessStep>,origin:String,observations:List<ObservedToolOutcome> = emptyList()):String? {
         if(steps.lastOrNull()?.tool !in setOf("open_pc_browser_page","read_pc_browser_page"))return null
-        val open=steps.lastOrNull {it.tool in com.user.localagent.core.PcBrowserToolCatalog.names &&
-            it.tool!="read_pc_browser_page"}?.takeIf {it.tool=="open_pc_browser_page"}?:return null
-        val raw=(open.arguments["url"] as? JsonPrimitive)?.content
+        val last=steps.lastOrNull(::changesPcPage)?:return null
+        val raw=when {
+            last.tool==PcBrowserToolCatalog.OPEN -> (last.arguments["url"] as? JsonPrimitive)?.content
+            verifiedNavigation(last) -> {
+                val observed=observations.lastOrNull {it.call.name==last.tool && it.call.arguments==last.arguments}?:return null
+                if(observed.result.verificationSummary!=PC_DESTINATION_OBSERVED ||
+                    observedGoalProgress(observed.call,observed.result)!=last.evidence.progressDigest)return null
+                (Json.parseToJsonElement(observed.result.content).jsonObject["url"] as? JsonPrimitive)?.content
+            }
+            else -> null
+        }
         return BrowserLoginRoutes.pairedTaskPage(raw,origin)
     }
+
+    fun changesPcPage(step:HarnessStep):Boolean =
+        step.tool in PcBrowserToolCatalog.names && step.tool!=PcBrowserToolCatalog.READ &&
+            !verifiedScroll(step) && !staleActionReadBack(step)
 
     fun canReopenPcLogin(steps:List<HarnessStep>):Boolean {
         if(!safeSteps(steps)||steps.last().tool !in setOf("open_pc_browser_page","read_pc_browser_page"))return false
@@ -175,7 +193,32 @@ internal object BrowserAuthContinuation {
         return safeBeforeLogin(steps.dropLast(1))
     }
 
+    private fun verifiedScroll(step:HarnessStep):Boolean {
+        if(step.tool !in setOf(PcBrowserToolCatalog.ACTION,AppBrowserToolCatalog.ACTION) || step.evidence.tool!=step.tool ||
+            step.evidence.state!=VerificationState.VERIFIED || step.evidence.effectNotApplied)return false
+        val args=step.arguments
+        return args.keys.all { it in setOf("action","snapshotId","direction") } &&
+            args["action"]==JsonPrimitive("scroll") &&
+            (args["snapshotId"] as? JsonPrimitive)?.let { it.isString && it.content.isNotBlank() }==true &&
+            (args["direction"]==null || args["direction"] in setOf(JsonPrimitive("up"),JsonPrimitive("down")))
+    }
+
+    private fun staleActionReadBack(step:HarnessStep):Boolean = step.tool==PcBrowserToolCatalog.ACTION &&
+        step.evidence.tool==step.tool && step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied &&
+        step.evidence.summary==PC_STALE_ACTION_READBACK
+
+    fun isNavigationReceipt(tool:String,summary:String):Boolean =
+        tool==PcBrowserToolCatalog.ACTION && summary==PC_DESTINATION_OBSERVED ||
+            tool==AppBrowserToolCatalog.ACTION && summary==BrowserNavigationRule.VERIFIED_SUMMARY
+
+    private fun verifiedNavigation(step:HarnessStep):Boolean = step.evidence.tool==step.tool &&
+        step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied && step.evidence.progressDigest!=null &&
+        step.arguments["action"]==JsonPrimitive("click") && isNavigationReceipt(step.tool,step.evidence.summary) &&
+        (step.tool==PcBrowserToolCatalog.ACTION ||
+            BrowserNavigationRule.LABEL in step.arguments && BrowserNavigationRule.VERIFY in step.arguments)
+
     fun safeBeforeLogin(steps:List<HarnessStep>)=steps.all { step ->
+        verifiedScroll(step) || verifiedNavigation(step) || staleActionReadBack(step) ||
             (ToolReadPolicy.isReadOnly(step.tool)||step.tool in setOf("open_app_browser_page","open_pc_browser_page")) &&
                 (step.evidence.state==VerificationState.VERIFIED || step.evidence.effectNotApplied)
     }

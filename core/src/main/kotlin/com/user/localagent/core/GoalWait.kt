@@ -50,7 +50,19 @@ data class GoalWaitRecord(
     val transientParentDigest: String? = null,
     val stopReason: GoalWaitStopReason? = null,
     val foregroundRetry: Boolean = false,
+    val ownerAuthConfirmedAt: Long? = null,
 ) {
+    fun confirmOwnerAuth(binding:String,now:Long,newId:String):GoalWaitRecord? {
+        if(condition!=WaitCondition.OwnerAuth(binding) || observedEvent!=null || stopReason!=null ||
+            resumedOnceFor==id || now>=deadlineAt)return null
+        return copy(id=newId,observedEvent=WakeEvent.OWNER_AUTH_DONE,ownerAuthConfirmedAt=now)
+    }
+
+    // Older records carry the host's deadline-checked event without its timestamp.
+    fun hasAcceptedOwnerAuth():Boolean = condition is WaitCondition.OwnerAuth &&
+        observedEvent==WakeEvent.OWNER_AUTH_DONE && stopReason==null && resumedOnceFor!=id &&
+        (ownerAuthConfirmedAt==null || ownerAuthConfirmedAt<deadlineAt)
+
     init {
         require(id.isNotBlank() && goalId.isNotBlank()) { "대기 기록에는 식별자가 필요합니다." }
         require(transientParentDigest==null || condition is WaitCondition.AtTime && !condition.needsPlayback && transientParentDigest.matches(Regex("[0-9a-f]{64}")))

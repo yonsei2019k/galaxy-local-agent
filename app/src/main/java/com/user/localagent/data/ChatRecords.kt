@@ -113,6 +113,8 @@ class ChatConverters {
     @Query("SELECT * FROM chat_runs WHERE threadId=:threadId AND branchId=:branchId AND (id NOT LIKE 'scheduled-read-%' OR userMessageId IS NOT NULL) ORDER BY createdAt DESC,id DESC LIMIT 1")
     suspend fun latestBranchRun(threadId:String,branchId:String):ChatRunRecord?
     @Query("SELECT * FROM chat_runs WHERE status IN ('scheduled','queued','running') AND id LIKE 'scheduled-read-%' ORDER BY createdAt,id") suspend fun scheduledReads():List<ChatRunRecord>
+    @Query("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE runId=:id AND name NOT IN ('work_trace_v1','work_receipt_v1'))")
+    suspend fun hasToolRun(id:String):Boolean
     @Query("SELECT * FROM chat_runs WHERE id=:id") fun observeRun(id:String):Flow<ChatRunRecord?>
     @Query("SELECT COUNT(*) FROM chat_runs WHERE id IN (:ids) AND threadId=:threadId AND projectId IS :projectId")
     suspend fun countScopedRuns(ids:List<String>,threadId:String,projectId:String?):Int
@@ -760,6 +762,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
                     put("scheduledResumeSegment",segment.id)
                 }.toString()
             snapshot==null && segment==null && "lastFinish" !in context && fullMessageText(output.id).isEmpty() &&
+                !verified && !dao.hasToolRun(row.id) &&
                 request.allowTools -> request.copy(previousSteps=emptyList(),continuation=null).toJson()
             else -> return stopped("scheduled_output_unconfirmed").also {dao.run(it)}
         }

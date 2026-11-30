@@ -35,6 +35,48 @@ class BrowserAuthContinuationTest {
         assertNotEquals(BrowserAuthContinuation.childId("parent-a"),BrowserAuthContinuation.childId("parent-b"))
     }
 
+    @Test fun verifiedScrollKeepsPairedTaskPageAndRequiresFreshReadAfterLogin() {
+        val origin="https://www.kairb.org"
+        val page="$origin/cme/cme_complete.php"
+        val open=HarnessStep("open_pc_browser_page",buildJsonObject {put("url",page)},
+            StepEvidence("open_pc_browser_page",VerificationState.VERIFIED,"opened"))
+        val args=buildJsonObject {put("action","scroll");put("snapshotId","snapshot-1");put("direction","down")}
+        val scroll=HarnessStep("act_on_pc_browser_page",args,StepEvidence("act_on_pc_browser_page",VerificationState.VERIFIED,"scrolled"))
+        val read=step("read_pc_browser_page",VerificationState.FAILED,true,BrowserAgentTools.PHONE_AUTH_REQUIRED)
+        val steps=listOf(open,scroll,read)
+        val request=QueuedChatRequest("run","thread","branch",null,"fixture","model",false,emptyList(),"user",previousSteps=steps)
+        val saved=JsonObject(Json.parseToJsonElement(request.toJson()).jsonObject+
+            (BrowserAuthContinuation.PC_LOGIN_ORIGIN_KEY to JsonPrimitive(origin))).toString()
+        assertTrue(BrowserAuthContinuation.canReopenLogin(saved))
+        assertEquals(page,BrowserAuthContinuation.pcTaskPage(saved))
+        assertEquals(read.tool,BrowserAuthContinuation.readAfterAuth(read))
+        for(unsafe in listOf(HarnessStep(scroll.tool,JsonObject(args+("action" to JsonPrimitive("click"))),scroll.evidence),
+            HarnessStep(scroll.tool,JsonObject(args+("text" to JsonPrimitive("value"))),scroll.evidence),
+            HarnessStep(scroll.tool,args,scroll.evidence.copy(state=VerificationState.UNVERIFIED)))) {
+            assertFalse(BrowserAuthContinuation.safeSteps(listOf(open,unsafe,read)))
+            assertNull(BrowserAuthContinuation.pcTaskFromSteps(listOf(open,unsafe,read),origin))
+        }
+    }
+
+    @Test fun onlyStaleActionWithHostReadbackKeepsOriginalTaskAfterLogin() {
+        val origin="https://www.kairb.org"
+        val url="$origin/course/details?id=4"
+        val open=HarnessStep("open_pc_browser_page",buildJsonObject {put("url",url)},
+            StepEvidence("open_pc_browser_page",VerificationState.VERIFIED,"opened"))
+        val call=com.user.localagent.core.ToolCall("old","act_on_pc_browser_page",
+            buildJsonObject {put("action","click");put("snapshotId","expired");put("ref","e2")})
+        val receipt=StepEvidence(call.name,VerificationState.FAILED,com.user.localagent.compute.PC_STALE_ACTION_READBACK,effectNotApplied=true)
+        val read=step("read_pc_browser_page",VerificationState.FAILED,true,BrowserAgentTools.PHONE_AUTH_REQUIRED)
+        fun history(evidence:StepEvidence)=listOf(open,HarnessStep(call,evidence),read)
+        assertTrue(BrowserAuthContinuation.safeSteps(history(receipt)))
+        assertEquals(url,BrowserAuthContinuation.pcTaskFromSteps(history(receipt),origin))
+        for(unknown in listOf(receipt.copy(effectNotApplied=false),receipt.copy(summary="SNAPSHOT_STALE"),
+            receipt.copy(summary="ACTION_OUTCOME_UNKNOWN"),receipt.copy(state=VerificationState.UNVERIFIED))) {
+            assertFalse(BrowserAuthContinuation.safeSteps(history(unknown)))
+            assertNull(BrowserAuthContinuation.pcTaskFromSteps(history(unknown),origin))
+        }
+    }
+
     @Test fun anotherReadOnlyAuthHandoffKeepsOriginalBrowserAndAuthority() {
         val original=QueuedChatRequest("parent","thread","branch",null,"check courses","auto",false,emptyList(),"user",
             capturedPcRevision=4L,allowExternalAgent=true,externalAgentRevision=7L)
@@ -49,6 +91,28 @@ class BrowserAuthContinuationTest {
         assertEquals(pcBrowserWorkKey(original),pcBrowserWorkKey(first))
         assertEquals(pcBrowserWorkKey(original),pcBrowserWorkKey(second))
         assertEquals(second,QueuedChatRequest.fromJson(second.toJson()))
+    }
+
+    @Test fun onlyObservedPublicLinkRestoresItsDestinationAfterLogin() {
+        val origin="https://www.kairb.org"
+        val url="$origin/course/public"
+        val action=com.user.localagent.core.ToolCall("click","act_on_pc_browser_page",buildJsonObject {
+            put("action","click");put("snapshotId","before");put("ref","e2")
+        })
+        val observed=com.user.localagent.core.ToolResult(action.id,true,buildJsonObject {
+            put("url",url);put("text","course");put("snapshotId","after");put("loginRequired",false)
+            put("publicNavigationReadback",true)
+        }.toString(),VerificationState.VERIFIED,com.user.localagent.compute.PC_DESTINATION_OBSERVED)
+        val proof=goalToolStepEvidence(action,observed).copy(progressDigest=observedGoalProgress(action,observed))
+        val read=step("read_pc_browser_page",VerificationState.FAILED,true,BrowserAgentTools.PHONE_AUTH_REQUIRED)
+        val history=listOf(HarnessStep(action,proof),read)
+        assertNotNull(proof.progressDigest)
+        assertTrue(BrowserAuthContinuation.safeSteps(history))
+        assertFalse(BrowserAuthContinuation.safeSteps(listOf(HarnessStep(action,proof.copy(progressDigest=null)),read)))
+        assertNull(BrowserAuthContinuation.pcTaskFromSteps(history,origin))
+        val actual=listOf(com.user.localagent.core.ObservedToolOutcome(action,observed))
+        assertEquals(url,BrowserAuthContinuation.pcTaskFromSteps(history,origin,actual))
+        assertNull(BrowserAuthContinuation.pcTaskFromSteps(history,"https://other.example.org",actual))
     }
 
     @Test fun statusTimeoutPreservesOnlyTheMatchingSettledLoginRead() {

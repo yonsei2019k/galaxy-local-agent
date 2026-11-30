@@ -1060,18 +1060,22 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
 
     private suspend fun requireCapturedGoalAuthority(request:QueuedChatRequest,archiveGuard:ArchivedGoalWriteGuard?=null) {
         if(request.goal==null)return
-        if(request.goalSegment!=null&&request.continuation==null)check(request.allowTools&&request.mode in setOf("act","debug"))
+        if(request.goalSegment!=null&&request.continuation==null)
+            requireGoalAuthority(request.allowTools&&request.mode in setOf("act","debug")){"목표 실행의 도구 사용 권한이 변경되었습니다."}
         val pc=com.user.localagent.compute.PcComputeSettings.get(context).captureTextAuthority()
-        request.capturedPcRevision?.let{check(pc.revision==it){"목표 실행의 PC 권한 버전이 변경되었습니다."}}
-        if(request.allowCloudText)check(pc.allowCloudText)
+        request.capturedPcRevision?.let{requireGoalAuthority(pc.revision==it){"목표 실행의 PC 권한 버전이 변경되었습니다."}}
+        if(request.allowCloudText)requireGoalAuthority(pc.allowCloudText){"목표 실행의 클라우드 권한이 변경되었습니다."}
         if(ExternalAgentSettings.isCloud(request.modelId)) {
             val external=ExternalAgentSettings.get(context,request.modelId).capture()
-            check(request.allowExternalAgent&&external.enabled&&external.revision==request.externalAgentRevision&&request.capturedPcRevision!=null) {"목표 실행의 클라우드 권한이 만료되었습니다."}
+            requireGoalAuthority(request.allowExternalAgent&&external.enabled&&external.revision==request.externalAgentRevision&&request.capturedPcRevision!=null) {"목표 실행의 클라우드 권한이 만료되었습니다."}
         }
-        request.pcDataBinding?.let{check(queueOwner.capturePcDataBindingForNewRun(request.threadId)==it){"목표 실행의 PC 자료 선택이 변경되었습니다."}}
+        request.pcDataBinding?.let {
+            val selected=com.user.localagent.connections.ConnectionHub.get(context).pc.readSelectionBinding(request.threadId)
+            requireGoalAuthority(selected==it){"목표 실행의 PC 자료 선택이 변경되었습니다."}
+        }
         for(id in request.goal.linkedRunIds.filterNot {it==request.runId}) {
-            val source=checkNotNull(app.repository.chat.run(id)){"이전 목표 실행의 실제 기록이 없습니다."}
-            check(source.threadId==request.threadId&&source.projectId==request.projectId&&source.status !in setOf("queued","running","waiting_approval")&&!goalSourceNativeEffectsUnresolved(source)) {
+            val source=app.repository.chat.run(id)?:throw GoalAuthorityChanged("이전 목표 실행의 실제 기록이 없습니다.")
+            requireGoalAuthority(source.threadId==request.threadId&&source.projectId==request.projectId&&source.status !in setOf("queued","running","waiting_approval")&&!goalSourceNativeEffectsUnresolved(source)) {
                 "이전 목표 실행의 실제 공통 기록이 없거나 효과가 불확실해 새 실행으로 우회하지 않았습니다."
             }
             archiveGuard?.inspect(requireGoalRunBinding(request.goal,source))
@@ -2715,7 +2719,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     check(live.permits(capture)&&authRead in live.phoneTools)
                     val read=ToolCall(UUID.randomUUID().toString(),authRead,buildJsonObject {})
                     status.value="로그인한 브라우저에서 이어갈 페이지 보는 중"
-                    val observed=effects.run(read,{noEffect(read,GOAL_JOURNAL_REFUSED)}){runCloudPlanTool(read)}
+                    val observed=controller.readAfterOwnerAuth(read) {
+                        effects.run(read,{noEffect(read,GOAL_JOURNAL_REFUSED)}){runCloudPlanTool(read)}
+                    }
                     persistStepEvidence()
                     if(!BrowserAuthContinuation.verifiedPage(observed)){
                         resumeReadFailure=observed
@@ -3357,9 +3363,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val requiredRead=authSource?.let {BrowserAuthContinuation.readAfterAuth(QueuedChatRequest.fromJson(it.contextJson).previousSteps.lastOrNull())}
         val pendingSource=authSource?.takeUnless {observedOutcomes.any {seen->seen.call.name==requiredRead&&BrowserAuthContinuation.verifiedPage(seen.result)}}
         val pcAuthTask=pcAuthOrigin?.let {origin->
-            BrowserAuthContinuation.pcTaskFromSteps(requestSteps,origin)
+            BrowserAuthContinuation.pcTaskFromSteps(requestSteps,origin,observedOutcomes)
                 ?:authSource?.contextJson?.takeIf {BrowserAuthContinuation.pcLoginOrigin(it)==origin &&
-                    requestSteps.none {step->step.tool in com.user.localagent.core.PcBrowserToolCatalog.names && step.tool!="read_pc_browser_page"} }
+                    requestSteps.none(BrowserAuthContinuation::changesPcPage) }
                     ?.let(BrowserAuthContinuation::pcTaskPage)
         }
         val updatedContext=(original-BrowserAuthContinuation.PC_LOGIN_ORIGIN_KEY-BrowserAuthContinuation.PC_LOGIN_TASK_PAGE_KEY-BrowserAuthContinuation.PENDING_SOURCE)+Json.parseToJsonElement(updated.toJson()).jsonObject+active+
@@ -4911,7 +4917,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 if(!BrowserAuthContinuation.allowsOrdinaryHandoff(original))return@withLock false
                 verifyBrowserAuthSource(parent,original)
                 app.goalWaits.store.get(runId)?.also {
-                    if(!it.ordinaryBrowserAuth||it.observedEvent!=null&&it.deadlineAt>now)return@withLock false
+                    if(!it.ordinaryBrowserAuth)return@withLock false
+                    if(it.hasAcceptedOwnerAuth())return@withLock app.goalWaits.arm(it)
                 }
             }
             val reopenPaired=goalWait && old?.reopenPairedLogin==true && original.previousSteps.lastOrNull()?.let { step->
@@ -4945,7 +4952,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                         if(goalWait){
                             if(!isGoalWaitReady(checkNotNull(old)))return@withLock false
                         }else verifyBrowserAuthSource(parent,original)
-                        val confirmed=newAuthRecord("pc-verified:"+UUID.randomUUID()).copy(observedEvent=WakeEvent.OWNER_AUTH_DONE)
+                        val verifiedBinding="pc-verified:"+UUID.randomUUID()
+                        val proposed=newAuthRecord(verifiedBinding)
+                        val confirmed=proposed.confirmOwnerAuth(verifiedBinding,System.currentTimeMillis(),proposed.id)?:return@withLock false
                         if(!app.goalWaits.register(confirmed,old))return@withLock false
                         if(!goalWait)app.repository.chat.updateRun(runId,"paused",errorCode="waiting_browser_auth")
                         app.goalWaits.arm(confirmed)
@@ -5032,7 +5041,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             }
             if(parent.status!="paused"||parent.errorCode!="waiting_browser_auth")return@withLock true
             try {
-                if(record.observedEvent!=WakeEvent.OWNER_AUTH_DONE||System.currentTimeMillis()>=record.deadlineAt){
+                if(!record.hasAcceptedOwnerAuth()){
+                    if(record.observedEvent==null && System.currentTimeMillis()<record.deadlineAt)return@withLock false
                     status.value="로그인 확인 시간이 끝났어요. 원래 요청은 대화에 남겨뒀어요."
                     app.repository.chat.updateRun(parent.id,"paused",errorCode="browser_auth_resume_expired")
                     val browser=com.user.localagent.integrations.AppWebAgent.get(context)
@@ -5060,6 +5070,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 queued.value=queued.value+child
                 status.value="로그인 확인 · 원래 작업 이어가는 중"
             } catch(cancel:CancellationException){throw cancel}
+            catch(error:android.database.SQLException){throw error}
             catch(error:Exception) {
                 FailureLog.record(context,"browser_auth_resume",error,"resume_rejected")
                 val current=app.repository.chat.run(parent.id)
@@ -5146,13 +5157,15 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     private suspend fun parkedGoalAuthorityMatches(record: GoalWaitRecord, request: QueuedChatRequest,
-        access: com.user.localagent.data.ChatAccessScope,parent:com.user.localagent.data.ChatRunRecord): Boolean = runCatching {
-        check(request.externalAgentRevision == record.authorityRevision)
-        check(parent.threadRevision==access.threadRevision && parent.projectId==access.projectId &&
-            parent.projectRevision==(access.projectId?.let {checkNotNull(app.repository.chat.project(it)).revision}?:0L))
+        access: com.user.localagent.data.ChatAccessScope,parent:com.user.localagent.data.ChatRunRecord): Boolean = parkedAuthorityMatches {
+        requireGoalAuthority(request.externalAgentRevision == record.authorityRevision){"기존 작업의 실행 권한이 변경되었습니다."}
+        val projectRevision=access.projectId?.let {app.repository.chat.project(it)?.revision
+            ?:throw GoalAuthorityChanged("기존 작업의 프로젝트가 없습니다.")}?:0L
+        requireGoalAuthority(parent.threadRevision==access.threadRevision && parent.projectId==access.projectId &&
+            parent.projectRevision==projectRevision){"기존 작업의 대화 또는 프로젝트 범위가 변경되었습니다."}
         requireGoalSegmentScope(request, access)
         requireCapturedGoalAuthority(request)
-    }.onFailure { if (it is CancellationException) throw it }.isSuccess
+    }
 
     /** Either retire a stale wake or persist why the same goal can no longer wake under its captured grant. */
     internal suspend fun settleUnreadyGoalWait(record: GoalWaitRecord): Boolean = withContext(Dispatchers.Main.immediate) {
@@ -5241,9 +5254,6 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             val active = goal.copy(status=GoalStatus.ACTIVE)
             var savedActive: GoalDefinition? = null
             try {
-                check(original.externalAgentRevision==record.authorityRevision)
-                requireGoalSegmentScope(original,access)
-                requireCapturedGoalAuthority(original)
                 check(!goalNativeEffectsUnresolved(parent,access.scopeKey,true))
                 if(now<record.deadlineAt&&event==WakeEvent.CONDITIONS_UNMET&&
                     !com.user.localagent.voice.AgentRunService.appOnScreen()) {
@@ -5308,6 +5318,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     }
                 }
             } catch (cancel: CancellationException) { throw cancel }
+            catch (error:android.database.SQLException) { throw error }
             catch (error: Exception) {
                 if(error is GoalRecoveryForegroundUnavailable && error.suppressed.isEmpty() && !stopPending() &&
                     app.goalWaits.store.get(record.goalId)==record && app.repository.chat.accessScope(record.threadId)==access) {
@@ -5631,7 +5642,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             }
             requestSteps+=HarnessStep(call,if(activeRequest?.goalSegment!=null)
                 evidence.copy(progressDigest=observedGoalProgress(call,observed),observationDigest=goalObservationDigest(call,observed),auditId=auditId,
-                    outcomeProof=auditId?.let {verifiedDraftProof?:goalOutcomeProof(call,observed)}) else evidence)
+                    outcomeProof=auditId?.let {verifiedDraftProof?:goalOutcomeProof(call,observed)})
+                else if(BrowserAuthContinuation.isNavigationReceipt(call.name,observed.verificationSummary))
+                    evidence.copy(progressDigest=observedGoalProgress(call,observed)) else evidence)
             auditOk=recordOutcomeSafely(call.name,observed.success,"${observed.verification.name} · ${observed.verificationSummary}",auditAlreadyStored=recorded)
             if (recorded && observed.success && !observed.effectNotApplied &&
                 observed.verification==VerificationState.VERIFIED &&

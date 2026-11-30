@@ -803,7 +803,7 @@ class AgentBridge:
         if not PC_BROWSER_TOOLS <= required or not required <= PC_BROWSER_TOOLS | PUBLIC_WEB_READS:
             return None
         calls = list(session.calls.values())
-        if {call.tool for call in calls} != required - {PC_BROWSER_READ}:
+        if {call.tool for call in calls} - {PC_BROWSER_READ} != required - {PC_BROWSER_READ}:
             return None
         if any(call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result
                or not call.result["success"] or call.result["verification"] != "VERIFIED"
