@@ -6,6 +6,7 @@ import android.os.Process
 import android.os.SystemClock
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.user.localagent.automation.ChatGoalStore
@@ -22,7 +23,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.*
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.*
@@ -32,7 +33,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
 
-/** Each phase uses a private, synthetic SQLCipher fixture. No model, site or owner database is accessed. */
+/** Goal records and tool data are isolated in SQLCipher. The foreground Activity supplies normal Android service eligibility. */
 @RunWith(AndroidJUnit4::class)
 class GoalContinuityDeviceCanary {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -161,7 +162,9 @@ class GoalContinuityDeviceCanary {
             val originalGoals = listOf(resolvedRow, unknownRow).associate { row ->
                 row.id to checkNotNull(ChatGoalStore(repo).load(row.threadId))
             }
-            val selected = dispatchRecoveredChild(repo)
+            val selected = ActivityScenario.launch(MainActivity::class.java).use {
+                dispatchRecoveredChild(repo)
+            }
             for (kind in listOf("resolved", "inflight")) {
                 val row = checkNotNull(repo.chat.run("c090-$kind"))
                 assertEquals("interrupted", row.status)
@@ -210,21 +213,46 @@ class GoalContinuityDeviceCanary {
         val coordinator = withContext(Dispatchers.Main) {
             ChatRunCoordinator(isolated, app, workerEngineFactory = { request ->
                 check(request.goalSegment?.parentRunId == "c090-resolved")
+                check(com.user.localagent.voice.RunKeepAlive.snapshot(request.runId).active)
                 check(selected.complete(request))
                 error("Synthetic test stops before choosing any model")
             }, contactLookup = { _, _ -> error("Unexpected contact lookup") },
                 externalIntentLauncher = { error("Unexpected external launch") })
         }
         try {
-            return withTimeout(30_000) {
+            return withTimeoutOrNull(30_000) {
                 val child = selected.await()
                 while (repo.chat.run(child.runId)?.errorCode != "EXECUTION_INITIALIZATION_FAILED") delay(25)
                 child
-            }
+            } ?: error(recoveryDiagnostics(repo, isolated, selected.isCompleted))
         } finally {
             coordinator.scope.coroutineContext[Job]?.cancelAndJoin()
             app.cancelIdleUnload()
         }
+    }
+
+    private suspend fun recoveryDiagnostics(repo:LocalRepository, isolated:Context, selected:Boolean):String {
+        val result=mutableListOf("engineFactoryReached=$selected",
+            "foreground="+com.user.localagent.voice.AgentRunService.appOnScreen())
+        for(kind in listOf("resolved","inflight")) {
+            val parent=repo.chat.run("c090-$kind") ?: continue
+            val goal=ChatGoalStore(repo).load(parent.threadId)
+            val runs=repo.chat.runsForThread(parent.threadId)
+            val states=runs.joinToString(",") { row ->
+                val code=row.errorCode?.takeIf {it.matches(Regex("[A-Za-z0-9_]{1,80}"))}.orEmpty()
+                val keepAlive=com.user.localagent.voice.RunKeepAlive.snapshot(row.id)
+                "${row.status}/$code/${keepAlive.phase}/${keepAlive.reason.orEmpty()}"
+            }
+            result.add("$kind=${goal?.status}/linked=${goal?.linkedRunIds?.size}/rows=$states")
+        }
+        val failures=File(isolated.getExternalFilesDir(null),"diagnostics/failures.log")
+        if(failures.isFile) {
+            val fields=Regex("""(?:stage|code|at)=[A-Za-z0-9_.:-]+""")
+            result.add("fixtureLog="+failures.readLines().takeLast(6).joinToString("|") {line->
+                fields.findAll(line).joinToString(",") {it.value}
+            })
+        }
+        return "Restart fixture did not reach admitted engine failure: "+result.joinToString(" ")
     }
 
     /** Explicit cleanup after a failed run is limited to the supplied synthetic fixture UUID. */
