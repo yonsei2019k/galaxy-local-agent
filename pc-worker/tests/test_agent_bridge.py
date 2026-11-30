@@ -16,7 +16,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deployed"))
 from agent_bridge import (AgentBridge, BridgeError, MAX_CALLS, MAX_EXTENDED_CALLS, PHONE_LEASE_MS, RESTART_POLICY,
-                          WorkspaceExecutor, canonical, parse_wire, result_digest)
+                          WorkspaceExecutor, _recovery_calculation_key, canonical, parse_wire, result_digest)
 
 
 def uid():
@@ -967,6 +967,125 @@ class AgentBridgePlanTests(unittest.TestCase):
             _, state = self.phone_request("GET")
             self.phone_request("POST", "/close", {"revision": state["revision"]})
             self.assertEqual([], self.broker.task_evidence(self.owner, self.sid, self.phone)["verifiedPcTools"])
+
+    def test_partial_one_tool_can_read_another_target_without_rereading_the_first(self):
+        self.owner = uid()
+        self.grant["parentRunId"] = self.owner
+        self.grant["phoneTools"] = [note_tool() | {"name": "read_note"}, clock_tool()]
+        self._register()
+        self.accept(self.plan(["read_note"]))
+        first_args = {"content": "synthetic A"}
+        first, (status, _) = self.propose("read_note", first_args)
+        self.assertEqual(202, status)
+        _, ack = self.claim(first)
+        self.post_result(first, ack)
+
+        recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True,
+                                                     continue_partial_reads=True)
+        self.assertNotIn("readObservationsComplete", recovery)
+        self.assertEqual([], recovery["remainingReads"])
+        self.assertEqual(["read_note"], recovery["alternateTargetReads"])
+        self.assertEqual([first_args], [entry["arguments"] for entry in recovery["observedReads"]])
+        skip = self.propose("read_note", first_args)[1][1]
+        self.assertEqual("RECOVERY_READ_REPEAT", skip["reason"])
+        self.assertEqual(403, self.propose("get_current_datetime")[1][0])
+        self.assertEqual(202, self.propose("read_note", {"content": "synthetic B"})[1][0])
+
+    def test_calculation_recovery_skips_only_equivalent_ascii_whitespace(self):
+        self.owner = uid()
+        self.grant["parentRunId"] = self.owner
+        self.grant["phoneTools"] = [{"name": "calculate", "description": "synthetic decimal calculator",
+            "inputSchema": {"type": "object", "required": ["expression"], "additionalProperties": False,
+                            "properties": {"expression": {"type": "string", "minLength": 1, "maxLength": 512},
+                                           "decimalPlaces": {"type": "integer", "minimum": 0, "maximum": 18}}}}]
+        self._register()
+        self.accept(self.plan(["calculate"]))
+        arguments = {"expression": "12.0*(3+.5)"}
+        first, (status, _) = self.propose("calculate", arguments)
+        self.assertEqual(202, status)
+        _, ack = self.claim(first)
+        self.post_result(first, ack, verified("42"))
+
+        self.assertIsNotNone(self.broker.read_recovery_context(
+            self.owner, self.sid, self.phone, before_plan=True, continue_partial_reads=True,
+        ))
+        before = self.phone_request("GET")[1]["lastSequence"]
+        spaced = arguments | {"expression": " 12.0\t* (3 +\n .5) "}
+        for equivalent in (spaced, spaced | {"decimalPlaces": 8}):
+            _, (status, result) = self.propose("calculate", equivalent)
+            self.assertEqual((200, "RECOVERY_READ_REPEAT"), (status, result["reason"]))
+            self.assertEqual(before, self.phone_request("GET")[1]["lastSequence"])
+        for distinct in (arguments | {"expression": "12.0*(3+.6)"}, arguments | {"decimalPlaces": 9}):
+            proposed, (status, _) = self.propose("calculate", distinct)
+            self.assertEqual(202, status)
+            _, ack = self.claim(proposed)
+            self.post_result(proposed, ack)
+
+    def test_calculation_recovery_keys_preserve_numeric_boundaries_and_rounding_options(self):
+        bare = _recovery_calculation_key({"expression": "12.0*(3+.5)"})
+        self.assertIsNotNone(bare)
+        self.assertNotEqual(bare, _recovery_calculation_key({"expression": "1 2.0*(3+.5)"}))
+        self.assertEqual(bare, _recovery_calculation_key({"expression": "12.0*(3+.5)", "decimalPlaces": 8}))
+        self.assertNotEqual(bare, _recovery_calculation_key({"expression": "12.0*(3+.5)", "decimalPlaces": 9}))
+        self.assertIsNone(_recovery_calculation_key({"expression": "12.0*(3+.5)", "decimalPlaces": True}))
+        for value in ("12.0×(3+.5)", "12.0\u00a0*(3+.5)", "12.0e0*(3+.5)", "12.0*(3+.5) " * 80):
+            self.assertIsNone(_recovery_calculation_key({"expression": value}))
+
+    def test_partial_with_unverified_read_cannot_resume_or_issue_another_target(self):
+        self.owner = uid()
+        self.grant["parentRunId"] = self.owner
+        self.grant["phoneTools"] = [note_tool() | {"name": "read_note"}]
+        self._register()
+        self.accept(self.plan(["read_note"]))
+        for target, verification in (("synthetic A", "VERIFIED"), ("synthetic B", "UNVERIFIED")):
+            proposed, (status, _) = self.propose("read_note", {"content": target})
+            self.assertEqual(202, status)
+            _, ack = self.claim(proposed)
+            self.post_result(proposed, ack, verified() | {"verification": verification})
+
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True,
+                                                            continue_partial_reads=True))
+        status, failure = self.propose("read_note", {"content": "synthetic C"})[1]
+        self.assertEqual((409, "CALL_ALREADY_ACTIVE"), (status, failure["error"]))
+        snapshot = self.phone_request("GET")[1]
+        self.assertEqual(2, snapshot["lastSequence"])
+        self.assertEqual("UNKNOWN_EFFECT", snapshot["pendingCall"]["state"])
+
+    def test_partial_mixed_note_patch_keeps_original_review_and_readback_authority(self):
+        self.owner = uid()
+        self.grant["parentRunId"] = self.owner
+        self.grant["phoneTools"] = [note_tool() | {"name": "read_note"}, note_tool() | {"name": "patch_note"}]
+        self._register()
+        self.accept(self.plan(["read_note", "patch_note"]))
+        arguments = {"content": "synthetic A"}
+        first, _ = self.propose("read_note", arguments)
+        _, ack = self.claim(first)
+        self.post_result(first, ack)
+        recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True,
+                                                     continue_partial_reads=True)
+        self.assertEqual(["read_note", "patch_note"], recovery["acceptedTools"])
+        self.assertNotIn("alternateTargetReads", recovery)
+        self.assertNotIn("readObservationsComplete", recovery)
+
+        patch, (status, _) = self.propose("patch_note", {"content": "synthetic change"})
+        self.assertEqual(202, status)
+        _, patch_ack = self.claim(patch)
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True,
+                                                            continue_partial_reads=True))
+        self.post_result(patch, patch_ack)
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True,
+                                                            continue_partial_reads=True))
+        self.assertEqual(202, self.propose("read_note", arguments)[1][0])
+
+    def test_partial_without_an_alternate_target_remains_final_answer_only(self):
+        self.accept()
+        first, _ = self.propose()
+        _, ack = self.claim(first)
+        self.post_result(first, ack)
+        recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True,
+                                                     continue_partial_reads=True)
+        self.assertTrue(recovery["readObservationsComplete"])
+        self.assertEqual("RECOVERY_FINAL_ANSWER_ONLY", self.propose()[1][1]["error"])
 
 
 class WorkspaceBridgeTests(unittest.TestCase):

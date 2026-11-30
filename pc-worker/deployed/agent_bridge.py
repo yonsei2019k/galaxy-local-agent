@@ -305,6 +305,27 @@ def _validate(value, schema, path=""):
                 _validate(item, schema["items"], f"{path}/{index}")
 
 
+_CALCULATION_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]*)?|\.[0-9]+|[-+*/()]|[ \t\r\n]+")
+
+
+def _recovery_calculation_key(arguments):
+    """Match the ASCII token boundaries of the phone's OfficeToolEngine calculator."""
+    expression = arguments.get("expression")
+    if type(expression) is not str or not 1 <= len(expression) <= 512:
+        return None
+    if set(arguments) - {"expression", "decimalPlaces"}:
+        return None
+    # OfficeToolEngine.calculation uses 8 display places when the option is omitted.
+    places = arguments.get("decimalPlaces", 8)
+    if type(places) is not int or not 0 <= places <= 18:
+        return None
+    pieces = _CALCULATION_TOKEN.findall(expression)
+    if "".join(pieces) != expression:
+        return None
+    tokens = tuple(piece for piece in pieces if piece[0] not in " \t\r\n")
+    return (tokens, places) if tokens else None
+
+
 def result_digest(result):
     _shape(result, ("success", "content", "verification", "effectNotApplied"))
     _require(type(result["success"]) is bool and type(result["effectNotApplied"]) is bool, "RESULT_BOOLEAN")
@@ -617,7 +638,7 @@ class AgentBridge:
             return False
 
     def read_recovery_context(self, owner, session_id, capability, *, before_plan=False, settled_only=False,
-                              finish_public_gap=False):
+                              continue_partial_reads=False, finish_public_gap=False):
         """Reconsider safe reads, or finish a planned browser observation without navigating again."""
         with self._lock:
             session, _ = self._session(owner, session_id)
@@ -682,6 +703,7 @@ class AgentBridge:
                     failed.append(entry)
                 else:
                     return None
+            read_only = required <= reads
             all_required_reads_verified = required <= verified_tools
             out_of_calls = len(session.calls) >= session.max_calls or session.rejected_calls >= MAX_REJECTED_CALLS
             if finish_public_gap:
@@ -699,9 +721,18 @@ class AgentBridge:
                 context["observationsOmitted"] = len(context["observedReads"]) < len(observed)
                 session.read_recovery_tools = frozenset(remaining)
                 return copy.deepcopy(context)
+            # Reading one target does not fulfill every lookup using the same tool.
+            # A partial report may reconsider an alternate target in an already accepted read-only plan.
+            completed = [name for name in plan["requiredTools"] if name in verified_tools]
+            alternates = [name for name in completed
+                          if session.tools[name]["inputSchema"].get("properties")
+                          or session.tools[name]["inputSchema"].get("oneOf")]
+            continue_alternate = (continue_partial_reads and before_plan and not settled_only
+                                  and read_only and not recall_plan and not failed and bool(alternates)
+                                  and not out_of_calls and not session.finalize_reads_only)
             if (observed and (before_plan or settled_only)
-                    and ((all_required_reads_verified and not failed) or
-                         (out_of_calls and set(plan["requiredTools"]) <= reads))):
+                    and ((all_required_reads_verified and not failed and not continue_alternate)
+                         or (out_of_calls and read_only))):
                 context = {"planAccepted": True, "acceptedTools": [], "readObservationsComplete": True,
                            "readBudgetExhausted": out_of_calls, "observationsOmitted": False,
                            "failedReads": [], "observedReads": []}
@@ -714,7 +745,7 @@ class AgentBridge:
                 context["observationsOmitted"] = len(context["observedReads"]) < len(observed)
                 session.finalize_reads_only = True
                 return copy.deepcopy(context)
-            if all_required_reads_verified or session.finalize_reads_only or out_of_calls:
+            if (all_required_reads_verified and not continue_alternate) or session.finalize_reads_only or out_of_calls:
                 return None
             if recall_plan:
                 # A recovery provider sees only phone-delivered receipts. It can finish
@@ -736,22 +767,12 @@ class AgentBridge:
             if settled_only:
                 return None
             context = {"planAccepted": True, "acceptedTools": plan["requiredTools"], "failedReads": failed, "observedReads": observed}
-            if required <= reads:
-                # A confirmed input-free read has no alternate target. Argument-bearing
-                # tools may still read another target inside the original accepted plan.
-                completed, remaining, alternates = [], [], []
-                for name in plan["requiredTools"]:
-                    if name not in verified_tools:
-                        remaining.append(name)
-                        continue
-                    completed.append(name)
-                    schema = session.tools[name]["inputSchema"]
-                    if schema.get("properties") or schema.get("oneOf"):
-                        alternates.append(name)
+            if read_only:
+                remaining = [name for name in plan["requiredTools"] if name not in verified_tools]
                 context.update(completedReadTools=completed, remainingReads=remaining, alternateTargetReads=alternates)
             if len(canonical(context)) > 16384:
                 return None
-            if required <= reads:
+            if read_only:
                 session.read_recovery_tools = frozenset(remaining + alternates)
             return copy.deepcopy(context)
 
@@ -967,9 +988,12 @@ class AgentBridge:
                         _require(s.active is None, "CALL_ALREADY_ACTIVE", 409)
                         _validate(arguments, s.tools[tool]["inputSchema"])
                         if s.read_recovery_tools is not None:
-                            if any(c.payload_digest == payload and c.state == "COMPLETED"
+                            calculation = _recovery_calculation_key(arguments) if tool == "calculate" else None
+                            if any(c.tool == tool and c.state == "COMPLETED"
                                    and c.source == "PHONE_EXECUTOR" and c.result and c.result["success"]
                                    and c.result["verification"] == "VERIFIED" and not c.result["effectNotApplied"]
+                                   and (c.payload_digest == payload or
+                                        (calculation is not None and _recovery_calculation_key(c.arguments) == calculation))
                                    for c in s.calls.values()):
                                 s.rejected_calls += 1  # No new call or revision for a verified duplicate.
                                 return 200, {"callId": cid, "state": "SKIPPED", "reason": "RECOVERY_READ_REPEAT"}

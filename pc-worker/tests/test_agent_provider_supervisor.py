@@ -7,7 +7,9 @@ import threading
 from types import SimpleNamespace
 import unittest
 import uuid
-from unittest.mock import Mock
+from unittest.mock import Mock, call, patch
+
+import test_agent_bridge as bridge_fixtures
 
 from agent_bridge import AgentBridge, BridgeError
 from agent_provider_supervisor import AgentProviderSupervisor, load_config
@@ -451,6 +453,75 @@ class ProviderSupervisorTests(unittest.TestCase):
         self.assertEqual("PROVIDER_RUN_FAILED", state["errorCode"])
         call = next(row for row in bridge.task_evidence(owner, sid, phone)["phoneCalls"] if row["callId"] == call_id)
         self.assertEqual("CANCELLED", call["state"])
+
+    def test_only_explicit_partial_requests_alternate_target_recovery(self):
+        for state in ("partial", "failed", "needs_input", "reported_done"):
+            with self.subTest(state=state):
+                def runner(config, bootstrap, request, *, read_recovery=None, **kwargs):
+                    return AgentReport(state, "synthetic", "", 3, 1)
+                bridge, manager = self.fixture(runner)
+                bridge.read_recovery_context.return_value = None
+                manager.launch(OWNER, SID, "phone", "synthetic request")
+                self.finished(manager)
+                expected = [call(OWNER, SID, "phone", before_plan=state != "reported_done",
+                                 continue_partial_reads=state == "partial")]
+                if state in {"partial", "reported_done"}:
+                    expected.append(call(OWNER, SID, "phone", finish_public_gap=True))
+                self.assertEqual(expected, bridge.read_recovery_context.call_args_list)
+
+    def test_partial_recovery_executes_only_a_different_target_on_the_original_broker_session(self):
+        fixture = bridge_fixtures.AgentBridgePlanTests()
+        fixture.setUp()
+        fixture.owner = bridge_fixtures.uid()
+        fixture.grant["parentRunId"] = fixture.owner
+        fixture.grant["phoneTools"] = [bridge_fixtures.note_tool() | {"name": "read_note"}]
+        fixture._register()
+        fixture.accept(fixture.plan(["read_note"]))
+        first_args, next_args = {"content": "synthetic A"}, {"content": "synthetic B"}
+        attempts = []
+        executed = []
+
+        def verify_phone_read(arguments):
+            proposed, (status, _) = fixture.propose("read_note", arguments)
+            self.assertEqual(202, status)
+            _, ack = fixture.claim(proposed)
+            _, (result_status, _) = fixture.post_result(proposed, ack, bridge_fixtures.verified(arguments["content"]))
+            self.assertEqual(200, result_status)
+            executed.append(arguments)
+
+        def runner(config, bootstrap, request, *, read_recovery=None, **kwargs):
+            attempts.append((bootstrap["sessionId"], request))
+            if read_recovery is None:
+                verify_phone_read(first_args)
+                return AgentReport("partial", "first observed", "", 1, 1)
+            self.assertEqual([first_args], [row["arguments"] for row in read_recovery["observedReads"]])
+            self.assertEqual([], read_recovery["remainingReads"])
+            self.assertEqual(["read_note"], read_recovery["alternateTargetReads"])
+            before = fixture.phone_request("GET")[1]["lastSequence"]
+            _, (status, repeated) = fixture.propose("read_note", first_args)
+            self.assertEqual((200, "RECOVERY_READ_REPEAT"), (status, repeated["reason"]))
+            self.assertEqual(before, fixture.phone_request("GET")[1]["lastSequence"])
+            verify_phone_read(next_args)
+            return AgentReport("reported_done", "both observed", "", 1, 2)
+
+        manager = AgentProviderSupervisor(fixture.broker, object(), runner)
+        binding = (fixture.owner, fixture.sid, fixture.phone)
+        with patch("agent_provider_supervisor._event") as event:
+            manager.launch(*binding, fixture.owner_text)
+            for _ in range(200):
+                state = manager.status(*binding)
+                if state["state"] == "FINISHED":
+                    break
+                threading.Event().wait(.005)
+            self.assertEqual("FINISHED", state["state"])
+            self.assertIsNone(state["errorCode"])
+            self.assertEqual(["RECONSIDER_READ", "REPORT_REPORTED_DONE"], [call.args[0] for call in event.call_args_list])
+        self.assertEqual("reported_done", state["report"]["state"])
+        self.assertEqual([(fixture.sid, fixture.owner_text)] * 2, attempts)
+        self.assertEqual([first_args, next_args], executed)
+        evidence = fixture.broker.task_evidence(*binding)
+        self.assertEqual([1, 2], [row["sequence"] for row in evidence["phoneCalls"]])
+        self.assertEqual([], evidence["unresolvedCalls"])
 
 
 class OfficePersonaTests(ProviderSupervisorTests):
