@@ -664,6 +664,7 @@ class BrowserAgent:
         self.restored_owner_session = None
         self.owner_login_return_url = None
         self.work_origin = None
+        self.open_error = None
 
     def owner_login_form(self, request):
         """Bind a native paired-phone card to one form in this work session."""
@@ -671,7 +672,7 @@ class BrowserAgent:
             raise BrowserError('OWNER_LOGIN_SITE_UNSUPPORTED', 400)
         origin = request['origin']
         with self.lock:
-            if self.page is None:
+            if self.page is None or self.open_error is not None:
                 raise BrowserError('OWNER_LOGIN_PAGE_CHANGED', 409)
             if origin != KAIRB_ORIGIN and self.work_origin != origin:
                 raise BrowserError('OWNER_LOGIN_SITE_UNSUPPORTED', 400)
@@ -959,6 +960,8 @@ class BrowserAgent:
         self.snapshot = None
 
     def _read(self):
+        if self.open_error is not None:
+            return {'error': self.open_error, 'dataOnly': True}
         if getattr(self.page, 'hallym_login_required', False) and self.work_origin == HALLYM_ORIGIN:
             if self.page.evaluate('location.origin', timeout=4) == HALLYM_ORIGIN:
                 self.snapshot = None
@@ -1123,10 +1126,18 @@ class BrowserAgent:
             elif target not in (HALLYM_LOGIN, 'https://www.kairb.org/member/'):
                 self.owner_login_return_url = None
             self.snapshot = None
-            navigation = self.page.call('Page.navigate', {'url': target})
-            if navigation.get('errorText'):
-                raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
-            self._settle()
+            self.open_error = 'PAGE_NAVIGATION_FAILED'
+            try:
+                navigation = self.page.call('Page.navigate', {'url': target})
+                if navigation.get('errorText'):
+                    raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
+                self._settle()
+            except (TimeoutError, BrowserError) as error:
+                if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
+                    raise
+                self.open_error = 'PAGE_TIMEOUT'
+                return {'error': self.open_error, 'dataOnly': True}
+            self.open_error = None
             return self._read()
 
     def read(self, request):
@@ -1293,14 +1304,21 @@ class BrowserAgent:
             return result
 
     def _observe_action(self, action, request, element, prior_tabs, previous_url):
-        self._settle()
-        if prior_tabs is not None:
-            navigation_error = self._follow_opened_page(prior_tabs, previous_url)
-            if navigation_error:
-                self.snapshot = None
-                self.pending = None
-                return {'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': navigation_error, 'dataOnly': True}
-        result = self._read()
+        try:
+            self._settle()
+            if prior_tabs is not None:
+                navigation_error = self._follow_opened_page(prior_tabs, previous_url)
+                if navigation_error:
+                    self.snapshot = None
+                    self.pending = None
+                    return {'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': navigation_error, 'dataOnly': True}
+            result = self._read()
+        except (TimeoutError, BrowserError) as error:
+            if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
+                raise
+            self.snapshot = None
+            self.pending = None
+            return {'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': 'PAGE_TIMEOUT', 'dataOnly': True}
         error = result.get('error', '')
         if error == 'KORAIL_LOOKUP_BLOCKED':
             search = previous_url == 'https://www.korail.com/ticket/search/general' and action == 'click' and (
@@ -1407,7 +1425,7 @@ class BrowserAgent:
         if request: raise BrowserError('CLOSE_SHAPE')
         with self.lock:
             self.owner_login = None
-            self.snapshot = None; self.pending = None
+            self.snapshot = None; self.pending = None; self.open_error = None
             if self.page: self.page.close(); self.page = None
             # Drop the control socket. There is no visible window or owner's browser session.
             return {'closed': True}

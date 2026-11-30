@@ -1,5 +1,5 @@
 import base64, os, sys, unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deployed'))
 import browser_agent as b
@@ -344,6 +344,41 @@ class Shapes(unittest.TestCase):
             agent.open({'url': 'https://example.com/'})
         self.assertEqual(error.exception.code, 'PAGE_NAVIGATION_FAILED')
         self.assertIsNone(agent.snapshot)
+
+    def test_navigation_timeout_hides_the_previous_page_until_a_fresh_open(self):
+        for failure in (TimeoutError(), b.BrowserError('DEVTOOLS_TIMEOUT', 504)):
+            with self.subTest(failure=type(failure).__name__):
+                agent = b.BrowserAgent(profile='unused')
+                agent._ensure = lambda: None
+                agent._settle = lambda: None
+                agent.page = Mock()
+                agent.page.call.side_effect = [failure, {}]
+                agent.page.evaluate.return_value = {
+                    'url': 'https://example.com/fresh', 'title': 'Fresh', 'text': 'New page',
+                    'elements': [], 'truncated': False,
+                }
+                agent.snapshot = {'id': 'old'}
+                old_result = {'error': 'PAGE_TIMEOUT', 'dataOnly': True}
+                self.assertEqual(agent.open({'url': 'https://example.com/slow'}), old_result)
+                self.assertEqual(agent.read({}), old_result)
+                agent.page.evaluate.assert_not_called()
+                self.assertIsNone(agent.snapshot)
+                with self.assertRaisesRegex(b.BrowserError, 'OWNER_LOGIN_PAGE_CHANGED'):
+                    agent.owner_login_form({'origin': 'https://example.com'})
+                fresh = agent.open({'url': 'https://example.com/fresh'})
+                self.assertEqual(fresh['text'], 'New page')
+                self.assertTrue(fresh['snapshotId'])
+
+    def test_timeout_after_dispatch_does_not_mark_the_click_safe_to_repeat(self):
+        agent = b.BrowserAgent(profile='unused')
+        agent._settle = lambda: None
+        agent._read = Mock(side_effect=TimeoutError())
+        agent.snapshot = {'id': 'before'}
+        agent.pending = {'id': 'before'}
+        result = agent._observe_action('click', {'ref': 'e1'}, {'label': 'Next'}, None, 'https://example.org/')
+        self.assertEqual(result, {'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': 'PAGE_TIMEOUT', 'dataOnly': True})
+        self.assertIsNone(agent.snapshot)
+        self.assertIsNone(agent.pending)
 
     def test_login_snapshot_returns_no_credentials_or_navigation_targets(self):
         agent = b.BrowserAgent(profile='Z:/never-used')
