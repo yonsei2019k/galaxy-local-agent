@@ -365,6 +365,8 @@ describe('native conversation', () => {
     const slot = host.querySelector('main [data-native-website-slot]')
     expect(slot?.previousElementSibling?.textContent).toContain('수강해줘')
     expect(input().value).toBe('기존 초안')
+    snapshot({ ...active, websiteCard: { ...active.websiteCard, inputHeight: 108 } })
+    expect(host.querySelector<HTMLElement>('main [data-native-website-slot]')?.style.height).toBe('108px')
     snapshot({ ...active, websiteCard: { ...active.websiteCard, inputHeight: undefined, status: '수강 목록 확인' } })
     expect(host.querySelector('main [aria-label="KAIRB 온라인 교육"]')?.textContent).toContain('수강 목록 확인')
     expect(input().value).toBe('기존 초안')

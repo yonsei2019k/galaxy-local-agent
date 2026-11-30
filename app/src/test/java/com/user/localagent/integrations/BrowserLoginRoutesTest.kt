@@ -6,6 +6,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowserLoginRoutesTest {
+    @Test fun liveChallengeIsBoundToOriginalPublicSiteOrItsKnownLoginRoute() {
+        val merchant=URI("https://booking.naver.com")
+        assertTrue(BrowserLoginRoutes.allowsLiveChallenge(merchant,"https://booking.naver.com/auth/step"))
+        assertTrue(BrowserLoginRoutes.allowsLiveChallenge(merchant,"https://nid.naver.com/nidlogin.login?state=fixture"))
+        for (other in listOf("http://booking.naver.com/auth","https://other.example/auth",
+            "https://nid.naver.com/other","https://user@booking.naver.com/auth",
+            "https://booking.naver.com.example.org/auth"))
+            assertFalse(BrowserLoginRoutes.allowsLiveChallenge(merchant,other))
+        assertFalse(BrowserLoginRoutes.allowsLiveChallenge(null,"https://booking.naver.com/auth"))
+        assertFalse(BrowserLoginRoutes.allowsLiveChallenge(URI("https://127.0.0.1"),"https://127.0.0.1/auth"))
+    }
+
     @Test fun onlyKnownPublicSearchPathsUseGuestFallback() {
         assertTrue(BrowserLoginRoutes.isPublicSearch("https://map.naver.com/p/search/camping"))
         assertTrue(BrowserLoginRoutes.isPublicSearch("https://search.shopping.naver.com/search/all?query=camping"))

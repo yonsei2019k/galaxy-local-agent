@@ -718,6 +718,30 @@ class MCPTests(unittest.TestCase):
         server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
         self.assertEqual(2, len(server.handle(rpc("tools/list"))["result"]["tools"]))
 
+    def test_uncertain_click_replies_are_plain_mcp_errors_and_never_replayed(self):
+        name = "act_on_pc_browser_page"
+        arguments = {"action": "click", "snapshotId": "snapshot", "ref": "e16"}
+        for state in ("UNKNOWN_EFFECT", "CANCELLED"):
+            with self.subTest(state=state):
+                transport = FakeTransport()
+                transport.status["tools"] = [{"name": name, "description": "Click an observed control.",
+                    "inputSchema": {"type": "object", "additionalProperties": False,
+                                    "required": list(arguments),
+                                    "properties": {key: {"type": "string"} for key in arguments}}}]
+                clock = Clock()
+                gateway = mcp.Gateway(binding(), transport, clock.now, clock.now, clock.wait, lambda: CALL)
+                gateway.list_tools()
+                transport.responses = [receipt(state)]
+                server = ready_server(gateway)
+                call = rpc("tools/call", {"name": name, "arguments": arguments})
+                first = server.handle(call)["result"]
+                self.assertTrue(first["isError"])
+                self.assertEqual("EFFECT_UNRESOLVED", first["content"][0]["text"])
+                again = server.handle(call)["result"]
+                self.assertTrue(again["isError"])
+                self.assertEqual("PREVIOUS_EFFECT_UNRESOLVED", again["content"][0]["text"])
+                self.assertEqual(1, len(transport.submissions()))
+
     def test_notification_tool_call_and_authority_methods_cannot_enqueue(self):
         gateway, transport, _ = fixture()
         server = ready_server(gateway)

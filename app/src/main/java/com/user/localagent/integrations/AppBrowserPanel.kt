@@ -348,7 +348,6 @@ internal fun InlineBrowserLoginCard(agent:AppWebAgent,login:AppWebAgent.LoginCar
     }
 }
 
-
 @Composable
 internal fun InlineWebsiteLogin(agent:AppWebAgent,request:AppWebAgent.WebsiteLogin,window:Window,modifier:Modifier=Modifier){
     SecureBrowserWindow(window)
@@ -364,7 +363,7 @@ internal fun InlineWebsiteLogin(agent:AppWebAgent,request:AppWebAgent.WebsiteLog
         visible=false
         visible=agent.loadWebsiteLogin(request.card.id,retry=reload!=0)
         if(!visible)return@LaunchedEffect
-        var sawLoginForm=false
+        var sawLoginForm=request.liveChallenge
         var readbacks=0
         while(!returned){
             if(!checking){
@@ -407,13 +406,15 @@ internal fun InlineWebsiteLogin(agent:AppWebAgent,request:AppWebAgent.WebsiteLog
                 else->"사이트에 연결할 수 없어요. 다시 열거나 로그인 입력창으로 돌아가세요."
             },style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
             Box(Modifier.weight(1f).fillMaxWidth()){
-                AndroidView(factory={_->agent.view().also{(it.parent as? ViewGroup)?.removeView(it)}},
+                if(!request.liveChallenge||navigation.error==null)AndroidView(factory={_->agent.view().also{(it.parent as? ViewGroup)?.removeView(it)}},
                     modifier=Modifier.fillMaxSize(),onRelease={agent.detach()})
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 TextButton(onClick={agent.foldOwnerLogin(request.card.id)},enabled=!checking&&!returned){Text("나중에")}
                 if(!request.card.websiteOnly)TextButton(onClick={goBack()},enabled=!checking&&!returned){Text("입력창")}
-                TextButton(onClick={reload++},enabled=!navigation.loading&&!checking&&!returned){Text("다시 열기")}
+                TextButton(onClick={reload++},enabled=!navigation.loading&&!checking&&!returned){
+                    Text(if(request.liveChallenge)"화면 다시 확인" else "다시 열기")
+                }
                 TextButton(onClick={
                     checking=true
                     scope.launch {try{agent.finishWebsiteLogin(request.card.id)}finally{checking=false}}

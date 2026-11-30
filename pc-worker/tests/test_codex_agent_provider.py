@@ -117,6 +117,12 @@ class ProviderTests(unittest.TestCase):
         self.assertNotIn("quoted fixture only", repr(spawned.call_args))
         self.assertEqual({self.exe,self.script}, set(self.root.iterdir()))
 
+    def test_shared_instructions_check_mcp_errors_before_success_receipt_decoding(self):
+        instructions = p.instructions_for(None, None)
+        self.assertIn("check reply.isError before JSON.parse", instructions)
+        self.assertIn("EFFECT_UNRESOLVED or PREVIOUS_EFFECT_UNRESOLVED, stop tool calls", instructions)
+        self.assertIn("Never repeat that action", instructions)
+
     def test_shared_recovery_instructions_distinguish_eligible_reads_from_plan(self):
         instructions = p.instructions_for(None, {"planAccepted": True, "remainingReads": []})
         self.assertIn("records the original plan", instructions)

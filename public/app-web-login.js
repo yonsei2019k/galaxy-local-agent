@@ -31,7 +31,15 @@ function (request) {
     return {form, account: identifiers[0], password, submit, action: action.href, page: location.href};
   }
 
-  if (request.action === 'authenticationState' || request.action === 'authenticatedTaskReady') {
+  if (request.action === 'ownerChallengeNotice') {
+    if (location.origin !== request.origin || doc.readyState !== 'complete') return null;
+    const notices = doc.querySelectorAll('[role=status],[role=alert],dialog[open],main h1,main h2');
+    if (notices.length > 128) return null;
+    const complete = /^(?:(?:본인|추가|휴대폰|2\s*단계)\s*인증(?:이|을)?\s*(?:완료되었습니다|완료됐어요|완료했습니다|성공했습니다|완료)|(?:identity|phone|two.factor|identity verification|additional verification|verification)\s+(?:verification\s+)?(?:successful|completed))[.!]?$/i;
+    return Array.from(notices).some(node => (request.includeHidden || visible(node) && !node.closest('[hidden],[aria-hidden=true]')) &&
+      complete.test((node.textContent || '').trim().slice(0,180)));
+  }
+  if (request.action === 'authenticationState' || request.action === 'ownerAuthenticationState' || request.action === 'authenticatedTaskReady') {
     const checkingTask = request.action === 'authenticatedTaskReady';
     const unavailable = checkingTask ? false : 'unverified';
     if (location.origin !== request.origin || doc.readyState !== 'complete') return unavailable;
@@ -71,7 +79,8 @@ function (request) {
     }
     const controls = [...doc.querySelectorAll('a[href],button,[role=button],[role=menuitem]')];
     const name = node => (node.getAttribute('aria-label') || node.innerText || node.textContent || '').trim();
-    const isSignOut = node => /^(?:로그아웃|sign out|log out)$/i.test(name(node));
+    const isSignOut = node => /^(?:로그아웃|sign out|log out)$/i.test(name(node)) &&
+      (request.action !== 'ownerAuthenticationState' || node.tagName !== 'A' || node.origin === request.origin);
     if (controls.some(node => visible(node) && !node.closest('[hidden],[aria-hidden=true]') && isSignOut(node))) return 'signed_in';
     const accountMenu = controls.some(node => {
       if (!visible(node)) return false;
