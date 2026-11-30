@@ -632,6 +632,55 @@ class AgentBridgePlanTests(unittest.TestCase):
         self.assertEqual(403, self.propose(read)[1][0])
         self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True))
 
+    def test_pc_form_completion_recovers_only_a_missing_verified_current_page_read(self):
+        opn, read, act = "open_pc_browser_page", "read_pc_browser_page", "act_on_pc_browser_page"
+        self.grant["pcWorkspaceProfile"] = "phone-only"
+        self.grant["phoneTools"] = [
+            clock_tool() | {"name": opn},
+            {"name": read, "description": "fixture PC browser read",
+             "inputSchema": {"type": "object", "properties": {"observeMedia": {"type": "boolean"}},
+                             "additionalProperties": False}},
+            note_tool() | {"name": act},
+        ]
+        cases = [
+            ("dialog readback", True, {}, False),
+            ("not planned", False, {}, False),
+            ("uncertain action", True, {}, True),
+            ("already verified link", True, {"publicNavigationReadback": True}, False),
+            ("login handover", True, {"loginRequired": True}, False),
+        ]
+        for label, planned, changes, uncertain in cases:
+            with self.subTest(label=label):
+                self.owner = self.grant["parentRunId"] = uid()
+                self._register()
+                self.accept(self.plan([opn, act, read] if planned else [opn, act]))
+                def settle(name, args, result):
+                    call, response = self.propose(name, args)
+                    self.assertEqual(202, response[0])
+                    _, receipt = self.claim(call)
+                    self.post_result(call, receipt, result)
+
+                settle(opn, {}, verified('{"snapshotId":"initial","loginRequired":false}'))
+                page = {"snapshotId": "after", "loginRequired": False, "performed": {"control": "취소"}} | changes
+                result = verified(json.dumps(page))
+                if uncertain:
+                    result |= {"success": False, "verification": "UNVERIFIED"}
+                settle(act, {"title": "dialog", "content": "close"}, result)
+                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
+                if label != "dialog readback":
+                    self.assertIsNone(context)
+                    continue
+                self.assertTrue(context["finishBrowserReadback"])
+                self.assertEqual([read], context["remainingReads"])
+                self.assertEqual([opn, act], [observation["tool"] for observation in context["observedReads"]])
+                self.assertEqual(403, self.propose(opn)[1][0])
+                self.assertEqual(403, self.propose(act, {"title": "dialog", "content": "repeat"})[1][0])
+                self.assertEqual(403, self.propose(read, {"observeMedia": True})[1][0])
+                settle(read, {}, verified('{"snapshotId":"after","loginRequired":false}'))
+                self.assertEqual(403, self.propose(read)[1][0])
+                self.assertIsNone(self.broker.read_recovery_context(
+                    self.owner, self.sid, self.phone, finish_public_gap=True))
+
     def test_partial_browser_recovery_defers_auth_and_uncertain_results(self):
         for failure in (
                 {"success": False, "verification": "FAILED", "effectNotApplied": True,

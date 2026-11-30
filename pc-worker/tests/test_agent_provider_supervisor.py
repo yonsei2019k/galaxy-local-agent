@@ -123,6 +123,22 @@ class ProviderSupervisorTests(unittest.TestCase):
         bridge.bootstrap_agent.assert_called_once()
         bridge.read_recovery_context.assert_called_with(OWNER, SID, "phone", finish_public_gap=True)
 
+    def test_reported_done_with_form_gap_runs_one_readback_pass(self):
+        seen = []
+        gap = {"finishBrowserReadback": True, "remainingReads": ["read_pc_browser_page"]}
+        def runner(config, bootstrap, request, *, read_recovery=None, timeout, **kwargs):
+            seen.append((bootstrap, request, read_recovery, timeout))
+            return AgentReport("reported_done", "fixture", "", 4, 1)
+
+        bridge, manager = self.fixture(runner)
+        bridge.read_recovery_context.side_effect = [None, gap]
+        manager.launch(OWNER, SID, "phone", "fixture form request")
+        report = self.finished(manager)["report"]
+        self.assertEqual([None, gap], [attempt[2] for attempt in seen])
+        self.assertEqual(seen[0][:2], seen[1][:2])
+        self.assertEqual(2, report["mcpCalls"])
+        bridge.bootstrap_agent.assert_called_once()
+
     def test_provider_terminal_error_can_finish_once_from_settled_reads(self):
         attempts = []
         def runner(config, bootstrap, request, *, read_recovery=None, timeout, **kwargs):

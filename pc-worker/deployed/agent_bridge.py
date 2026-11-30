@@ -40,6 +40,10 @@ BROWSER_READ = "read_app_browser_page"
 BROWSER_OPEN = "open_app_browser_page"
 BROWSER_ACTION = "app_browser_action"
 BROWSER_FOLLOWUP_CALLS = 3
+PC_BROWSER_OPEN = "open_pc_browser_page"
+PC_BROWSER_READ = "read_pc_browser_page"
+PC_BROWSER_ACTION = "act_on_pc_browser_page"
+PC_BROWSER_TOOLS = frozenset({PC_BROWSER_OPEN, PC_BROWSER_READ, PC_BROWSER_ACTION})
 PRIVATE_PHONE_TOOLS = frozenset({'generate_image'})
 MAX_CALLS = 18
 MAX_EXTENDED_CALLS = 128
@@ -620,9 +624,13 @@ class AgentBridge:
             _require(self._role(session, capability) == "phone", "CAPABILITY_ROLE", 403)
             self._active(session)
             plan = session.plan
-            if finish_public_gap and (session.profile != "phone-only" or plan is None
-                                      or not set(plan["requiredTools"]) <= PUBLIC_WEB_READS):
-                return None
+            if finish_public_gap:
+                readback = self._pc_browser_readback_gap(session)
+                if readback is not None:
+                    return readback
+                if (session.profile != "phone-only" or plan is None
+                        or not set(plan["requiredTools"]) <= PUBLIC_WEB_READS):
+                    return None
             if not finish_public_gap and not settled_only and before_plan and session.require_plan and session.profile == "phone-only" and plan is None and not session.calls:
                 return {"planAccepted": False, "acceptedTools": [], "failedReads": [], "observedReads": []}
             browser_tools = {BROWSER_OPEN, BROWSER_READ}
@@ -747,6 +755,48 @@ class AgentBridge:
                 session.read_recovery_tools = frozenset(remaining + alternates)
             return copy.deepcopy(context)
 
+    def _pc_browser_readback_gap(self, session):
+        """Only the already authorized current page read can fill this completion gap."""
+        plan = session.plan
+        if (session.profile != "phone-only" or not session.require_plan or not plan
+                or plan["state"] != "ACCEPTED" or session.active is not None
+                or session.browser_recovery_tools is not None or session.finalize_reads_only
+                or len(session.calls) >= session.max_calls or session.rejected_calls >= MAX_REJECTED_CALLS):
+            return None
+        required = set(plan["requiredTools"])
+        if not PC_BROWSER_TOOLS <= required or not required <= PC_BROWSER_TOOLS | PUBLIC_WEB_READS:
+            return None
+        calls = list(session.calls.values())
+        if {call.tool for call in calls} != required - {PC_BROWSER_READ}:
+            return None
+        if any(call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result
+               or not call.result["success"] or call.result["verification"] != "VERIFIED"
+               or call.result["effectNotApplied"] for call in calls):
+            return None
+        browser_calls = [call for call in calls if call.tool in PC_BROWSER_TOOLS]
+        if browser_calls[-1].tool != PC_BROWSER_ACTION:
+            return None
+        try:
+            action_pages = [parse_wire(call.result["content"]) for call in browser_calls
+                            if call.tool == PC_BROWSER_ACTION]
+        except BridgeError:
+            return None
+        if any(type(page) is not dict or page.get("loginRequired") is not False
+               or not page.get("snapshotId") or not page.get("performed") for page in action_pages):
+            return None
+        if all(page.get("publicNavigationReadback") is True for page in action_pages):
+            return None
+        context = {"planAccepted": True, "acceptedTools": [PC_BROWSER_READ], "finishBrowserReadback": True,
+                   "remainingReads": [PC_BROWSER_READ], "failedReads": [], "observedReads": []}
+        for call in reversed(browser_calls):
+            entry = {"tool": call.tool, "arguments": {}, "result": call.result["content"]}
+            context["observedReads"].insert(0, entry)
+            if len(canonical(context)) > 16384:
+                context["observedReads"].pop(0)
+        session.browser_followup_from = len(calls)
+        session.browser_recovery_tools = frozenset({PC_BROWSER_READ})
+        return context
+
     def _browser_followup(self, session):
         """Look again after a settled browser task, without replaying its actions."""
         plan = session.plan
@@ -790,6 +840,9 @@ class AgentBridge:
         if start is None:
             return
         recent = list(session.calls.values())[start:]
+        if tool == PC_BROWSER_READ:
+            _require(not recent and not arguments, "BROWSER_RECOVERY_READ_ONLY", 403)
+            return
         _require(len(recent) < BROWSER_FOLLOWUP_CALLS, "BROWSER_RECOVERY_READ_ONLY", 403)
         if tool == BROWSER_READ:
             return

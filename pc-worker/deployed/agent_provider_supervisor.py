@@ -320,7 +320,8 @@ class AgentProviderSupervisor:
                     break
                 if attempt == 1:
                     previous = kwargs["read_recovery"]
-                    if (result.state not in {"reported_done", "partial"} or previous.get("finishPublicGap")
+                    if (result.state not in {"reported_done", "partial"}
+                            or previous.get("finishPublicGap") or previous.get("finishBrowserReadback")
                             or not previous.get("remainingReads")):
                         break
                     recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
@@ -332,7 +333,7 @@ class AgentProviderSupervisor:
                 if recovery is None:
                     break
                 kwargs.update(read_recovery=recovery, timeout=remaining)
-                if recovery.get("browserFollowup"):
+                if recovery.get("browserFollowup") or recovery.get("finishBrowserReadback"):
                     self._progress(child, {"stage": "verifying", "calls": total_calls})
                 event = "FINISH_PUBLIC_READ_GAP" if recovery.get("finishPublicGap") else "RECONSIDER_READ"
                 _event(event, total_calls, total_ms)
