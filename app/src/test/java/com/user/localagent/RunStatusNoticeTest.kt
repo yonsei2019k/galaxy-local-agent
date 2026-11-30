@@ -65,6 +65,40 @@ class RunStatusNoticeTest {
             buildJsonObject {put("hostGoalWake",JsonObject(emptyMap()))}).phase)
     }
 
+    @Test fun oldReplyNoticesOnlyShowAQuestionActionOnAResumableRun(){
+        val old=RunStatusLabels.write(JsonObject(emptyMap()),RunNotice("답 기다리는 중","reply"))
+        val ended=RunStatusLabels.card("paused","execution_not_verified",old)
+        assertEquals("incomplete",ended.phase)
+        assertEquals("맡은 일의 결과를 확인하지 못함",ended.reason)
+        assertNull(ended.action)
+        val waiting=RunStatusLabels.card("paused",com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,old)
+        assertEquals("waiting_reply",waiting.phase)
+        assertEquals("reply",waiting.action)
+    }
+
+    @Test fun onlyAnAnswerableNonemptyQuestionEntersTheReplyFlow(){
+        val question="어느 날짜로 볼까요?"
+        assertNull(RunStatusLabels.unavailableQuestion(question,true))
+        val missing=RunStatusLabels.unavailableQuestion("  ",true)
+        assertEquals("이어갈 질문을 받지 못함",missing?.reason)
+        assertNull(missing?.action)
+        val unsafe=RunStatusLabels.unavailableQuestion(question,false)
+        assertEquals("마지막 작업 결과부터 확인",unsafe?.instruction)
+        assertNull(unsafe?.action)
+    }
+
+    @Test fun onlyDropTheEndingAlreadyVisibleBesideTheAssistantMessage(){
+        val partial=RunStatusCard("incomplete","작업 미완료","메모 읽기 결과를 받지 못함").json()
+        assertTrue(RunStatusLabels.repeatsVisibleCard(partial,"작업 미완료 · 메모 읽기 결과를 받지 못함",true))
+        val next=RunStatusCard("waiting_time","다시 볼 때까지 기다리는 중").json()
+        assertFalse(RunStatusLabels.repeatsVisibleCard(next,"12월 1일 15:00 이후 다시 확인",true))
+        val done=RunStatusCard("completed","끝남").json()
+        assertFalse(RunStatusLabels.repeatsVisibleCard(done,"끝남",true))
+        assertTrue(RunStatusLabels.repeatsVisibleCard(done,"끝남",false))
+        assertFalse(RunStatusLabels.repeatsVisibleCard(done,"목표 기준 모두 확인함",false))
+        assertFalse(RunStatusLabels.repeatsVisibleCard(RunStatusCard("running","하는 중").json(),"하는 중",false))
+    }
+
     @Test fun resumableLoginAndTextUseTheirActualAffordances(){
         val empty=JsonObject(emptyMap())
         val oldLogin=RunStatusLabels.card("paused","browser_auth_on_phone",empty)

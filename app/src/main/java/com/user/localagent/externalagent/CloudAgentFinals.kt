@@ -1,10 +1,13 @@
 package com.user.localagent.externalagent
 
 import com.user.localagent.compute.BrowserAgentTools
+import com.user.localagent.ToolReportLabels
 import com.user.localagent.core.AppBrowserToolCatalog
 import com.user.localagent.core.HarnessStep
 import com.user.localagent.core.ObservedToolOutcome
 import com.user.localagent.core.PcBrowserToolCatalog
+import com.user.localagent.core.ToolInterruptionPolicy
+import com.user.localagent.core.ToolReadPolicy
 import com.user.localagent.core.VerificationState
 import kotlinx.serialization.json.*
 
@@ -21,6 +24,10 @@ object CloudAgentFinals {
         resultState=="reported_done"&&!hasPlan&&phoneCalls==0&&recordedSteps==0
 
     fun toolFreeAnswer(answer:String):String=visibleAnswer(answer).trim()
+
+    /** A rejected completion cannot supply the chat verdict. Local receipts and checked sources still render. */
+    internal fun incompleteComment(resultState:String,answer:String?):String? =
+        answer?.takeIf { resultState=="partial" || resultState=="failed" }?.let(::visibleAnswer)
 
     /** Removes the old host prefix from display and sharing without mutating saved replies. */
     fun visibleAnswer(answer: String): String {
@@ -58,17 +65,37 @@ object CloudAgentFinals {
         return "${where}${site}에서 로그인이 필요해요. 마지막으로 시도한 작업은 결과를 아직 확인하지 못했어요. $next"
     }
 
-    internal fun unfinishedNotice(actual:Collection<PhoneAgentExecution>):String {
-        val lastBrowser=actual.lastOrNull { it.proposal.tool in com.user.localagent.core.PcBrowserToolCatalog.names ||
-            it.proposal.tool in com.user.localagent.core.AppBrowserToolCatalog.names }
-        if(lastBrowser?.result?.verificationSummary==com.user.localagent.compute.BrowserAgentTools.PC_AUTH_REQUIRED)
-            return "PC 브라우저에서 따로 로그인 필요 · 휴대폰 로그인은 PC에 안 이어짐"
-        if(lastBrowser?.result?.verificationSummary==com.user.localagent.compute.BrowserAgentTools.PHONE_AUTH_REQUIRED)
-            return "사이트 로그인 필요 · 로그인하면 여기부터 이어감"
-        if(lastBrowser!=null)return browserStopNotice(lastBrowser)
-        val verified=actual.count { it.result.success && it.result.verification==VerificationState.VERIFIED }
-        return if(verified>0)"확인한 것 ${verified}개는 카드에 남겨 둠 · 아직 안 끝남"
-            else "시작했지만 결과를 받기 전에 멈춤"
+    internal fun unfinishedNotice(actual:Collection<PhoneAgentExecution>, required:Set<String> = emptySet(),
+        hasPlan:Boolean = true):String {
+        val last=actual.lastOrNull() ?: return if(hasPlan)"작업 방법을 정했지만 실행 결과를 받지 못함"
+            else "작업 방법을 정하기 전에 멈춤 · 확인한 결과 없음"
+        if(last.withheldFromCloud)return "읽은 자료에 개인 정보가 섞여 답에 못 씀"
+        val tool=last.proposal.tool
+        if(tool in PcBrowserToolCatalog.names || tool in AppBrowserToolCatalog.names){
+            return when(last.result.verificationSummary) {
+                BrowserAgentTools.PC_AUTH_REQUIRED->"PC 브라우저에서 따로 로그인 필요 · 휴대폰 로그인은 PC에 안 이어짐"
+                BrowserAgentTools.PHONE_AUTH_REQUIRED->"사이트 로그인 필요"
+                else->browserStopNotice(last)
+            }
+        }
+        val verified=actual.filter {
+            !it.withheldFromCloud && it.result.success && !it.result.effectNotApplied && it.result.verification==VerificationState.VERIFIED
+        }
+        val label=ToolReportLabels.label(tool)
+        if(verified.lastOrNull()===last){
+            val missing=required-verified.map { it.proposal.tool }.toSet()
+            val remaining=missing.map(ToolReportLabels::label).distinct()
+            val pending=if(remaining.isEmpty())"요청한 최종 결과는 아직 미확인"
+                else "${remaining.take(2).joinToString(", ")}${if(remaining.size>2)" 등" else ""} 결과 미확인"
+            return "$label 결과 확인 · $pending"
+        }
+        val stop=when {
+            last.result.verification==VerificationState.PREPARED->"$label 준비까지 확인 · 실제 반영 여부 확인 필요"
+            ToolReadPolicy.isReadOnly(tool)||ToolInterruptionPolicy.hasNoMutation(tool)->"$label 결과를 받지 못함"
+            last.result.effectNotApplied->"$label 적용 안 됨"
+            else->"$label 반영 여부 미확인 · 다시 시도하기 전 현재 상태 확인 필요"
+        }
+        return verified.lastOrNull()?.let { "${ToolReportLabels.label(it.proposal.tool)} 결과 확인 · $stop" } ?: stop
     }
 
     private fun browserStopNotice(last:PhoneAgentExecution):String {

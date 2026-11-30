@@ -89,6 +89,89 @@ describe('live work in the conversation', () => {
     expect(readSnapshot(makeSnapshot({ plan, updates: [{ ...missing, state: 'complete' }] }))).toBeNull()
     expect(readSnapshot(makeSnapshot({ plan: ['a'.repeat(241)], updates: [] }))).toBeNull()
   })
+
+  it('keeps the measured progress and shows why work ended immediately above its recorded steps', () => {
+    mount()
+    const pending = { id: 'reread', state: 'running' as const, label: '수정한 메모 다시 읽기', detail: '' }
+    const withReport = { ...task, liveReport: { plan: ['메모를 수정하고 다시 읽어 볼게요.'], updates: [pending] },
+      progress: { done: 0, total: 2, unit: 'criterion' as const } }
+    snapshot(running({ messages: [user], tasks: [withReport] }))
+    const report = () => host.querySelector('#work-run-a')!
+    expect(report().querySelector('li')?.textContent).toContain('확인 중')
+    expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(true)
+    expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 0개')
+
+    const reason = '수정 요청은 보냈지만 메모를 다시 열 수 없었어요.'
+    snapshot({ ...base, messages: [user], tasks: [{ ...withReport, phase: 'incomplete', detail: reason }] })
+    expect(report().querySelector('.live-work-summary')?.textContent).toContain('작업 미완료')
+    expect(report().querySelector('.live-work-summary')?.textContent).toContain(reason)
+    expect(report().querySelector('li')?.textContent).toContain('확인 필요')
+    expect(report().textContent).not.toContain('확인 중')
+    expect(report().textContent).not.toContain('이렇게 할게요')
+    expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(false)
+    expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0')
+  })
+
+  it('keeps the real wait and its resume control when the website still reports running', () => {
+    mount()
+    const site = { id: 'site', runId: task.id, messageId: user.id, title: '교육 사이트', status: '강의 목록 여는 중', working: true, steps: [] }
+    const waiting = { ...task, phase: 'waiting_goal', detail: '다음 강의가 열리는 시각을 기다려요.', canResumeGoal: true,
+      liveReport: { plan, updates: [recovered] } }
+    snapshot({ ...base, messages: [user], websiteCard: site, tasks: [waiting] })
+    const report = host.querySelector('#work-run-a')!
+    expect(report.textContent).toContain(waiting.detail)
+    expect(report.textContent).not.toContain(site.status)
+    expect(host.querySelector('.conversation-wrap > [role="status"]')?.textContent).not.toContain(site.status)
+    click('상세 기록')
+    expect(button('지금 이어가기')).toBeDefined()
+    expect(requests().some(request => request.action === 'resumeGoalWait')).toBe(false)
+  })
+
+  it('opens the matching report while the native login form is present', () => {
+    mount()
+    const site = { id: 'site', runId: task.id, messageId: user.id, title: '교육 사이트', status: '', working: false, steps: [], inputHeight: 400 }
+    const waiting = { ...task, phase: 'waiting_login', detail: '', liveReport: { plan, updates: [recovered] } }
+    snapshot({ ...base, messages: [user], websiteCard: site, tasks: [waiting] })
+    expect(host.querySelector('#work-run-a')?.textContent).toContain('로그인 대기')
+    click('상세 기록')
+    expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
+    expect(host.querySelector('[data-native-website-slot]')).not.toBeNull()
+  })
+
+  it('keeps the observed steps at the original request and its reply choices available when a question arrives', () => {
+    mount()
+    const waiting = { ...task, phase: 'waiting_input', detail: '답 기다리는 중', canCancel: false,
+      liveReport: { plan, updates: [recovered] },
+      choices: [{ label: '평일', recommended: true }, { label: '주말', recommended: false }] }
+    const asked = { ...base, messages: [user, { id: 'question', role: 'assistant', text: '어느 쪽을 볼까요?' }], tasks: [waiting] }
+    snapshot(asked)
+    expect(host.querySelector('.message--user + #work-run-a')?.textContent).toContain(recovered.detail)
+    expect(host.querySelectorAll('[aria-label="답변 선택지"]')).toHaveLength(1)
+    snapshot({ ...asked, websiteCard: { id: 'site', runId: task.id, messageId: user.id, title: '교육 사이트', status: '', working: false, steps: [] } })
+    expect(host.querySelectorAll('#work-run-a')).toHaveLength(1)
+    click('주말')
+    expect(requests().filter(request => request.action === 'chooseReply')).toHaveLength(1)
+  })
+
+  it('shows the same recorded outcome once and keeps the action and evidence beside its own answer', () => {
+    mount()
+    const reason = '다시 읽는 도중에 연결이 끊겼어요.'
+    const result = { id: 'partial', role: 'assistant', text: '저장 요청까지 보냈어요.', executionReport: ['메모 수정 요청 보냄'],
+      runStatus: { phase: 'incomplete', label: '작업 미완료', reason, action: 'open_pc_connection', actionLabel: 'PC 연결 보기' } }
+    const withReport = { ...task, phase: 'incomplete', assistantMessageId: result.id, detail: reason, liveReport: { plan, updates: [recovered] } }
+    const view = { ...base, messages: [user, result], tasks: [withReport] }
+    snapshot(view)
+    const transcript = host.querySelector('.messages')!
+    expect(transcript.textContent?.split(reason)).toHaveLength(2)
+    expect(transcript.querySelector('.run-status-card')).toBeNull()
+    expect(transcript.querySelector('details.execution-report')?.textContent).toContain(result.executionReport[0])
+    click('PC 연결 보기')
+    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'connections' } })
+    for (const other of [{ ...withReport, assistantMessageId: 'another' }, { ...withReport, detail: '' }, { ...withReport, liveReport: undefined }]) {
+      snapshot({ ...view, tasks: [other] })
+      expect(transcript.querySelector('.run-status-reason')?.textContent).toBe(reason)
+    }
+  })
 })
 
 describe('booking payment handoff', () => {

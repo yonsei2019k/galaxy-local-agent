@@ -15,12 +15,13 @@ export type RunStatusActions = Partial<Record<string, () => void>>
 const LIVE_STATUS_PHASES = new Set(['queued', 'running', 'waiting_approval'])
 
 /**
- * The runStatus to show as the answer's card: only for an answer without model text. A finished run whose
- * receipt card already says what was done needs no extra "끝남" card unless a reason or report line remains.
+ * A partial answer may contain a useful finding even when the work still needs a reply or a connection.
+ * Keep its recorded outcome and next action reachable alongside the answer.
  */
 export function statusCardFor(message: ConversationMessage) {
   const status = message.runStatus
-  if (message.role !== 'assistant' || message.text.trim() || !status || LIVE_STATUS_PHASES.has(status.phase)) return undefined
+  if (message.role !== 'assistant' || !status || LIVE_STATUS_PHASES.has(status.phase)) return undefined
+  if (status.phase === 'completed' && message.text.trim()) return undefined
   if (status.phase === 'completed' && (message.receipt || message.resultCards?.length) && !status.reason && !message.executionReport?.length) return undefined
   return status
 }
@@ -202,13 +203,14 @@ function dateLabel(message?: ConversationMessage) {
   return message?.sentAt === undefined ? null : conversationDate.format(message.sentAt)
 }
 
-function Message({ message, previous, previousHasCards, previews, enabled, latest, onCopy, onFiles, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
+function Message({ message, previous, previousHasCards, reportedWork, previews, enabled, latest, onCopy, onFiles, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
   message: ConversationMessage
   /** The newest answer keeps its small action row in view; every other message opens its actions on long-press. */
   latest?: boolean
   statusActions?: RunStatusActions
   previous?: ConversationMessage
   previousHasCards: boolean
+  reportedWork?: Task
   previews: ResultPreview[]
   enabled: boolean
   onCopy(messageId: string): void
@@ -231,6 +233,8 @@ function Message({ message, previous, previousHasCards, previews, enabled, lates
   const hasText = !!message.text.trim()
   const statusCard = statusCardFor(message)
   const statusAction = statusCard?.action ? statusActions?.[statusCard.action] : undefined
+  const statusAlreadyShown = hasText && statusCard && reportedWork?.phase === statusCard.phase &&
+    (!statusCard.reason || reportedWork.detail === statusCard.reason)
   const hasActions = (assistant || user) && hasText
   const [menuRequest, setMenuRequest] = useState(0)
   const revealed = menuRequest > 0
@@ -244,9 +248,12 @@ function Message({ message, previous, previousHasCards, previews, enabled, lates
       {startsGroup && <div className="message-label"><Character choice={character} size={24} decorative /> {author}</div>}
       {assistant ? <div className="assistant-text">
         {hasText && <RichAnswer text={message.text} onPrepareStay={onPrepareStay} photo={onStayPhoto ? { messageId: message.id, request: onStayPhoto } : undefined} />}
-        {statusCard && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
+        {statusCard && !statusAlreadyShown && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
+        {statusAlreadyShown && statusCard.instruction && <p className="run-status-instruction" dir="auto">{statusCard.instruction}</p>}
+        {statusAlreadyShown && statusAction && statusCard.actionLabel &&
+          <button type="button" className="run-status-action" disabled={!enabled} onClick={statusAction}>{statusCard.actionLabel}</button>}
         {/* The host's structured run report (not model text) as a grey card with a resting 집순이 face. */}
-        {!statusCard && !!report.length && <details className="execution-report" aria-label="확인한 내용" open={reportActive} key={reportActive ? "in-progress" : "settled"}>
+        {(!statusCard || statusAlreadyShown) && !!report.length && <details className="execution-report" aria-label="확인한 내용" open={reportActive} key={reportActive ? "in-progress" : "settled"}>
           <summary>확인한 내용</summary>
           <div className="execution-report-content">
             <span className="execution-report-face" aria-hidden="true"><Character choice={character} size={40} decorative /></span>
@@ -353,7 +360,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const payment = snapshot?.ready ? snapshot.bookingPayment : undefined
   const tasks = snapshot?.ready ? snapshot.tasks.filter(task => task.id !== website?.runId) : []
   const liveTasks = tasks.filter(task => isLiveTaskPhase(task.phase) || task.phase === 'queued')
-  const waitingInput = tasks.find(task => task.phase === 'waiting_input')
+  const waitingInput = snapshot?.ready ? snapshot.tasks.find(task => task.phase === 'waiting_input') : undefined
   const replyBlocked = attachmentsBlockReply(snapshot)
   useEffect(() => {
     if (!sentChoice) return
@@ -380,7 +387,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const openRunDetails = (id: string) => { setOpenWorkId(id); setHistoryOpen(true) }
   const websiteCard = website && (website.inputHeight ?
     <>
-      {loginWork && <LiveWorkTranscript task={loginWork} onOpen={openWorkHistory} />}
+      {loginWork && <LiveWorkTranscript task={loginWork} onOpen={openRunDetails} />}
       <article className="task-card website-input-slot" data-native-website-slot={website.id}
         style={{height:website.inputHeight}} aria-label={website.title} />
     </> :
@@ -389,21 +396,21 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
         : <WorkCard task={websiteWork} onOpen={openWorkHistory} />}
     </section>)
   const cardsByMessage = new Map<string, Task[]>()
-  for (const task of tasks) {
-    if (!task.messageId || !visibleUserIds.has(task.messageId) ||
-      task.phase === 'waiting_input') continue
+  const reportTasks = tasks.filter(task => task.phase !== 'waiting_input' || task.liveReport)
+  for (const task of reportTasks) {
+    if (!task.messageId || !visibleUserIds.has(task.messageId)) continue
     const peers = cardsByMessage.get(task.messageId) ?? []
     peers.push(task)
     cardsByMessage.set(task.messageId, peers)
   }
   const placed = new Set([...cardsByMessage.values()].flatMap(cards => cards.map(card => card.id)))
-  const unplacedTasks = tasks.filter(task => !placed.has(task.id) && task.phase !== 'waiting_input' &&
+  const unplacedTasks = reportTasks.filter(task => !placed.has(task.id) &&
     task.phase !== 'clarification_record')
   const history = panelOpen ? workHistory(snapshot) : undefined
   const sheetTask = history && openWorkId !== null
     ? [...history.active, ...history.recent].find(task => task.id === openWorkId) ?? null : null
-  const announcement = website?.working || (website && !website.inputHeight)
-    ? [website.title, website.status].filter(Boolean).join(': ')
+  const announcement = websiteWork
+    ? [websiteWork.label, websiteWork.detail].filter(Boolean).join(': ')
     : activeTask ? [activeTask.label, activeTask.detail].filter(Boolean).join(': ') : ''
   const loading = connected && !snapshot?.ready
   const staff = snapshot?.singleConversation ? undefined : snapshot?.staffRooms?.find(room => room.id === snapshot.threadId)?.title
@@ -485,9 +492,14 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
               {messages.map((item, index) => {
                 const date = dateLabel(item)
                 const newDay = date !== null && date !== dateLabel(messages[index - 1])
+                const previous = messages[index - 1]
+                const adjacentWork = previous?.role === 'user' ? [
+                  ...(cardsByMessage.get(previous.id) ?? []),
+                  ...(websiteAnchor === previous.id ? [websiteWork ?? loginWork] : []),
+                ].find(task => task?.liveReport && task.phase !== 'clarification_record' && task.assistantMessageId === item.id) : undefined
                 return <Fragment key={item.id}>
                   {newDay && <div className="conversation-date">{date}</div>}
-                  <Message message={item} previous={messages[index - 1]}
+                  <Message message={item} previous={previous} reportedWork={adjacentWork}
                     previousHasCards={newDay || (index > 0 && (
                       !!cardsByMessage.get(messages[index - 1].id)?.length ||
                       websiteAnchor === messages[index - 1].id || approvalAnchor === messages[index - 1].id ||
@@ -535,7 +547,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
                 : <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
             </section>}
             {waitingInput && !liveTasks.length && <div className="reply-needed">
-              <div role="status"><StickerText text={waitingInput.detail || waitingInput.label} /></div>
+              {!waitingInput.liveReport && <div role="status"><StickerText text={waitingInput.detail || waitingInput.label} /></div>}
               {replyBlocked && <div>답변을 보내려면 작성창의 첨부를 먼저 취소하거나 제거해 주세요.</div>}
               {waitingInput.goalOwnerReply && onGoalAnswer && <form className="reply-options" onSubmit={event => {
                 event.preventDefault()

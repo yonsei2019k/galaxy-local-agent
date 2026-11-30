@@ -93,6 +93,32 @@ def canonical(value):
         raise BridgeError("JSON_VALUE") from None
 
 
+def _recovery_observations(context, observed):
+    """Pack whole receipts newest first. Keep any excerpt separate from whole evidence."""
+    limit = 16384
+    context.update(observedReads=[], observationsOmitted=False)
+    if len(canonical(context)) > limit:
+        # The accepted read plan is bounded. A failed lookup's arguments can be much larger.
+        context["failedReadTools"] = sorted({entry["tool"] for entry in context["failedReads"]})
+        context["failedReads"] = []
+        context["observationsOmitted"] = True
+    excerpt_candidate = None
+    for entry in reversed(observed):
+        context["observedReads"].insert(0, entry)
+        if len(canonical(context)) > limit:
+            context["observedReads"].pop(0)
+            context["observationsOmitted"] = True
+            if excerpt_candidate is None and len(entry["result"]) > 1024:
+                excerpt_candidate = entry
+    if excerpt_candidate is not None:
+        result = excerpt_candidate["result"]
+        context["observedExcerpt"] = {"tool": excerpt_candidate["tool"], "arguments": excerpt_candidate["arguments"],
+                                      "start": result[:512], "end": result[-512:]}
+        if len(canonical(context)) > limit:
+            del context["observedExcerpt"]
+    return copy.deepcopy(context)
+
+
 def _bounded_json(value, maximum):
     count = 0
     def visit(item, depth=0):
@@ -725,17 +751,12 @@ class AgentBridge:
                 remaining = [name for name in plan["requiredTools"] if name not in verified_tools]
                 if not observed or not remaining or out_of_calls or session.finalize_reads_only:
                     return None
-                context = {"planAccepted": True, "acceptedTools": plan["requiredTools"],
-                           "completedReadTools": sorted(verified_tools), "remainingReads": remaining,
-                           "alternateTargetReads": [], "failedReads": failed,
-                           "observedReads": [], "observationsOmitted": False, "finishPublicGap": True}
-                for entry in reversed(observed):
-                    context["observedReads"].insert(0, entry)
-                    if len(canonical(context)) > 16384:
-                        context["observedReads"].pop(0)
-                context["observationsOmitted"] = len(context["observedReads"]) < len(observed)
+                context = _recovery_observations({
+                    "planAccepted": True, "acceptedTools": plan["requiredTools"], "completedReadTools": sorted(verified_tools),
+                    "remainingReads": remaining, "alternateTargetReads": [], "failedReads": failed, "finishPublicGap": True,
+                }, observed)
                 session.read_recovery_tools = frozenset(remaining)
-                return copy.deepcopy(context)
+                return context
             # Reading one target does not fulfill every lookup using the same tool.
             # A partial report may reconsider an alternate target in an already accepted read-only plan.
             completed = [name for name in plan["requiredTools"] if name in verified_tools]
@@ -748,18 +769,16 @@ class AgentBridge:
             if (observed and (before_plan or settled_only)
                     and ((all_required_reads_verified and not failed and not continue_alternate)
                          or (out_of_calls and read_only))):
-                context = {"planAccepted": True, "acceptedTools": [], "readObservationsComplete": True,
-                           "readBudgetExhausted": out_of_calls, "observationsOmitted": False,
-                           "failedReads": [], "observedReads": []}
-                for entry in reversed(observed):
-                    context["observedReads"].insert(0, entry)
-                    if len(canonical(context)) > 16384:
-                        context["observedReads"].pop(0)
-                if not context["observedReads"]:
+                context = _recovery_observations({
+                    "planAccepted": True, "acceptedTools": [], "readObservationsComplete": True,
+                    "readBudgetExhausted": out_of_calls, "completedReadTools": completed,
+                    "unverifiedReadTools": [name for name in plan["requiredTools"] if name not in verified_tools],
+                    "failedReadTools": sorted({entry["tool"] for entry in failed}), "failedReads": [],
+                }, observed)
+                if not (context["observedReads"] or context.get("observedExcerpt")):
                     return None
-                context["observationsOmitted"] = len(context["observedReads"]) < len(observed)
                 session.finalize_reads_only = True
-                return copy.deepcopy(context)
+                return context
             if (all_required_reads_verified and not continue_alternate) or session.finalize_reads_only or out_of_calls:
                 return None
             if recall_plan:
@@ -768,27 +787,24 @@ class AgentBridge:
                 remaining = [name for name in plan["requiredTools"] if name not in verified_tools]
                 if session.recall_recovery_tools is not None or (settled_only and not observed):
                     return None
-                context = {"planAccepted": True, "acceptedTools": remaining, "failedReads": failed,
-                           "observedReads": [], "observationsOmitted": False}
-                for entry in reversed(observed):
-                    context["observedReads"].insert(0, entry)
-                    if len(canonical(context)) > 16384:
-                        context["observedReads"].pop(0)
-                context["observationsOmitted"] = len(context["observedReads"]) < len(observed)
-                if len(canonical(context)) > 16384:
-                    return None
+                context = _recovery_observations({
+                    "planAccepted": True, "acceptedTools": remaining, "completedReadTools": completed, "failedReads": failed,
+                }, observed)
                 session.recall_recovery_tools = frozenset(remaining)
-                return copy.deepcopy(context)
+                return context
             if settled_only:
                 return None
-            context = {"planAccepted": True, "acceptedTools": plan["requiredTools"], "failedReads": failed, "observedReads": observed}
+            context = {"planAccepted": True, "acceptedTools": plan["requiredTools"], "failedReads": failed}
             if read_only:
                 remaining = [name for name in plan["requiredTools"] if name not in verified_tools]
                 context.update(completedReadTools=completed, remainingReads=remaining, alternateTargetReads=alternates)
+                context = _recovery_observations(context, observed)
+                session.read_recovery_tools = frozenset(remaining + alternates)
+                return context
+            # Recovery that can propose an effect still needs the complete lookup history.
+            context["observedReads"] = observed
             if len(canonical(context)) > 16384:
                 return None
-            if read_only:
-                session.read_recovery_tools = frozenset(remaining + alternates)
             return copy.deepcopy(context)
 
     def _pc_browser_readback_gap(self, session):

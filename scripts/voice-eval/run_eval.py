@@ -31,14 +31,14 @@ OPEN_WORDS = 2
 
 def extract_voice() -> str:
     lines = VOICE.read_text(encoding="utf-8").splitlines()
-    i = next(i for i, line in enumerate(lines) if "const val GUIDANCE =" in line) + 1
     parts = []
-    while True:
-        for m in re.finditer(r'"((?:[^"\\]|\\.)*)"', lines[i]):
-            parts.append(m.group(1))
-        if not lines[i].rstrip().endswith("+"):
-            break
-        i += 1
+    for name in ("GUIDANCE", "TASK_GUIDANCE"):
+        i = next(i for i, line in enumerate(lines) if f"const val {name} =" in line) + 1
+        while True:
+            parts.extend(re.findall(r'"((?:[^"\\]|\\.)*)"', lines[i]))
+            if not lines[i].rstrip().endswith("+"):
+                break
+            i += 1
     text = "".join(parts)
     if not text:
         raise ValueError("Jipsooni voice guidance is empty")
@@ -207,7 +207,7 @@ def main():
     ap.add_argument("--judge-model", default="sonnet")
     ap.add_argument("--no-judge", action="store_true")
     ap.add_argument("--only", help="comma separated scenario ids")
-    ap.add_argument("--max-scenarios", type=int, default=30)
+    ap.add_argument("--max-scenarios", type=int, help="limit scenarios after filtering (default: all)")
     ap.add_argument("--concurrency", type=int, default=2)
     ap.add_argument("--timeout", type=int, default=150)
     ap.add_argument("--budget-seconds", type=int, default=1500)

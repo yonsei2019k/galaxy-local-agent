@@ -103,10 +103,18 @@ describe('run status card', () => {
     expect(host.textContent?.match(/잠깐 멈춤/g)).toHaveLength(1)
   })
 
-  it('leaves the card out when the model wrote text, and for live runs that already have a work card', () => {
-    show([{ ...paused(), text: '연결되면 이어서 할게요.' }])
-    expect(card()).toBeNull()
-    expect(host.querySelector('.rich-answer')?.textContent).toContain('연결되면 이어서 할게요.')
+  it('keeps the reason and available next action beside a partial answer', () => {
+    const status = { phase: 'incomplete', label: '작업 미완료', reason: 'PC 연결 필요',
+      action: 'open_pc_connection', actionLabel: 'PC 연결 보기' }
+    show([{ ...paused(status), text: '강의 제목까지 찾았어요.' }])
+    expect(host.querySelector('.rich-answer')?.textContent).toContain('강의 제목까지 찾았어요.')
+    expect(card()?.querySelector('.run-status-reason')?.textContent).toBe(status.reason)
+    act(() => card()!.querySelector<HTMLButtonElement>('button')!.click())
+    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'connections' } })
+  })
+
+  it('omits generic status beside a completed answer and during a live run', () => {
+    expect(statusCardFor({ ...paused({ phase: 'completed', label: '끝남' }), text: '메모를 다시 읽었어요.' })).toBeUndefined()
     expect(statusCardFor(paused({ phase: 'running', label: '하는 중' }))).toBeUndefined()
     expect(statusCardFor(paused({ phase: 'waiting_approval', label: '허락 기다리는 중' }))).toBeUndefined()
   })

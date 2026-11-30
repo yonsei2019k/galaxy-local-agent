@@ -41,15 +41,15 @@ internal fun browserWorkReport(tool:String,result:ToolResult):String? {
 internal fun liveWorkReport(events:List<UiRunActivityEvent>):JsonObject? {
     val plan=events.takeWhile{it.kind!=UiWorkEventKind.TOOL}.filter{it.ownerPlan}
         .map{visibleActivityText(it.reportDetail,240)}.filter(String::isNotBlank).take(8)
-    val actions=events.filter{it.kind==UiWorkEventKind.TOOL&&it.evidence!=UiWorkEvidence.NONE}
-    val files=events.filter{it.kind==UiWorkEventKind.FILE&&it.evidence==UiWorkEvidence.VERIFIED}
-    if(plan.isEmpty()&&actions.isEmpty()&&files.isEmpty())return null
-    val selected=(actions+files).distinctBy{it.id}.let{rows->
-        // Retain the first reported obstacle and recent evidence as a long job advances.
-        val recent=rows.takeLast(5).mapTo(hashSetOf()){it.id}
-        rows.firstOrNull{it.evidence==UiWorkEvidence.FAILED}?.let{recent.add(it.id)}
-        events.filter{it.id in recent}
-    }
+    // The host supplies trace sequence order. A tool's displayed start time may predate its result.
+    val rows = events.filter { event ->
+        (event.kind == UiWorkEventKind.TOOL && event.evidence != UiWorkEvidence.NONE) ||
+            (event.kind == UiWorkEventKind.FILE && event.evidence == UiWorkEvidence.VERIFIED)
+    }.distinctBy { it.id }
+    if (plan.isEmpty() && rows.isEmpty()) return null
+    val recent = rows.takeLast(5)
+    val firstObstacle = rows.firstOrNull { it.evidence == UiWorkEvidence.FAILED }
+    val selected = if (firstObstacle != null && firstObstacle !in recent) listOf(firstObstacle) + recent else recent
     return buildJsonObject {
         put("plan",JsonArray(plan.map(::JsonPrimitive)))
         put("updates",buildJsonArray{selected.forEach{event->add(buildJsonObject{
