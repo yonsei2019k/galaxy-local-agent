@@ -38,4 +38,16 @@ class LiveWorkReportTest {
         assertFalse(report.toString().contains("internal loader"))
         assertNull(liveWorkReport(listOf(hidden)))
     }
+
+    @Test fun olderFilesDoNotHideTheLatestAttemptOrItsBlocker() {
+        val saved = (1..6).map { index ->
+            UiRunActivityEvent("file-$index", UiWorkEventKind.FILE, "파일 저장", evidence = UiWorkEvidence.VERIFIED)
+        }
+        val checked = UiRunActivityEvent("read", UiWorkEventKind.TOOL, "다시 읽기", evidence = UiWorkEvidence.VERIFIED)
+        val blocked = checked.copy(id = "blocked", evidence = UiWorkEvidence.FAILED)
+        val retry = checked.copy(id = "retry", evidence = UiWorkEvidence.PENDING)
+        val report = checkNotNull(liveWorkReport(saved + listOf(checked, blocked, retry)))
+        val ids = report.getValue("updates").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
+        assertEquals(listOf("file-5", "file-6", "read", "blocked", "retry"), ids)
+    }
 }

@@ -9,19 +9,15 @@ export function websiteWorkFor(snapshot: Snapshot | null): Task | null {
   const website = snapshot?.websiteCard
   if (!website || website.inputHeight) return null
   const work = snapshot.tasks.find(task => task.id === website.runId)
-  const ended = work && endedWebsiteWork.has(work.phase)
+  const recorded = work && (endedWebsiteWork.has(work.phase) || heldPhases.has(work.phase))
   return {
+    ...work,
     id: website.runId ?? `website-${website.id}`,
-    phase: work && (ended || heldPhases.has(work.phase)) ? work.phase
+    phase: recorded ? work.phase
       : website.working ? 'running' : work && !isLiveTaskPhase(work.phase) ? work.phase : 'website',
     label: website.title,
-    detail: ended ? work.detail : website.status,
+    detail: recorded ? work.detail : website.status,
     canCancel: work?.canCancel ?? false,
-    evidence: work?.evidence,
-    liveReport: work?.liveReport,
-    progress: work?.progress,
-    startedAt: work?.startedAt,
-    finishedAt: work?.finishedAt,
   }
 }
 
@@ -30,7 +26,7 @@ export function workHistory(snapshot: Snapshot | null) {
   const website = websiteWorkFor(snapshot)
   const all = [
     ...(website ? [website] : []),
-    ...snapshot.tasks.filter(task => task.id !== snapshot.websiteCard?.runId),
+    ...snapshot.tasks.filter(task => task.id !== website?.id),
   ].filter(task => task.phase !== 'clarification_record')
   const active = all.filter(task => isWorkingTaskPhase(task.phase))
   const primary = active.findIndex(task => task.id === snapshot.activeRunId)

@@ -753,12 +753,9 @@ class MainActivity : ComponentActivity() {
                         val files = verifiedFiles[message.id].orEmpty()
                         val shownText = (if (files.isEmpty()) cleanText else files.fold(cleanText){body,name->body.replace("[[file:$name]]","")}.trimEnd()).take(32000)
                         val activity = roomActivities[message.id]?.takeIf {message.role=="assistant"&&it.threadId==composerThreadId}
-                        // The web shows runStatus as a card only when the message has no text; that card already
-                        // carries the status label, so the report's last status line is not repeated under it.
-                        val statusCard = activity?.runStatus?.takeIf { shownText.isBlank() &&
-                            (it["phase"] as? JsonPrimitive)?.contentOrNull !in setOf("queued","running","waiting_approval") }
                         reports[message.id]?.takeIf {message.role=="assistant"}?.let { report ->
-                            val lines = if (statusCard != null && report === activity && report.executionReportEndsWithStatus)
+                            val lines = if (report === activity && report.executionReportEndsWithStatus &&
+                                RunStatusLabels.repeatsVisibleCard(report.runStatus,report.executionReport.last(),shownText.isNotBlank()))
                                 report.executionReport.dropLast(1) else report.executionReport
                             if (lines.isNotEmpty()) {
                                 put("executionReport",JsonArray(lines.map(::JsonPrimitive)))

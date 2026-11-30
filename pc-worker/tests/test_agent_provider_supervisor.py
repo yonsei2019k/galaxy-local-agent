@@ -523,6 +523,54 @@ class ProviderSupervisorTests(unittest.TestCase):
         self.assertEqual([1, 2], [row["sequence"] for row in evidence["phoneCalls"]])
         self.assertEqual([], evidence["unresolvedCalls"])
 
+    def test_long_read_preserves_requested_facts_and_continues_the_other_lookup(self):
+        fixture = bridge_fixtures.AgentBridgePlanTests()
+        fixture.setUp()
+        fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
+        fixture.owner_text = "메모 첫 줄의 장소랑 지금 시각을 같이 알려줘."
+        fixture.grant["requestDigest"] = hashlib.sha256(fixture.owner_text.encode()).hexdigest()
+        fixture.grant["phoneTools"] = [bridge_fixtures.note_tool() | {"name": "read_note"}, bridge_fixtures.clock_tool()]
+        fixture._register()
+        fixture.accept(fixture.plan(["read_note", "get_current_datetime"]))
+        args = {"content": "약속 메모"}
+
+        def read(name, arguments, content):
+            call, (status, _) = fixture.propose(name, arguments)
+            self.assertEqual(202, status)
+            _, ack = fixture.claim(call)
+            self.assertEqual(200, fixture.post_result(call, ack, bridge_fixtures.verified(content))[1][0])
+
+        def runner(config, bootstrap, request, *, read_recovery=None, **kwargs):
+            self.assertEqual(fixture.owner_text, request)
+            if read_recovery is None:
+                read("read_note", args, "장소는 도서관이에요.\n" + "뒤쪽 기록\n" * 2000)
+                return AgentReport("partial", "장소는 도서관이에요. 지금 시각은 아직 못 봤어요.", "", 1, 1)
+            self.assertEqual(["get_current_datetime"], read_recovery["remainingReads"])
+            self.assertEqual(["read_note"], read_recovery["completedReadTools"])
+            self.assertTrue(read_recovery["observationsOmitted"])
+            self.assertEqual([], read_recovery["observedReads"])
+            excerpt = read_recovery["observedExcerpt"]
+            self.assertEqual(("read_note", args), (excerpt["tool"], excerpt["arguments"]))
+            self.assertEqual("장소는 도서관이에요.", excerpt["start"].splitlines()[0])
+            self.assertLessEqual(len(bridge_fixtures.canonical(read_recovery)), 16384)
+            self.assertEqual("RECOVERY_READ_REPEAT", fixture.propose("read_note", args)[1][1]["reason"])
+            read("get_current_datetime", {}, "오후 3시")
+            return AgentReport("reported_done", "약속 장소는 도서관이고 지금은 오후 3시예요.", "", 1, 2)
+
+        manager = AgentProviderSupervisor(fixture.broker, object(), runner)
+        binding = fixture.owner, fixture.sid, fixture.phone
+        manager.launch(*binding, fixture.owner_text)
+        for _ in range(200):
+            state = manager.status(*binding)
+            if state["state"] == "FINISHED":
+                break
+            threading.Event().wait(.005)
+        self.assertEqual("FINISHED", state["state"])
+        self.assertIsNone(state["errorCode"])
+        self.assertEqual("reported_done", state["report"]["state"])
+        self.assertEqual(["read_note", "get_current_datetime"],
+                         [row["tool"] for row in fixture.broker.task_evidence(*binding)["phoneCalls"]])
+
 
 class OfficePersonaTests(ProviderSupervisorTests):
     def test_persona_reaches_only_runners_declaring_the_keyword(self):

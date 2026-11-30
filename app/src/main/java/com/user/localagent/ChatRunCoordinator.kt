@@ -2802,7 +2802,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 publishIncompleteCloudResult(request,resultState,accepted,evidence,actual.values,capture,
                     checkNotNull(bridgeSessionId),controller.stopMetadata(),
                     android.os.SystemClock.elapsedRealtime()-bridgeStarted,
-                    (report["answer"] as? JsonPrimitive)?.contentOrNull?.let(CloudAgentFinals::visibleAnswer)){authority().permits(capture)}
+                    CloudAgentFinals.incompleteComment(resultState,(report["answer"] as? JsonPrimitive)?.contentOrNull)){authority().permits(capture)}
                 return
             }
             check(authority().permits(capture))
@@ -2950,14 +2950,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                         (goalRespondable||com.user.localagent.core.ToolReadPolicy.isReadOnly(call.getValue("tool").jsonPrimitive.content))
                 }
         }.onFailure{if(it is CancellationException)throw it}.getOrDefault(false)
-        if(canAnswerInSameTest)closeVerifiedSession()
-        if(question.isBlank()){
-            FailureLog.taskStop(context,request.runId,"cloud_question","provider_question_missing",null,observedOutcomes)
+        RunStatusLabels.unavailableQuestion(question,canAnswerInSameTest)?.let {notice->
+            FailureLog.taskStop(context,request.runId,"cloud_question",
+                if(question.isBlank())"provider_question_missing" else "provider_question_not_resumable",null,observedOutcomes)
+            publishActionFinal(request,requestAuthorizedTools,notice.reason,true,instruction=notice.instruction)
+            return
         }
+        closeVerifiedSession()
         publishActionFinal(request,requestAuthorizedTools,"답 기다리는 중",true,
-            if(canAnswerInSameTest && goalRespondable)GOAL_OWNER_INPUT
-            else if(canAnswerInSameTest)com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE else "execution_not_verified",
-            if(canAnswerInSameTest)com.user.localagent.core.NextActionQuestion.readChoices(report["choices"]) else emptyList(),
+            if(goalRespondable)GOAL_OWNER_INPUT else com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,
+            com.user.localagent.core.NextActionQuestion.readChoices(report["choices"]),
             verbatim=question,action="reply")
     }
 
@@ -3010,7 +3012,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             FailureLog.record(context,"cloud_public_read",null,"MISSING_${uncoveredPublicReads.sorted().joinToString("_")}")
         }
         FailureLog.taskStop(context,request.runId,"cloud_result",failureCode,null,observedOutcomes)
-        val lastScreenAction=actual.lastOrNull { observation ->
+        val lastScreenAction=actual.lastOrNull()?.takeIf { observation ->
             observation.proposal.tool==com.user.localagent.core.ScreenControlToolCatalog.ACTION
         }?.result
         val screenChanged=lastScreenAction?.takeIf {it.success&&it.verification==VerificationState.VERIFIED}
@@ -3022,24 +3024,26 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             CloudAgentFinals.browserReadProgress(accepted.requiredTools,actual.toList(),requestSteps)
         } else null
         val budgetNotice="한 번에 할 수 있는 ${capture.maxToolCalls}번을 다 씀"
-        val notice=browserProgress?:if(reachedToolLimit)budgetNotice else when(screenChanged){
+        val progress=browserProgress?:when(screenChanged){
             true->"화면 바뀜 확인 · 원하던 결과인지는 아직 모름"
             false->"누른 뒤 화면 그대로 · 결과 아직 모름"
             null->if(actual.isNotEmpty()&&actual.all{it.withheldFromCloud && it.result.success})
                 "읽은 자료에 개인 정보가 섞여 답에 못 씀"
-            else if(links.isEmpty())CloudAgentFinals.unfinishedNotice(actual)
+            else if(links.isEmpty())CloudAgentFinals.unfinishedNotice(actual,
+                accepted?.let { ExternalAgentPhoneCompletion.requiredForCompletion(it,actual) }.orEmpty(),accepted!=null)
                 else if(uncoveredPublicReads.isNotEmpty()) "추가 웹 조회 필요 · 읽은 자료는 저장"
                 else "찾은 자료까지만 남겨 둠"
         }
+        val notice=if(reachedToolLimit)"$progress · $budgetNotice" else progress
         if(browserProgress!=null && authorityPermitted())
-            publishActionFinal(request,requestAuthorizedTools,browserProgress,true,"partial_verified_browser_reads",modelText=modelText)
+            publishActionFinal(request,requestAuthorizedTools,notice,true,"partial_verified_browser_reads",modelText=modelText)
         else if(links.isEmpty()){
             val canContinue=request.goalSegment!=null&&authorityPermitted()&&(reachedToolLimit||
                 resultState in setOf("partial","failed","reported_done")&&actual.isNotEmpty()&&
                 actual.all {it.result.effectNotApplied||it.result.verification==VerificationState.VERIFIED}&&
                 actual.any {it.result.success||com.user.localagent.core.ToolInterruptionPolicy.hasNoMutation(it.proposal.tool)})
-            publishActionFinal(request,requestAuthorizedTools,if(canContinue)"확인한 것 저장 · 남은 단계부터 이어감"
-                else if(browserProgress==null)notice else "허락이 바뀌어 멈춤",true,
+            val reason=if(browserProgress!=null)"허락이 바뀌어 멈춤" else notice
+            publishActionFinal(request,requestAuthorizedTools,reason,true,
                 if(canContinue)"partial_verified_tool_budget" else "execution_not_verified",modelText=modelText)
         }
         else publishActionFinal(request,requestAuthorizedTools,notice,true,"partial_verified_sources",

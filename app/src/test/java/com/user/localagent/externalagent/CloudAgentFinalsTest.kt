@@ -7,6 +7,41 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CloudAgentFinalsTest {
+    private fun observation(sequence:Int,tool:String,success:Boolean,state:VerificationState,
+        withheld:Boolean=false,noEffect:Boolean=false):PhoneAgentExecution {
+        val id="10000000-0000-4000-8000-"+sequence.toString().padStart(12,'0')
+        val proposal=ExternalAgentProposal(id,sequence,tool,buildJsonObject{},"a".repeat(64),"binding",3)
+        return PhoneAgentExecution(id,"binding",3,proposal,
+            ToolResult(id,success,"private test data",state,effectNotApplied=noEffect),withheld)
+    }
+
+    @Test fun partialMemoReportNamesTheObservedStageAndTheMissingReadback(){
+        val changed=observation(1,"patch_note",true,VerificationState.VERIFIED)
+        assertEquals("메모 고치기 결과 확인 · 메모 읽기 결과 미확인",
+            CloudAgentFinals.unfinishedNotice(listOf(changed),setOf("patch_note","read_note")))
+        val read=observation(2,"read_note",false,VerificationState.FAILED,noEffect=true)
+        assertEquals("메모 고치기 결과 확인 · 메모 읽기 결과를 받지 못함",
+            CloudAgentFinals.unfinishedNotice(listOf(changed,read),setOf("patch_note","read_note")))
+    }
+
+    @Test fun anEarlierBrowserVisitDoesNotHideTheLatestUnconfirmedSend(){
+        val opened=observation(1,PcBrowserToolCatalog.OPEN,true,VerificationState.VERIFIED)
+        val sent=observation(2,"send_gmail_message",false,VerificationState.UNVERIFIED)
+        assertEquals("사이트 열기 결과 확인 · Gmail 발송 반영 여부 미확인 · 다시 시도하기 전 현재 상태 확인 필요",
+            CloudAgentFinals.unfinishedNotice(listOf(opened,sent)))
+        val denied=observation(2,"send_gmail_message",false,VerificationState.FAILED,noEffect=true)
+        assertEquals("사이트 열기 결과 확인 · Gmail 발송 적용 안 됨",CloudAgentFinals.unfinishedNotice(listOf(opened,denied)))
+    }
+
+    @Test fun missingPlanAndPrivateReadsDoNotClaimObservedProgress(){
+        assertEquals("작업 방법을 정하기 전에 멈춤 · 확인한 결과 없음",
+            CloudAgentFinals.unfinishedNotice(emptyList(),hasPlan=false))
+        val hidden=observation(1,"read_note",true,VerificationState.VERIFIED,withheld=true)
+        assertEquals("읽은 자료에 개인 정보가 섞여 답에 못 씀",CloudAgentFinals.unfinishedNotice(listOf(hidden)))
+        val failed=observation(2,"search_notes",false,VerificationState.FAILED)
+        assertEquals("메모 검색 결과를 받지 못함",CloudAgentFinals.unfinishedNotice(listOf(hidden,failed)))
+    }
+
     @Test fun interruptedBrowserActionExplainsTheObservedLoginWall(){
         val call=ToolCall("click",PcBrowserToolCatalog.ACTION,JsonObject(emptyMap()))
         val result=ToolResult(call.id,false,
@@ -59,6 +94,14 @@ class CloudAgentFinalsTest {
         assertFalse(CloudAgentFinals.isToolFreeAnswer("reported_done",false,1,0))
         assertFalse(CloudAgentFinals.isToolFreeAnswer("reported_done",false,0,1))
         listOf("partial","failed","needs_input").forEach{assertFalse(CloudAgentFinals.isToolFreeAnswer(it,false,0,0))}
+    }
+
+    @Test fun rejectedDoneReportCannotSupplyAChatVerdictEvenInUnanticipatedWording(){
+        assertNull(CloudAgentFinals.incompleteComment("reported_done","예매 번호는 1234예요."))
+        val partial="좌석은 확인했는데 예매 번호는 아직 못 봤어요."
+        assertEquals(partial,CloudAgentFinals.incompleteComment("partial",partial))
+        assertEquals(partial,CloudAgentFinals.incompleteComment("failed",partial))
+        assertNull(CloudAgentFinals.incompleteComment("partial",null))
     }
     @Test fun readOnlyAnswersKeepTheModelSynthesisButChangesUseTheHostReport(){
         assertFalse(CloudAgentFinals.needsHostReport(listOf("get_current_datetime","list_calendar_events")))

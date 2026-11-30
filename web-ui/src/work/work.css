@@ -141,6 +141,9 @@
 .live-work:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 4px; }
 .live-work-face { padding-top: 3px; }
 .live-work-body { min-width: 0; overflow-wrap: anywhere; }
+.live-work-summary { margin-bottom: 8px; font-size: .875rem; }
+.live-work-summary p { margin: 3px 0; }
+.live-work-summary .work-progress-label { display: block; }
 .live-work-plan { padding: 11px 14px; background: var(--color-soft); border-radius: 14px; }
 .live-work-plan p, .live-work-update p { margin: 4px 0 0; }
 .live-work-label { font-size: .75rem; font-weight: 650; color: var(--color-text-sub); }
@@ -155,7 +158,6 @@
 }
 .live-work-update--running { border-color: var(--color-cobalt); }
 .live-work-update--failed .live-work-label { color: var(--color-coral-text); }
-.live-work-current { margin: 8px 0 0; font-size: .875rem; color: var(--color-text-sub); }
 .live-work-details {
   min-height: 38px;
   padding: 0 5px;

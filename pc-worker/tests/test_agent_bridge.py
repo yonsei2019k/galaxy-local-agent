@@ -823,11 +823,59 @@ class AgentBridgePlanTests(unittest.TestCase):
         context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True)
         self.assertTrue(context["readBudgetExhausted"])
         self.assertTrue(context["observationsOmitted"])
+        self.assertEqual(["get_current_datetime"], context["completedReadTools"])
+        self.assertEqual(["read_webpage"], context["unverifiedReadTools"])
         self.assertEqual([], context["acceptedTools"])
         self.assertLessEqual(len(canonical(context)), 16384)
         self.assertTrue(context["observedReads"][-1]["result"].startswith(str(MAX_CALLS - 1)))
         status, rejection = self.propose("read_webpage")[1]
         self.assertEqual((403, "RECOVERY_FINAL_ANSWER_ONLY"), (status, rejection["error"]))
+
+    def test_oversized_read_receipt_and_failed_arguments_can_only_support_an_explicitly_incomplete_report(self):
+        self.grant["parentRunId"] = self.owner = uid()
+        self.grant["phoneTools"] = [note_tool() | {"name": name} for name in ("read_note", "search_notes")]
+        self._register(max_calls=2)
+        self.accept(self.plan(["read_note", "search_notes"]))
+        args = {"content": "합성 메모"}
+        call, _ = self.propose("read_note", args)
+        _, ack = self.claim(call)
+        self.post_result(call, ack, verified("앞" * 5000 + "숨겨진중간" + "뒤" * 5000))
+        call, _ = self.propose("search_notes", {"content": "가" * 6000})
+        _, ack = self.claim(call)
+        self.post_result(call, ack, {"success": False, "verification": "FAILED", "effectNotApplied": True,
+                                     "content": "fixture"})
+        context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True)
+        self.assertTrue(context["readBudgetExhausted"])
+        self.assertEqual(["read_note"], context["completedReadTools"])
+        self.assertEqual(["search_notes"], context["unverifiedReadTools"])
+        self.assertEqual(["search_notes"], context["failedReadTools"])
+        self.assertEqual([], context["observedReads"])
+        self.assertTrue(context["observationsOmitted"])
+        self.assertNotIn("숨겨진중간".encode(), canonical(context))
+        self.assertEqual({"tool": "read_note", "arguments": args, "start": "앞" * 512, "end": "뒤" * 512},
+                         context["observedExcerpt"])
+        self.assertEqual("RECOVERY_FINAL_ANSWER_ONLY", self.propose("read_note", args)[1][1]["error"])
+
+    def test_oversized_lookup_arguments_keep_remaining_reads_bounded_but_never_enable_a_write(self):
+        for remaining in ("get_current_datetime", "patch_note"):
+            with self.subTest(remaining=remaining):
+                self.grant["parentRunId"] = self.owner = uid()
+                self.grant["phoneTools"] = [note_tool() | {"name": "search_notes"}, clock_tool() | {"name": remaining}]
+                self._register()
+                self.accept(self.plan(["search_notes", remaining]))
+                call, _ = self.propose("search_notes", {"content": "가" * 6000})
+                _, ack = self.claim(call)
+                self.post_result(call, ack, {"success": False, "verification": "FAILED", "effectNotApplied": True,
+                                             "content": "fixture"})
+                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True)
+                if remaining == "patch_note":
+                    self.assertIsNone(context)
+                else:
+                    self.assertEqual(["search_notes"], context["failedReadTools"])
+                    self.assertEqual([], context["failedReads"])
+                    self.assertTrue(context["observationsOmitted"])
+                    self.assertEqual(["search_notes", remaining], context["remainingReads"])
+                    self.assertLessEqual(len(canonical(context)), 16384)
 
     def test_planned_session_runs_through_extended_budget_and_preserves_receipts(self):
         self.owner = uid()

@@ -112,6 +112,22 @@ internal object RunStatusLabels {
 
     fun write(context:JsonObject,notice:RunNotice):JsonObject = JsonObject(context+(KEY to notice.json()))
 
+    fun unavailableQuestion(question:String,canResume:Boolean):RunNotice? = when {
+        question.isBlank()->RunNotice("이어갈 질문을 받지 못함")
+        !canResume->RunNotice("이전 작업 상태를 확인할 수 없어 답을 받아 이어가기 어려움",instruction="마지막 작업 결과부터 확인")
+        else->null
+    }
+
+    /** Keep report endings with facts the status card does not show, such as the next check time. */
+    fun repeatsVisibleCard(card:JsonObject?,ending:String,hasMessageText:Boolean):Boolean {
+        if(card==null)return false
+        val phase=(card["phase"] as? JsonPrimitive)?.contentOrNull ?: return false
+        if(phase in setOf("queued","running","waiting_approval") || phase=="completed"&&hasMessageText)return false
+        val label=(card["label"] as? JsonPrimitive)?.contentOrNull ?: return false
+        val reason=(card["reason"] as? JsonPrimitive)?.contentOrNull
+        return ending==label || reason!=null && ending=="$label · $reason"
+    }
+
     fun card(status:String,errorCode:String?,context:JsonObject,canOpenLogin:Boolean=false,
         hasGoalSuccessor:Boolean=false,canContinueAnswer:Boolean=false):RunStatusCard {
         val phase=when {
@@ -121,7 +137,8 @@ internal object RunStatusLabels {
                 phaseId(status,errorCode,context) in setOf("incomplete","interrupted","failed","cancelled")->"waiting_text_resume"
             else->phaseId(status,errorCode,context)
         }
-        val notice=read(context)?:legacyReasons[errorCode]
+        // Older cloud runs saved a reply button even when their checkpoint could not accept an answer.
+        val notice=read(context)?.takeUnless { it.action=="reply" && phase!="waiting_reply" } ?:legacyReasons[errorCode]
             ?:GoalAutopilotPauseReason.entries.find {it.code==errorCode}?.let {RunNotice(it.label)}
         val action=when {
             phase=="handed_off"||phase=="waiting_text_resume"->null

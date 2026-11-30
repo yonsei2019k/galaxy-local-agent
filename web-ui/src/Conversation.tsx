@@ -15,12 +15,13 @@ export type RunStatusActions = Partial<Record<string, () => void>>
 const LIVE_STATUS_PHASES = new Set(['queued', 'running', 'waiting_approval'])
 
 /**
- * The runStatus to show as the answer's card: only for an answer without model text. A finished run whose
- * receipt card already says what was done needs no extra "끝남" card unless a reason or report line remains.
+ * A partial answer may contain a useful finding even when the work still needs a reply or a connection.
+ * Keep its recorded outcome and next action reachable alongside the answer.
  */
 export function statusCardFor(message: ConversationMessage) {
   const status = message.runStatus
-  if (message.role !== 'assistant' || message.text.trim() || !status || LIVE_STATUS_PHASES.has(status.phase)) return undefined
+  if (message.role !== 'assistant' || !status || LIVE_STATUS_PHASES.has(status.phase)) return undefined
+  if (status.phase === 'completed' && message.text.trim()) return undefined
   if (status.phase === 'completed' && (message.receipt || message.resultCards?.length) && !status.reason && !message.executionReport?.length) return undefined
   return status
 }
@@ -353,7 +354,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const payment = snapshot?.ready ? snapshot.bookingPayment : undefined
   const tasks = snapshot?.ready ? snapshot.tasks.filter(task => task.id !== website?.runId) : []
   const liveTasks = tasks.filter(task => isLiveTaskPhase(task.phase) || task.phase === 'queued')
-  const waitingInput = tasks.find(task => task.phase === 'waiting_input')
+  const waitingInput = snapshot?.ready ? snapshot.tasks.find(task => task.phase === 'waiting_input') : undefined
   const replyBlocked = attachmentsBlockReply(snapshot)
   useEffect(() => {
     if (!sentChoice) return
@@ -380,7 +381,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const openRunDetails = (id: string) => { setOpenWorkId(id); setHistoryOpen(true) }
   const websiteCard = website && (website.inputHeight ?
     <>
-      {loginWork && <LiveWorkTranscript task={loginWork} onOpen={openWorkHistory} />}
+      {loginWork && <LiveWorkTranscript task={loginWork} onOpen={openRunDetails} />}
       <article className="task-card website-input-slot" data-native-website-slot={website.id}
         style={{height:website.inputHeight}} aria-label={website.title} />
     </> :
@@ -389,21 +390,21 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
         : <WorkCard task={websiteWork} onOpen={openWorkHistory} />}
     </section>)
   const cardsByMessage = new Map<string, Task[]>()
-  for (const task of tasks) {
-    if (!task.messageId || !visibleUserIds.has(task.messageId) ||
-      task.phase === 'waiting_input') continue
+  const reportTasks = tasks.filter(task => task.phase !== 'waiting_input' || task.liveReport)
+  for (const task of reportTasks) {
+    if (!task.messageId || !visibleUserIds.has(task.messageId)) continue
     const peers = cardsByMessage.get(task.messageId) ?? []
     peers.push(task)
     cardsByMessage.set(task.messageId, peers)
   }
   const placed = new Set([...cardsByMessage.values()].flatMap(cards => cards.map(card => card.id)))
-  const unplacedTasks = tasks.filter(task => !placed.has(task.id) && task.phase !== 'waiting_input' &&
+  const unplacedTasks = reportTasks.filter(task => !placed.has(task.id) &&
     task.phase !== 'clarification_record')
   const history = panelOpen ? workHistory(snapshot) : undefined
   const sheetTask = history && openWorkId !== null
     ? [...history.active, ...history.recent].find(task => task.id === openWorkId) ?? null : null
-  const announcement = website?.working || (website && !website.inputHeight)
-    ? [website.title, website.status].filter(Boolean).join(': ')
+  const announcement = websiteWork
+    ? [websiteWork.label, websiteWork.detail].filter(Boolean).join(': ')
     : activeTask ? [activeTask.label, activeTask.detail].filter(Boolean).join(': ') : ''
   const loading = connected && !snapshot?.ready
   const staff = snapshot?.singleConversation ? undefined : snapshot?.staffRooms?.find(room => room.id === snapshot.threadId)?.title
@@ -535,7 +536,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
                 : <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
             </section>}
             {waitingInput && !liveTasks.length && <div className="reply-needed">
-              <div role="status"><StickerText text={waitingInput.detail || waitingInput.label} /></div>
+              {!waitingInput.liveReport && <div role="status"><StickerText text={waitingInput.detail || waitingInput.label} /></div>}
               {replyBlocked && <div>답변을 보내려면 작성창의 첨부를 먼저 취소하거나 제거해 주세요.</div>}
               {waitingInput.goalOwnerReply && onGoalAnswer && <form className="reply-options" onSubmit={event => {
                 event.preventDefault()
