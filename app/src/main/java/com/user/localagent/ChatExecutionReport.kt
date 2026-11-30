@@ -233,10 +233,10 @@ internal object ChatExecutionReport {
             put("verified",verified);put("owner",owner);put("total",goal.criteria.size)
         })).toString()
     }
-    fun state(status:String,error:String?,context:JsonObject):String? {
+    fun state(status:String,error:String?,context:JsonObject,presentation:RunStatusCard?=null):String? {
         if(error=="goal_verified_complete")return "목표 기준 모두 확인함"
         val goalReason=GoalAutopilotPauseReason.entries.find {it.code==error}
-        val card=RunStatusLabels.card(if(status=="completed"&&goalReason!=null)"paused"else status,error,context)
+        val card=presentation?:RunStatusLabels.card(if(status=="completed"&&goalReason!=null)"paused"else status,error,context)
         val notice=card.reason
         val retry=(context["hostGoalRetryAt"] as? JsonPrimitive)?.longOrNull
         val due=(retry?:((context["hostGoalWaitAt"] as? JsonPrimitive)?.longOrNull))
@@ -251,15 +251,15 @@ internal object ChatExecutionReport {
                 else->"정한 조건 기다리는 중"
             }
             "waiting_login"->"로그인 기다리는 중 · 공식 로그인 뒤 결과 다시 확인"
-            "waiting_approval","waiting_reply","cancelled","handed_off"->card.label
+            "waiting_approval","waiting_reply","waiting_text_resume","cancelled","handed_off"->card.label
             "interrupted"->"${card.label} · ${notice?:"마지막 결과 확인 필요"}"
             "failed"->"${card.label} · ${notice?:"확인한 데까지 남겨 둠"}"
             "incomplete","completed"->listOfNotNull(card.label,notice).joinToString(" · ")
             else->null
         }
     }
-    fun display(history:History,status:String,error:String?,context:JsonObject):List<String> {
-        val ending=state(status,error,context)
+    fun display(history:History,status:String,error:String?,context:JsonObject,presentation:RunStatusCard?=null):List<String> {
+        val ending=state(status,error,context,presentation)
         if(history.lines.isEmpty() && history.checklist.isEmpty() && "goalSegment" !in context && "hostGoalCriteriaCounts" !in context &&
             RunStatusLabels.KEY !in context && (ending==null || status=="completed" || KEY !in context))return emptyList()
         return buildList {
@@ -282,7 +282,7 @@ internal object ChatExecutionReport {
             if(resumed!=null && history.lines.lastOrNull()!=resumed)add(resumed.text)
             if(context[GoalPdfEmail.KEY] is JsonObject)add("PDF 첨부 메일 초안 준비 · 보냈는지는 아직 모름")
             addAll(history.checklist)
-            if(resumed==null || status!="paused")ending?.let {add(it)}
+            if(resumed==null || status!="paused" || presentation?.phase=="handed_off")ending?.let {add(it)}
         }.let { lines -> if(lines.size<=40)lines else listOf(lines.first())+lines.takeLast(39) }
     }
 }

@@ -19,6 +19,7 @@ class ChatWorkActivityController(private val repository:LocalRepository,private 
     private var version=0L
     private var observationVersion=0L
     private var observation:Job?=null
+    private var resumableAnswers=emptySet<String>()
     private var targets=emptyList<WorkActivityTarget>()
     private var canonical=emptyMap<String,String>()
     private var runs=emptyMap<String,ChatRunRecord>()
@@ -32,15 +33,21 @@ class ChatWorkActivityController(private val repository:LocalRepository,private 
         if(selected?.let{it.threadId==threadId&&it.branchId==branchId}==true)return
         selected=Selection(threadId,branchId,++version);observationVersion++
         observation?.cancel();observation=null;olderJobs.values.forEach{it.cancel()};olderJobs.clear()
-        targets=emptyList();canonical=emptyMap();runs=emptyMap();windows=emptyMap();older.clear();pageTotals.clear();mutable.value=emptyMap()
+        targets=emptyList();resumableAnswers=emptySet();canonical=emptyMap();runs=emptyMap();windows=emptyMap();older.clear();pageTotals.clear();mutable.value=emptyMap()
     }
 
-    fun acceptMessages(threadId:String,branchId:String,records:List<MessageRecord>) {
+    fun acceptMessages(threadId:String,branchId:String,records:List<MessageRecord>,answers:Map<String,UiAnswerState> = emptyMap()) {
         val selection=selected?.takeIf{it.threadId==threadId&&it.branchId==branchId}?:return
         val seen=linkedSetOf<String>()
         val next=records.asReversed().asSequence().filter{it.threadId==threadId&&it.role=="assistant"&&!it.runId.isNullOrBlank()}
             .filter{seen.add(requireNotNull(it.runId))}.take(60).map{WorkActivityTarget(it.id,requireNotNull(it.runId))}.toList().asReversed()
-        if(next==targets)return
+        val resumable=next.asSequence().map {it.messageId}.filter {answers[it]?.canContinue==true}.toSet()
+        val resumableChanged=resumable!=resumableAnswers
+        resumableAnswers=resumable
+        if(next==targets){
+            if(resumableChanged)publish()
+            return
+        }
         targets=next
         val token=++observationVersion;observation?.cancel()
         val ids=next.map{it.runId}.toSet()
@@ -119,7 +126,7 @@ class ChatWorkActivityController(private val repository:LocalRepository,private 
         val selection=selected?:return
         val trace=targets.associate{target->target.runId to combinedRecords(target.runId)}
         val totals=targets.associate{target->target.runId to maxOf(windows[target.runId]?.totalCount?:0,pageTotals[target.runId]?:0)}
-        mutable.value=mapWorkActivities(selection.threadId,targets,canonical,runs,trace,totals,olderJobs.filterValues{it.isActive}.keys,unavailable)
+        mutable.value=mapWorkActivities(selection.threadId,targets,canonical,runs,trace,totals,olderJobs.filterValues{it.isActive}.keys,unavailable,resumableAnswers)
     }
 }
 
@@ -138,7 +145,20 @@ internal fun traceMatchesRun(trace:WorkTraceRecord,run:ChatRunRecord,threadId:St
 
 internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,canonical:Map<String,String>,
     runs:Map<String,ChatRunRecord>,traces:Map<String,List<WorkTraceRecord>>,totals:Map<String,Long>,
-    loading:Set<String> = emptySet(),unavailable:Set<String> = emptySet()):Map<String,UiRunActivity> = buildMap {
+    loading:Set<String> = emptySet(),unavailable:Set<String> = emptySet(),
+    resumableAnswers:Set<String> = emptySet()):Map<String,UiRunActivity> = buildMap {
+    val contexts=runs.mapValues { (_,run)->
+        runCatching {Json.parseToJsonElement(run.contextJson).jsonObject}.getOrElse {JsonObject(emptyMap())}
+    }
+    val parentsWithSuccessors=runs.values.mapNotNull {child->
+        if(child.threadId!=threadId||canonical[child.id]==null||
+            (child.startedAt==null&&child.status!="queued"))return@mapNotNull null
+        val segment=contexts[child.id]?.get("goalSegment") as? JsonObject?:return@mapNotNull null
+        val parent=(segment["parentRunId"] as? JsonPrimitive)?.contentOrNull?.let(runs::get)?:return@mapNotNull null
+        parent.id.takeIf {parent.threadId==threadId&&parent.branchId==child.branchId&&parent.projectId==child.projectId&&
+            parent.threadRevision==child.threadRevision&&parent.projectRevision==child.projectRevision&&
+            (segment["parentCheckpointDigest"] as? JsonPrimitive)?.contentOrNull==goalDigest(parent.contextJson)}
+    }.toSet()
     for(target in targets){
         val run=runs[target.runId]?.takeIf{it.id==target.runId&&it.threadId==threadId}?:continue
         if(canonical[run.id]!=target.messageId)continue
@@ -176,34 +196,37 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
             val metadata=Json.parseToJsonElement(run.contextJson).jsonObject
             com.user.localagent.core.NextActionQuestion.readChoices(metadata[com.user.localagent.core.NextActionQuestion.CHOICES_KEY])
         }.getOrDefault(emptyList()) else emptyList()
-        val context=runCatching {Json.parseToJsonElement(run.contextJson).jsonObject}.getOrElse {JsonObject(emptyMap())}
+        val context=contexts.getValue(run.id)
         val history=ChatExecutionReport.read(context)
         val segment=context["goalSegment"] as? JsonObject
         val reportGroup=context["browserWorkRootRunId"]?.jsonPrimitive?.contentOrNull
             ?:segment?.get("rootRunId")?.jsonPrimitive?.contentOrNull
             ?:context["browserAuthParentRunId"]?.jsonPrimitive?.contentOrNull?:run.id
-        val report=ChatExecutionReport.display(history,run.status,run.errorCode,context)
         val mode=runCatching{val value=Json.parseToJsonElement(run.contextJson).jsonObject["mode"]?.jsonPrimitive?.content?:"act";AgentWorkMode.parse(value).wireName}.getOrDefault("act")
         val storedStatus=when {
             run.errorCode=="goal_verified_complete"->"completed"
             run.status=="completed"&&pause!=null->"paused"
             else->run.status
         }
-        val card=RunStatusLabels.card(storedStatus,run.errorCode,context)
+        val canOpenOwnerLogin=run.status=="paused" &&
+            (run.errorCode=="waiting_goal_condition"||run.errorCode in BrowserAuthContinuation.reopenablePauses) &&
+            runCatching { BrowserAuthContinuation.canReopenLogin(run.contextJson) ||
+                run.errorCode=="waiting_goal_condition"&&context["hostGoalOwnerLogin"]==JsonPrimitive(true) }.getOrDefault(false)
+        val card=RunStatusLabels.card(storedStatus,run.errorCode,context,canOpenOwnerLogin,
+            run.id in parentsWithSuccessors,target.messageId in resumableAnswers)
+        val report=ChatExecutionReport.display(history,run.status,run.errorCode,context,card)
         put(target.messageId,UiRunActivity(run.id,threadId,target.messageId,card.phase,mode,run.startedAt?:0L,
             maxOf(run.updatedAt,records.maxOfOrNull{it.atEpochMillis}?:0L),events,totalEvents=total,hasOlder=total>records.size,loadingOlder=run.id in loading,
             waitingForReply=waitingForReply,replyChoices=choices,waitingForGoal=card.phase=="waiting_time",
             goalWaitDetail=runCatching { Json.parseToJsonElement(run.contextJson).jsonObject["hostGoalWaitDetail"]?.jsonPrimitive?.content.orEmpty() }.getOrDefault(""),
             userMessageId=run.userMessageId,finishedAt=run.finishedAt,goalOwnerReply=waitingForReply&&run.errorCode==GOAL_OWNER_INPUT,
             executionReport=report,reportGroup=reportGroup,
-            executionReportEndsWithStatus=report.isNotEmpty()&&report.last()==ChatExecutionReport.state(run.status,run.errorCode,context),
+            executionReportEndsWithStatus=report.isNotEmpty()&&report.last()==ChatExecutionReport.state(run.status,run.errorCode,context,card),
             receipt=ActionReceiptCard.read(context),
             resultCards=ObservedResultCards.read(context, includeClock = !waitingForReply),
             progress=context["hostRunProgressV1"] as? JsonObject,
             runStatus=card.json(),
-            canOpenOwnerLogin=run.status=="paused" && (run.errorCode=="waiting_goal_condition"||run.errorCode in BrowserAuthContinuation.reopenablePauses) &&
-                runCatching { BrowserAuthContinuation.canReopenLogin(run.contextJson) || run.errorCode=="waiting_goal_condition" &&
-                    Json.parseToJsonElement(run.contextJson).jsonObject["hostGoalOwnerLogin"]==JsonPrimitive(true) }.getOrDefault(false)))
+            canOpenOwnerLogin=canOpenOwnerLogin))
     }
 }
 

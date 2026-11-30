@@ -115,7 +115,7 @@ internal fun displayedWorkEvidence(event:UiRunActivityEvent):UiWorkEvidence =
 internal fun activityStatusLabel(status:String):String=when(status){
     "queued"->"대기 중";"running"->"진행 중";"waiting_approval"->"승인 대기"
     "waiting_reply"->"답변 대기";"waiting_login"->"로그인 대기";"waiting_time"->"재개 대기"
-    "handed_off"->"다음 실행으로 이어감";"paused","incomplete"->"작업 미완료"
+    "waiting_text_resume"->"답변 이어쓰기 가능";"handed_off"->"다음 실행으로 이어감";"paused","incomplete"->"작업 미완료"
     "completed"->"응답 종료";"cancelled"->"중단됨";"interrupted"->"재시작으로 중단됨";"failed"->"실패";else->"상태 확인 필요"
 }
 internal fun workEvidenceLabel(evidence:UiWorkEvidence):String=when(evidence){

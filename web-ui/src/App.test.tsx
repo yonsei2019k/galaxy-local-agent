@@ -1261,6 +1261,16 @@ describe('native conversation', () => {
       expect(region()).toBe('다음 작업 실패')
     })
 
+    it('does not announce an ended task when a goal continues in a successor', () => {
+      mount()
+      const region = () => host.querySelector('.conversation-wrap > .sr-only[role="status"]')?.textContent
+      const task = (phase: string) => ({ id: 'run-a', phase, label: '자료 정리', detail: '', canCancel: false })
+      snapshot({ ...running(), tasks: [task('running')] })
+      expect(region()).toBe('자료 정리')
+      snapshot({ ...base, tasks: [task('handed_off')] })
+      expect(region()).toBe('')
+    })
+
     it('announcesAllTasksThatEndInTheSameSnapshot', () => {
       mount()
       const region = () => host.querySelector('.conversation-wrap > .sr-only[role="status"]')?.textContent

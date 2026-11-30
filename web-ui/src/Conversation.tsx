@@ -299,7 +299,7 @@ function ResultFigure({ preview }: { preview: ResultPreview }) {
   </figure>
 }
 
-const endedPhases = new Set(['completed', 'failed', 'incomplete', 'cancelled', 'interrupted', 'handed_off'])
+const endedPhases = new Set(['completed', 'failed', 'incomplete', 'cancelled', 'interrupted'])
 
 export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, onMessageMenu, onStopGoalWait, onResumeGoalWait, onReopenLogin, onNavigate, onDismissOfficeGuide, onOfficeCalendar, hasDraft, onDraftExample, historyOpen, onHistoryChange, onStayPhoto, onChooseReply, onWriteOwnReply, onSendExample, onGoalAnswer, onBookingPayment, onPdfEmail, onSpeak, statusActions, onChangeCharacter }: {
   snapshot: Snapshot | null
@@ -420,6 +420,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
       for (const id of seenWorking.current) if (!present.has(id)) seenWorking.current.delete(id)
       for (const task of snapshot.tasks) {
         if (isLiveTaskPhase(task.phase)) seenWorking.current.add(task.id)
+        else if (task.phase === 'handed_off') seenWorking.current.delete(task.id)
         else if (endedPhases.has(task.phase) && seenWorking.current.delete(task.id)) phrases.push(`${task.label || '작업'} ${workPresentation(task).title}`)
       }
     }

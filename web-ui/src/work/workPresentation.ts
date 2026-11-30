@@ -22,6 +22,7 @@ const presentations: Record<string, WorkPresentation> = {
   waiting_input: { title: '답변 대기', tone: 'review', icon: 'chat', characterState: 'alert' },
   completed: { title: '응답 종료', tone: 'complete', icon: 'check', characterState: 'done' },
   incomplete: { title: '작업 미완료', tone: 'failed', icon: 'alert', characterState: 'alert' },
+  waiting_text_resume: { title: '답변 이어쓰기 가능', tone: 'waiting', icon: 'chat', characterState: 'wait' },
   handed_off: { title: '다음 실행으로 이어감', tone: 'neutral', icon: 'activity', characterState: 'none' },
   failed: { title: '실패', tone: 'failed', icon: 'alert', characterState: 'alert' },
   cancelled: { title: '중단됨', tone: 'neutral', icon: 'stop', characterState: 'none' },

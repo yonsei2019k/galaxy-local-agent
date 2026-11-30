@@ -56,6 +56,7 @@ internal object RunStatusLabels {
         "waiting_login" to "로그인 기다리는 중",
         "waiting_time" to "다시 볼 때까지 기다리는 중",
         "incomplete" to "작업 미완료",
+        "waiting_text_resume" to "답변 이어쓰기 가능",
         "handed_off" to "다음 실행으로 이어감",
         "status_unknown" to "상태 확인 필요",
         "failed" to "끝내지 못함",
@@ -111,11 +112,22 @@ internal object RunStatusLabels {
 
     fun write(context:JsonObject,notice:RunNotice):JsonObject = JsonObject(context+(KEY to notice.json()))
 
-    fun card(status:String,errorCode:String?,context:JsonObject):RunStatusCard {
-        val phase=phaseId(status,errorCode,context)
+    fun card(status:String,errorCode:String?,context:JsonObject,canOpenLogin:Boolean=false,
+        hasGoalSuccessor:Boolean=false,canContinueAnswer:Boolean=false):RunStatusCard {
+        val phase=when {
+            status in setOf("paused","completed")&&hasGoalSuccessor->"handed_off"
+            status=="paused"&&canOpenLogin&&errorCode in BrowserAuthContinuation.reopenablePauses->"waiting_login"
+            status in setOf("paused","interrupted","failed","cancelled")&&canContinueAnswer&&
+                phaseId(status,errorCode,context) in setOf("incomplete","interrupted","failed","cancelled")->"waiting_text_resume"
+            else->phaseId(status,errorCode,context)
+        }
         val notice=read(context)?:legacyReasons[errorCode]
             ?:GoalAutopilotPauseReason.entries.find {it.code==errorCode}?.let {RunNotice(it.label)}
-        val action=notice?.action?:if(phase=="waiting_reply")"reply" else null
+        val action=when {
+            phase=="handed_off"||phase=="waiting_text_resume"->null
+            notice?.action=="open_login"&&!canOpenLogin->null
+            else->notice?.action?:if(phase=="waiting_reply")"reply" else null
+        }
         return RunStatusCard(phase,phases.getValue(phase),notice?.reason,action,action?.let(actions::get),notice?.instruction)
     }
 }

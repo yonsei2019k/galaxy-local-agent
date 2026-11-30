@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 import type { Snapshot, Task } from '../bridge'
 import { isLiveTaskPhase, isWorkingTaskPhase } from '../composer'
 
-const heldPhases = new Set(['waiting_goal', 'approval', 'waiting_approval', 'waiting_login', 'waiting_input'])
+const heldPhases = new Set(['waiting_goal', 'approval', 'waiting_approval', 'waiting_login', 'waiting_text_resume', 'waiting_input'])
 const endedWebsiteWork = new Set(['completed', 'failed', 'incomplete', 'interrupted', 'cancelled', 'handed_off', 'paused'])
 
 export function websiteWorkFor(snapshot: Snapshot | null): Task | null {

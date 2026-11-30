@@ -590,7 +590,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }.collect {page->
             if(selectedThreadId.value!=id||selectionVersion!=selectionRevision)return@collect
             val records=page.first
-            workActivityController.acceptMessages(id,thread.activeBranchId,records)
+            workActivityController.acceptMessages(id,thread.activeBranchId,records,answerStates.value)
             hasEarlier.value=page.third>page.second
             visibleLines.value=records.map {ChatLine(it.id,it.role,it.text,createdAt=it.createdAt)}
             if(viewportBranchId!=thread.activeBranchId){

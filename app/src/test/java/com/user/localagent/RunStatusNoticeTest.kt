@@ -65,6 +65,20 @@ class RunStatusNoticeTest {
             buildJsonObject {put("hostGoalWake",JsonObject(emptyMap()))}).phase)
     }
 
+    @Test fun resumableLoginAndTextUseTheirActualAffordances(){
+        val empty=JsonObject(emptyMap())
+        val oldLogin=RunStatusLabels.card("paused","browser_auth_on_phone",empty)
+        assertEquals("incomplete",oldLogin.phase)
+        assertNull(oldLogin.action)
+        val reopen=RunStatusLabels.card("paused","browser_auth_on_phone",empty,canOpenLogin=true)
+        assertEquals("waiting_login",reopen.phase)
+        assertEquals("open_login",reopen.action)
+        val text=RunStatusLabels.card("paused",null,empty,canContinueAnswer=true)
+        assertEquals("waiting_text_resume",text.phase)
+        val goalReply=RunStatusLabels.card("paused",GOAL_OWNER_INPUT,empty,canContinueAnswer=true)
+        assertEquals("waiting_reply",goalReply.phase)
+    }
+
     @Test fun noCannedSentenceIsChosenWithoutModelText(){
         // Pause, failure and completion without model text post nothing to the chat; the card carries the facts.
         assertNull(ModelStatusText.choose(null,completed=false))

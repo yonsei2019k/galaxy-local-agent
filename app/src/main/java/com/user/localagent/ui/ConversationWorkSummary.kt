@@ -31,6 +31,7 @@ fun ConversationWorkSummary(activity:UiRunActivity?,busy:Boolean,status:String,n
         "waiting_reply"->"답변 대기"
         "waiting_login"->"로그인 대기"
         "waiting_time"->"재개 대기"
+        "waiting_text_resume"->"답변 이어쓰기 가능"
         "handed_off"->"다음 실행으로 이어감"
         "interrupted"->"중단된 작업을 확인해주세요"
         "cancelled"->"작업을 중단했습니다"

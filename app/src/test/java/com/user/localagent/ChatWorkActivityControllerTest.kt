@@ -56,6 +56,33 @@ class ChatWorkActivityControllerTest {
         assertEquals(5000L,activity.finishedAt)
     }
 
+    @Test fun goalHandoffRequiresAnActualSuccessorBoundToThisCheckpoint(){
+        val parent=run("paused").copy(errorCode="partial_verified_tool_budget")
+        val child=run("queued").copy(id="run-b",startedAt=null,contextJson=kotlinx.serialization.json.buildJsonObject {
+            put("goalSegment",kotlinx.serialization.json.buildJsonObject {
+                put("parentRunId",kotlinx.serialization.json.JsonPrimitive(parent.id))
+                put("parentCheckpointDigest",kotlinx.serialization.json.JsonPrimitive(goalDigest(parent.contextJson)))
+            })
+        }.toString())
+        fun phase(successor:ChatRunRecord)=mapWorkActivities("thread-a",
+            listOf(WorkActivityTarget("assistant-a",parent.id),WorkActivityTarget("assistant-b",successor.id)),
+            mapOf(parent.id to "assistant-a",successor.id to "assistant-b"),
+            mapOf(parent.id to parent,successor.id to successor),emptyMap(),emptyMap()).getValue("assistant-a").status
+        assertEquals("incomplete",project(parent,emptyList()).getValue("assistant-a").status)
+        assertEquals("handed_off",phase(child))
+        assertEquals("incomplete",phase(child.copy(branchId="other")))
+        assertEquals("incomplete",phase(child.copy(status="cancelled")))
+        assertEquals("incomplete",phase(child.copy(contextJson=child.contextJson.replace(goalDigest(parent.contextJson),"0".repeat(64)))))
+    }
+
+    @Test fun savedTextUsesTheSameResumeFlagAsTheAnswerMenu(){
+        val actual=run("paused")
+        val activity=mapWorkActivities("thread-a",listOf(WorkActivityTarget("assistant-a",actual.id)),
+            mapOf(actual.id to "assistant-a"),mapOf(actual.id to actual),emptyMap(),emptyMap(),
+            resumableAnswers=setOf("assistant-a")).getValue("assistant-a")
+        assertEquals("waiting_text_resume",activity.status)
+    }
+
     @Test fun canonicalAssistantAndActualRunScopeAreRequiredAndForeignTraceIsOmitted(){
         val actual=run()
         val legitimate=trace(actual,1,WorkTraceDraft("plan",WorkTraceKind.PLAN,WorkTraceCode.PLAN_READY,publicSummary="Synthetic permitted goal"))

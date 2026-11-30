@@ -45,7 +45,7 @@ describe('workPresentation', () => {
       running: ['active', 'work'], queued: ['active', 'work'], waiting_resource: ['active', 'work'],
       waiting_goal: ['waiting', 'wait'],
       approval: ['review', 'alert'], waiting_approval: ['review', 'alert'], waiting_input: ['review', 'alert'],
-      waiting_login: ['waiting', 'wait'], incomplete: ['failed', 'alert'],
+      waiting_login: ['waiting', 'wait'], waiting_text_resume: ['waiting', 'wait'], incomplete: ['failed', 'alert'],
       completed: ['complete', 'done'],
       failed: ['failed', 'alert'],
       cancelled: ['neutral', 'none'], interrupted: ['neutral', 'none'], clarification_record: ['neutral', 'none'],
