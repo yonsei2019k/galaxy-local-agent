@@ -365,7 +365,10 @@ private fun goalSafeExtendedRetry(parent:ChatRunRecord,request:QueuedChatRequest
     val fresh=request.previousSteps.drop(request.goalReadbackSeedCount)
     if(parent.errorCode in readOnlyReplanCodes) {
         val segment=request.goalSegment?:return false
-        return segment.noProgressSegments>=GoalSegmentBinding.MAX_NO_PROGRESS-1 && request.continuation==null &&
+        // Permit a bounded change of approach. Identical successful reads must not keep renewing
+        // the run like a genuinely unavailable host; each such replan carries its retry count.
+        return segment.transientRetries<GoalSegmentBinding.MAX_TRANSIENT_RETRIES &&
+            segment.noProgressSegments>=GoalSegmentBinding.MAX_NO_PROGRESS-1 && request.continuation==null &&
             fresh.isNotEmpty() && fresh.all {ToolReadPolicy.isReadOnly(it.tool) && it.evidence.state==VerificationState.VERIFIED} &&
             request.goal?.let { !hasNewGoalProgress(request,it) }==true
     }
@@ -450,9 +453,20 @@ internal fun requireSameGoalAuthority(original:QueuedChatRequest,next:QueuedChat
     }}
 }
 
+internal class GoalAuthorityChanged(message:String):IllegalStateException(message)
+
+internal inline fun requireGoalAuthority(matches:Boolean,message:()->String) {
+    if(!matches)throw GoalAuthorityChanged(message())
+}
+
+internal inline fun parkedAuthorityMatches(checkAuthority:()->Unit):Boolean = try {
+    checkAuthority()
+    true
+} catch(_:GoalAuthorityChanged){false}
+
 internal fun requireGoalSegmentScope(request:QueuedChatRequest,access:ChatAccessScope) {
     val segment=request.goalSegment?:return
-    check(request.threadId==access.threadId&&request.projectId==access.projectId&&segment.scopeKey==access.scopeKey&&
+    requireGoalAuthority(request.threadId==access.threadId&&request.projectId==access.projectId&&segment.scopeKey==access.scopeKey&&
         segment.scopeRevision==access.threadRevision&&segment.useOwnerMemory==access.useOwnerMemory&&segment.memoryEnabled==access.memoryEnabled) {
         "목표 구간의 원래 자료 접근 범위·버전이 변경되었습니다."
     }

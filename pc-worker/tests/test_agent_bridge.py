@@ -123,6 +123,43 @@ class AgentBridgeTests(unittest.TestCase):
         self.assertEqual(200, self.agent_request("GET")[0])
         self.clock.value += 1
         self.assertEqual(410, self.agent_request("GET")[0])  # Agent poll did not renew phone lease.
+
+    def test_registration_retires_closed_sessions_but_never_reuses_parent_authority(self):
+        for _ in range(64):
+            status, current = self.phone_request("GET")
+            self.assertEqual(200, status)
+            self.assertEqual(200, self.phone_request("POST", "/close", {"revision": current["revision"]})[0])
+            owner = uid()
+            status, created = self.broker.dispatch_authenticated(
+                "POST", self.base, owner, self.grant | {"parentRunId": owner})
+            self.assertEqual(201, status)
+            self.owner, self.url, self.phone = owner, self.base + "/" + created["sessionId"], created["phoneCapability"]
+        original = self.grant["parentRunId"]
+        self.assertEqual(409, self.broker.dispatch_authenticated("POST", self.base, original, self.grant)[0])
+
+    def test_capacity_keeps_unresolved_claim_until_a_matching_late_receipt(self):
+        broker = AgentBridge(clock_ms=self.clock.now, epoch_ms=self.clock.epoch, max_sessions=1)
+        owner = uid()
+        grant = self.grant | {"parentRunId": owner}
+        _, created = broker.dispatch_authenticated("POST", self.base, owner, grant)
+        url = self.base + "/" + created["sessionId"]
+        phone = created["phoneCapability"]
+        broker.dispatch_authenticated("GET", url, owner, capability=phone)
+        agent = broker.bootstrap_agent(owner, created["sessionId"], local_authenticated=True)["agentCapability"]
+        call = {"callId": uid(), "tool": "save_note", "arguments": {"content": "test"}}
+        broker.dispatch_authenticated("POST", url + "/call", owner, call, agent)
+        _, state = broker.dispatch_authenticated("GET", url, owner, capability=phone)
+        claim = {"callId": call["callId"], "sequence": 1, "revision": state["revision"]}
+        _, ack = broker.dispatch_authenticated("POST", url + "/claim", owner, claim, phone)
+        self.clock.value += PHONE_LEASE_MS
+        def register_next():
+            return broker.dispatch_authenticated("POST", self.base, self.owner, self.grant)[0]
+        self.assertEqual(429, register_next())
+        _, state = broker.dispatch_authenticated("GET", url, owner, capability=phone)
+        self.assertEqual("UNKNOWN_EFFECT", state["pendingCall"]["state"])
+        receipt = claim | {"revision": ack["pendingCall"]["claimRevision"], "result": verified()}
+        self.assertEqual(200, broker.dispatch_authenticated("POST", url + "/result", owner, receipt, phone)[0])
+        self.assertEqual(201, register_next())
         self.assertEqual("REVOKED", self.phone_request("GET")[1]["state"])
 
     def test_queue_claim_result_metadata_and_actual_phone_source(self):
@@ -644,6 +681,8 @@ class AgentBridgePlanTests(unittest.TestCase):
         ]
         cases = [
             ("dialog readback", True, {}, False),
+            ("read before edit", True, {}, False),
+            ("read after edit", True, {}, False),
             ("not planned", False, {}, False),
             ("uncertain action", True, {}, True),
             ("already verified link", True, {"publicNavigationReadback": True}, False),
@@ -661,18 +700,23 @@ class AgentBridgePlanTests(unittest.TestCase):
                     self.post_result(call, receipt, result)
 
                 settle(opn, {}, verified('{"snapshotId":"initial","loginRequired":false}'))
+                if label == "read before edit":
+                    settle(read, {}, verified('{"snapshotId":"prior","loginRequired":false}'))
                 page = {"snapshotId": "after", "loginRequired": False, "performed": {"control": "취소"}} | changes
                 result = verified(json.dumps(page))
                 if uncertain:
                     result |= {"success": False, "verification": "UNVERIFIED"}
                 settle(act, {"title": "dialog", "content": "close"}, result)
+                if label == "read after edit":
+                    settle(read, {}, verified('{"snapshotId":"final","loginRequired":false}'))
                 context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
-                if label != "dialog readback":
+                if label not in ("dialog readback", "read before edit"):
                     self.assertIsNone(context)
                     continue
                 self.assertTrue(context["finishBrowserReadback"])
                 self.assertEqual([read], context["remainingReads"])
-                self.assertEqual([opn, act], [observation["tool"] for observation in context["observedReads"]])
+                expected = [opn, read, act] if label == "read before edit" else [opn, act]
+                self.assertEqual(expected, [observation["tool"] for observation in context["observedReads"]])
                 self.assertEqual(403, self.propose(opn)[1][0])
                 self.assertEqual(403, self.propose(act, {"title": "dialog", "content": "repeat"})[1][0])
                 self.assertEqual(403, self.propose(read, {"observeMedia": True})[1][0])

@@ -436,11 +436,25 @@ class AgentBridge:
         _require(session is not None, "SESSION_MISSING_OR_RESTART_REVOKED", 410)
         _require(hmac.compare_digest(session.owner, owner), "SESSION_AUTHORITY", 403)
         now = self._now()
+        self._expire_if_due(session, now)
+        return session, now
+
+    def _expire_if_due(self, session, now):
         if session.state == "ACTIVE" and now >= session.deadline:
             self._revoke(session, "EXPIRED")
         if session.state == "ACTIVE" and now - session.phone_seen >= PHONE_LEASE_MS:
             self._revoke(session, "REVOKED")
-        return session, now
+
+    def _reserve_session_slot(self, now):
+        if len(self._sessions) < self._limit:
+            return
+        for session in self._sessions.values():
+            self._expire_if_due(session, now)
+            if session.state in ("CLOSED", "EXPIRED", "REVOKED") and session.active is None:
+                # Keep the parent ID in _owners so eviction cannot reset an old grant.
+                del self._sessions[session.session_id]
+                return
+        raise BridgeError("SESSION_CAPACITY", 429)
 
     @staticmethod
     def _role(session, capability):
@@ -526,8 +540,8 @@ class AgentBridge:
         _require(bool(catalog), "EMPTY_TOOL_CATALOG")
         _bounded_json(list(catalog.values()), 200_000)
         _require(owner not in self._owners, "PARENT_ALREADY_REGISTERED", 409)
-        _require(len(self._sessions) < self._limit, "SESSION_CAPACITY", 429)
         now = self._now()
+        self._reserve_session_slot(now)
         phone, agent = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         s = _Session(str(uuid.uuid4()), owner, project, authority, digest, profile, catalog,
                      hashlib.sha256(phone.encode("ascii")).hexdigest(), agent, now + ttl,
@@ -788,7 +802,7 @@ class AgentBridge:
         if not PC_BROWSER_TOOLS <= required or not required <= PC_BROWSER_TOOLS | PUBLIC_WEB_READS:
             return None
         calls = list(session.calls.values())
-        if {call.tool for call in calls} != required - {PC_BROWSER_READ}:
+        if {call.tool for call in calls} - {PC_BROWSER_READ} != required - {PC_BROWSER_READ}:
             return None
         if any(call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result
                or not call.result["success"] or call.result["verification"] != "VERIFIED"

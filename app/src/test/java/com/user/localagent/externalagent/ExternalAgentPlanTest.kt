@@ -1,7 +1,10 @@
 package com.user.localagent.externalagent
 
 import com.user.localagent.core.*
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -11,8 +14,8 @@ class ExternalAgentPlanTest {
     private val owner="00000000-0000-4000-8000-000000000031"
     private val session="00000000-0000-4000-8000-000000000032"
     private val callId="00000000-0000-4000-8000-000000000033"
-    private fun capture(required:Boolean=true)=ExternalAgentCapture(owner,"thread","branch","project","workspace",3,"a".repeat(64),
-        setOf("get_current_datetime","save_note","search_notes","read_note"),allowExternalAgent=true,requirePlan=required)
+    private fun capture(required:Boolean=true,extraTools:Set<String> = emptySet())=ExternalAgentCapture(owner,"thread","branch","project","workspace",3,"a".repeat(64),
+        setOf("get_current_datetime","save_note","search_notes","read_note")+extraTools,allowExternalAgent=true,requirePlan=required)
     private fun live(c:ExternalAgentCapture)=ExternalAgentLiveAuthority(c.parentRunId,c.threadId,c.branchId,c.projectId,
         c.projectBinding,c.authorityRevision,true,c.phoneTools)
     private fun plan(c:ExternalAgentCapture,state:AgentPlanState=AgentPlanState.AWAITING_HOST,
@@ -26,7 +29,8 @@ class ExternalAgentPlanTest {
         override suspend fun register(capture:ExternalAgentCapture):AgentSessionRegistration {
             registrations++;return AgentSessionRegistration(value,ExternalAgentBootstrap(owner,session))
         }
-        override suspend fun poll()=value
+        var onPoll:()->Unit={}
+        override suspend fun poll():AgentSessionSnapshot {onPoll();return value}
         fun offer(p:ExternalAgentPlan){value=value.copy(revision=value.revision+1,plan=p)}
         fun offerCall(tool:String){value=value.copy(revision=value.revision+1,lastSequence=1,pending=ExternalAgentProposal(
             callId,1,tool,if(tool=="save_note")buildJsonObject{put("content","synthetic")}else buildJsonObject {},
@@ -82,6 +86,41 @@ class ExternalAgentPlanTest {
             b.offerCall("save_note")
             assertTrue(runCatching{controller.pumpOnce()}.isFailure);assertEquals(0,effects);assertEquals(0,b.claims)
         }
+    }
+
+    @Test fun slowPostLoginReadRenewsOnlyItsPhoneLeaseWhileProviderCallWaits()=runBlocking {
+        val c=capture(extraTools=setOf("read_pc_browser_page"));val b=Broker(c);var now=0L;var reads=0
+        val finished=CompletableDeferred<Unit>()
+        val controller=ExternalAgentController(c,b,{live(c)},{error("queued proposal ran during host observation")},{},
+            monotonicMs={now},heartbeatMs=1,onPlan={b.persisted=true;true})
+        controller.start();b.offer(plan(c))
+        assertEquals(ExternalAgentController.Pump.PLAN_ACCEPTED,controller.pumpOnce())
+        b.onPoll={
+            now+=5_000
+            if(now==5_000L)b.offerCall("get_current_datetime")
+            if(now>=35_000L)finished.complete(Unit)
+        }
+        val read=ToolCall(callId,"read_pc_browser_page",buildJsonObject {})
+        val result=withTimeout(60_000) {controller.readAfterOwnerAuth(read) {
+            reads++;finished.await();ToolResult(read.id,true,"observed",VerificationState.VERIFIED)
+        }}
+        assertEquals(callId,result.id);assertEquals(1,reads);assertTrue(now>=35_000);assertEquals(0,b.claims)
+        assertEquals(AgentPhoneCallState.QUEUED,b.value.pending?.state)
+    }
+
+    @Test fun revokedPostLoginObservationEndsWithoutClaimingOrPublishingAnyEffect()=runBlocking {
+        val c=capture(extraTools=setOf("read_pc_browser_page"));val b=Broker(c);var state=live(c);var cancelled=false
+        val controller=ExternalAgentController(c,b,{state},{error("unexpected provider call")},{},
+            heartbeatMs=1,onPlan={b.persisted=true;true})
+        controller.start();b.offer(plan(c))
+        assertEquals(ExternalAgentController.Pump.PLAN_ACCEPTED,controller.pumpOnce())
+        b.onPoll={state=state.copy(cancelled=true)}
+        val read=ToolCall(callId,"read_pc_browser_page",buildJsonObject {})
+        val error=runCatching {withTimeout(60_000) {controller.readAfterOwnerAuth(read) {
+            try {awaitCancellation()} finally {cancelled=true}
+        }}}.exceptionOrNull()
+        assertEquals("BRIDGE_AUTHORITY_CHANGED",error?.message)
+        assertTrue(cancelled);assertEquals(0,b.claims)
     }
     @Test fun hostRejectionAndUnsolicitedAcceptedPlanNeverGrantEffectAuthority()=runBlocking {
         for(spoofed in listOf(false,true)){

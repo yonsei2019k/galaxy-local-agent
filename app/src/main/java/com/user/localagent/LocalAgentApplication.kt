@@ -24,6 +24,11 @@ open class LocalAgentApplication : Application() {
         }
         maintenance.launch {container.knowledgeIngestion.schedule()}
         maintenance.launch {
+            try { container.scheduler.restorePending(onlyMissing=true) }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { FailureLog.record(this@LocalAgentApplication,"reminder_restore",error) }
+        }
+        maintenance.launch {
             try {container.scheduledReads.restore()} catch(cancel:CancellationException){throw cancel}
             catch(error:Exception){FailureLog.record(this@LocalAgentApplication,"scheduled_read_restore",error)}
         }

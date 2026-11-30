@@ -7,6 +7,37 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GoalWaitTest {
+    @Test fun timelyOwnerAuthSurvivesLateDispatchWithoutAcceptingLateOrCancelledHandoffs() {
+        val deadline=now+30*60_000L
+        val wait=record(WaitCondition.OwnerAuth("handoff"),deadline=deadline).copy(ordinaryBrowserAuth=true)
+        val confirmed=wait.confirmOwnerAuth("handoff",deadline-60_000,"new-id")!!
+        val json=Json.encodeToString(GoalWaitRecord.serializer(),confirmed)
+        val saved=Json.decodeFromString<GoalWaitRecord>(json)
+        assertEquals(deadline-60_000,saved.ownerAuthConfirmedAt)
+        assertTrue(saved.hasAcceptedOwnerAuth())
+        assertTrue(GoalWaitPolicy.dueAt(saved)!!<deadline+60_000)
+        assertNull(saved.confirmOwnerAuth("handoff",deadline-10,"duplicate"))
+        assertNull(wait.confirmOwnerAuth("other",deadline-10,"other-id"))
+        assertNull(wait.confirmOwnerAuth("handoff",deadline,"late"))
+        assertFalse(saved.copy(ownerAuthConfirmedAt=deadline).hasAcceptedOwnerAuth())
+        assertFalse(saved.copy(resumedOnceFor=saved.id).hasAcceptedOwnerAuth())
+        assertFalse(saved.copy(stopReason=GoalWaitStopReason.OWNER_CANCELLED).hasAcceptedOwnerAuth())
+        val legacy=JsonObject(Json.parseToJsonElement(json).jsonObject-"ownerAuthConfirmedAt")
+        assertTrue(Json.decodeFromJsonElement<GoalWaitRecord>(legacy).hasAcceptedOwnerAuth())
+    }
+
+    @Test fun verifiedAuthenticationCannotExtendTheGoalDeadline() {
+        val deadline=now+30*60_000L
+        val parked=record(WaitCondition.OwnerAuth("handoff"),deadline=deadline)
+        val confirmed=parked.confirmOwnerAuth("handoff",deadline-60_000,"confirmed")!!
+        for(pcAvailable in listOf(true,false)) {
+            for(event in listOf(WakeEvent.OWNER_AUTH_DONE,WakeEvent.RESTORED_PAST_DUE)) {
+                assertEquals(WaitDecision.Stop("wait_deadline"),
+                    GoalWaitPolicy.onWake(confirmed,event,deadline+60_000,zone,pcAvailable))
+            }
+        }
+        assertTrue(GoalWaitPolicy.onWake(confirmed,WakeEvent.OWNER_AUTH_DONE,deadline-1,zone,true) is WaitDecision.Resume)
+    }
     private val zone = ZoneId.of("Asia/Seoul")
     private fun ms(y: Int, mo: Int, d: Int, h: Int, mi: Int = 0) = LocalDateTime.of(y, mo, d, h, mi).atZone(zone).toInstant().toEpochMilli()
     private val now = ms(2026, 11, 24, 9)

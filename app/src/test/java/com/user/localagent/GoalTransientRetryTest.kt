@@ -73,6 +73,12 @@ class GoalTransientRetryTest {
         val checkpoint=row(repeated,"partial_verified_sources")
         assertTrue(goalTransientFailure(checkpoint))
         assertTrue(goalSegmentDecision(checkpoint,previousGoal,"scope",started+100,false) is GoalSegmentDecision.Continue)
+        val exhausted=row(repeated.copy(goalSegment=previousSegment.copy(transientRetries=GoalSegmentBinding.MAX_TRANSIENT_RETRIES)),"partial_verified_sources")
+        assertFalse(goalTransientFailure(exhausted))
+        for(day in 0..7) {
+            val now=started+100+day*86_400_000L
+            pause(GoalAutopilotPauseReason.NO_PROGRESS,goalSegmentDecision(exhausted,previousGoal,"scope",now,false))
+        }
         assertFalse(goalTransientFailure(row(repeated,"awaiting_owner_input")))
         assertFalse(goalTransientFailure(row(repeated.copy(previousSteps=listOf(step(tool="save_note"))),"partial_verified_sources")))
     }

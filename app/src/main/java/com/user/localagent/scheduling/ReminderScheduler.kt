@@ -34,9 +34,9 @@ class ReminderScheduler(private val context: Context) {
     private val manager = context.getSystemService(AlarmManager::class.java)
     /** Approval stays outside this gate; serialize verified DB changes and queue effects with delivery/restore. */
     internal suspend fun <T> withMutation(block:suspend()->T):T=deliveryMutex.withLock {block()}
-    fun schedule(record: ReminderRecord): ScheduleResult {
+    suspend fun schedule(record: ReminderRecord): ScheduleResult {
         require(record.atEpochMillis > System.currentTimeMillis()) { "이미 지난 시각에는 새 알림을 예약하지 않습니다." }
-        synchronized(NotificationGate.lock) {
+        val (registration, result) = synchronized(NotificationGate.lock) {
             NotificationGate.advance(record.id)
             val intent = reminderIntent(record.id).putExtra("id", record.id)
             val pending = PendingIntent.getBroadcast(context, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -48,13 +48,16 @@ class ReminderScheduler(private val context: Context) {
             }
             if (!exact) manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, record.atEpochMillis, pending)
             // Persistent backup survives exact-alarm revocation; DB claim deduplicates both delivery paths.
-            WorkManager.getInstance(context).enqueueUniqueWork(workName(record.id), ExistingWorkPolicy.REPLACE,
+            val operation = WorkManager.getInstance(context).enqueueUniqueWork(workName(record.id), ExistingWorkPolicy.REPLACE,
                 OneTimeWorkRequestBuilder<ReminderDeliveryWorker>()
+                    .addTag(registrationTag(record))
                     .setInputData(workDataOf("id" to record.id, "at" to record.atEpochMillis, "revision" to record.updatedAt))
                     .setInitialDelay((record.atEpochMillis - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS).build())
             val allowed = ReminderNotifier.notificationsAllowed(context)
-            return ScheduleResult(exact, allowed, if (!allowed) "예약했지만 알림 표시 권한이 필요합니다." else if (exact) "정확한 시각에 알림을 예약했습니다." else "정확한 알람 권한이 없어 지연될 수 있는 알림으로 예약했습니다.")
+            operation to ScheduleResult(exact, allowed, if (!allowed) "예약했지만 알림 표시 권한이 필요합니다." else if (exact) "정확한 시각에 알림을 예약했습니다." else "정확한 알람 권한이 없어 지연될 수 있는 알림으로 예약했습니다.")
         }
+        registration.await()
+        return result
     }
     fun cancel(id: String) = synchronized(NotificationGate.lock) {
         NotificationGate.advance(id)
@@ -69,26 +72,41 @@ class ReminderScheduler(private val context: Context) {
     /** Read the persisted backup queue; scheduling success is distinct from future delivery. */
     suspend fun verifyScheduled(record:ReminderRecord):Boolean=withContext(Dispatchers.IO) {
         WorkManager.getInstance(context).getWorkInfosForUniqueWork(workName(record.id))
-            .get(5,TimeUnit.SECONDS).any {it.state in setOf(WorkInfo.State.ENQUEUED,WorkInfo.State.RUNNING,WorkInfo.State.BLOCKED)}
+            .get(5,TimeUnit.SECONDS).any { !it.state.isFinished && registrationTag(record) in it.tags }
     }
     /** At-least-once restoration: a crash after posting may repost the same stable notification tag/id. */
-    internal suspend fun restorePending(dueOnly: Boolean): Boolean = deliveryMutex.withLock {
-        if (dueOnly && !ReminderNotifier.notificationsAllowed(context)) return@withLock true
+    internal suspend fun restorePending(onlyMissing: Boolean): Boolean = deliveryMutex.withLock {
         val repository = LocalRepository(context)
         repository.recoverInterruptedReminders()
-        val pending = repository.pendingRemindersForDelivery()
-        val entries = if (dueOnly) pending.filter { it.atEpochMillis <= System.currentTimeMillis() } else pending
-        restoreScheduledEntries(entries, { record ->
+        val now = System.currentTimeMillis()
+        val (due, future) = repository.pendingRemindersForDelivery().partition { it.atEpochMillis <= now }
+        val canDeliver = !onlyMissing || ReminderNotifier.notificationsAllowed(context)
+        val dueRestored = !canDeliver || restoreScheduledEntries(due, { record ->
+            currentCoroutineContext().ensureActive()
+            ReminderNotifier.deliverUnlocked(context, record.id)
+        }) { error -> FailureLog.record(context, "reminder_restore", error) }
+        if (future.isEmpty()) return@withLock dueRestored
+        val registered = if (onlyMissing) {
+            val query = WorkQuery.Builder.fromStates(listOf(WorkInfo.State.ENQUEUED, WorkInfo.State.BLOCKED, WorkInfo.State.RUNNING))
+                .addTags(listOf(ReminderDeliveryWorker::class.java.name)).build()
+            withContext(Dispatchers.IO) {
+                WorkManager.getInstance(context).getWorkInfos(query).get(5, TimeUnit.SECONDS)
+                    .flatMapTo(mutableSetOf()) { it.tags }
+            }
+        } else emptySet()
+        val futureRestored = restoreScheduledEntries(future, { record ->
             currentCoroutineContext().ensureActive()
             if (record.atEpochMillis > System.currentTimeMillis()) {
-                if (!dueOnly) try { schedule(record) }
+                if (registrationTag(record) !in registered) try { schedule(record) }
                 catch (error: IllegalArgumentException) {
-                    if (record.atEpochMillis <= System.currentTimeMillis()) ReminderNotifier.deliverUnlocked(context, record.id) else throw error
+                    if (record.atEpochMillis > System.currentTimeMillis()) throw error
+                    if (canDeliver) ReminderNotifier.deliverUnlocked(context, record.id)
                 }
-            } else ReminderNotifier.deliverUnlocked(context, record.id)
+            } else if (canDeliver) ReminderNotifier.deliverUnlocked(context, record.id)
         }) { error ->
             FailureLog.record(context, "reminder_restore", error)
         }
+        dueRestored && futureRestored
     }
     fun scheduleBrief() {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("daily-local-brief", ExistingPeriodicWorkPolicy.KEEP,
@@ -97,6 +115,7 @@ class ReminderScheduler(private val context: Context) {
     private fun reminderIntent(id: String) = Intent(context, ReminderReceiver::class.java)
         .setAction("com.user.localagent.REMINDER").setData(Uri.parse("localagent://reminder/$id"))
     private fun workName(id: String) = "reminder-delivery-$id"
+    private fun registrationTag(record: ReminderRecord) = "reminder-${record.id}-${record.atEpochMillis}-${record.updatedAt}"
 }
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {

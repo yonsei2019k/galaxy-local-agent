@@ -30,7 +30,8 @@ class PcToolClient(private val context:Context,private val store:ConnectionStore
         return PcDataSelection(threadId,store.read("pc.data.uri")?:return null,store.read("pc.data.name")?:return null,
             store.read("pc.data.sha")?:return null,"legacy")
     }
-    fun selectionBinding(threadId:String):String?=runCatching{selectedData(threadId)?.binding}.getOrNull()
+    internal fun readSelectionBinding(threadId:String):String?=selectedData(threadId)?.binding
+    fun selectionBinding(threadId:String):String?=runCatching{readSelectionBinding(threadId)}.getOrNull()
     fun enabled()=store.read("pc.tools.enabled")=="true"
     fun allow(enabled:Boolean){store.write("pc.tools.enabled",enabled.toString());store.write("pc.tools.verified",null)}
     fun authorized()=enabled()&&settings.snapshot()!=null

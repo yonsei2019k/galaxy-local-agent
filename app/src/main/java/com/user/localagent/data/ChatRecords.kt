@@ -111,7 +111,9 @@ class ChatConverters {
     @Query("SELECT * FROM chat_runs WHERE threadId=:threadId ORDER BY createdAt,id") suspend fun runsForThread(threadId:String):List<ChatRunRecord>
     @Query("SELECT * FROM chat_runs WHERE threadId=:threadId AND branchId=:branchId AND (id NOT LIKE 'scheduled-read-%' OR userMessageId IS NOT NULL) ORDER BY createdAt DESC,id DESC LIMIT 1")
     suspend fun latestBranchRun(threadId:String,branchId:String):ChatRunRecord?
-    @Query("SELECT * FROM chat_runs WHERE status IN ('scheduled','queued') AND id LIKE 'scheduled-read-%' ORDER BY createdAt,id") suspend fun scheduledReads():List<ChatRunRecord>
+    @Query("SELECT * FROM chat_runs WHERE (status IN ('scheduled','queued') OR (status='running' AND errorCode IS NULL)) AND id LIKE 'scheduled-read-%' ORDER BY createdAt,id") suspend fun scheduledReads():List<ChatRunRecord>
+    @Query("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE runId=:id AND name NOT IN ('work_trace_v1','work_receipt_v1'))")
+    suspend fun hasToolRun(id:String):Boolean
     @Query("SELECT * FROM chat_runs WHERE id=:id") fun observeRun(id:String):Flow<ChatRunRecord?>
     @Query("SELECT COUNT(*) FROM chat_runs WHERE id IN (:ids) AND threadId=:threadId AND projectId IS :projectId")
     suspend fun countScopedRuns(ids:List<String>,threadId:String,projectId:String?):Int
@@ -629,7 +631,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
     internal suspend fun pendingScheduledReadWakeups(): List<Pair<String, Long>> = dao.scheduledReads().mapNotNull { row ->
         if (!ScheduledReadPolicy.isId(row.id)) return@mapNotNull null
         runCatching {
-            if (row.status == "queued") {
+            if (row.status == "queued" || row.status == "running") {
                 val request = com.user.localagent.QueuedChatRequest.fromJson(row.contextJson)
                 check(request.runId == row.id && request.scheduledReadTool in ScheduledReadPolicy.localReads)
                 row.id to 0L
@@ -1050,7 +1052,28 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             errorCode="goal_recovery_scope_changed",updatedAt=now()))
         true
     }
+    private suspend fun recoverUnstartedScheduledRead(row:ChatRunRecord):ChatRunRecord? {
+        if (!ScheduledReadPolicy.isId(row.id) || row.status != "running" || row.errorCode != null ||
+            row.modelId != ConversationPrivacy.LOCAL_SELECTION) return null
+        val request = runCatching { QueuedChatRequest.fromJson(row.contextJson) }.getOrNull() ?: return null
+        val tool = request.scheduledReadTool ?: return null
+        val current = scheduledScope(row)
+        val captured = ScheduledReadScope(row.threadId, row.branchId, row.projectId, row.threadRevision, row.projectRevision)
+        if (current == null || current.first != captured || tool in current.second) {
+            return row.copy(status="paused", errorCode="scheduled_scope_changed", updatedAt=now()).also { dao.run(it) }
+        }
+        val user = row.userMessageId?.let { local.messageById(it) } ?: return null
+        if (user.role != "user" || user.threadId != row.threadId || dao.position(row.branchId, user.id) == null) return null
+        val original = QueuedChatRequest(row.id, row.threadId, row.branchId, row.projectId,
+            user.text, row.modelId, false, emptyList(), user.id, queueOrder=request.queueOrder,
+            scheduledReadTool=tool, scheduledClockReceiptOnly=request.scheduledClockReceiptOnly)
+        if (request != original || dao.hasToolRun(row.id)) return null
+        val assistant = dao.assistantForRun(row.id) ?: return null
+        if (assistant.text.isNotEmpty() || dao.segmentsForMessage(assistant.id).isNotEmpty()) return null
+        return row.copy(status="queued", startedAt=null, updatedAt=now()).also { dao.run(it) }
+    }
     private suspend fun recoverInterruptedRun(r:ChatRunRecord):ChatRunRecord {
+        recoverUnstartedScheduledRead(r)?.let { return it }
         dao.allMessages(r.threadId).filter {it.runId==r.id}.forEach {m->checkpointMessage(r.id,m.id);dao.segmentsForMessage(m.id).filter {it.status=="running"}.forEach {finishSegment(it.id,"interrupted")}}
         val stoppedByOwner=ScheduledReadPolicy.isId(r.id)&&r.errorCode==ScheduledReadPolicy.STOP_REQUESTED ||
             r.errorCode==com.user.localagent.GOAL_STOP_REQUESTED

@@ -32,7 +32,9 @@ import kotlinx.serialization.json.put
 
 internal class ScheduledReadWork(private val context: Context, private val app: AppContainer) {
     private val recovery = ScheduledReadRecovery(
-        isPending = { id -> app.repository.chat.run(id)?.status in setOf(ScheduledReadPolicy.SCHEDULED, "queued") },
+        isPending = { id -> app.repository.chat.run(id)?.let {
+            it.status in setOf(ScheduledReadPolicy.SCHEDULED, "queued") || (it.status == "running" && it.errorCode == null)
+        } == true },
         arm = ::arm,
     )
 
