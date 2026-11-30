@@ -342,7 +342,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
             }
             val commitError = result["error"]?.jsonPrimitive?.contentOrNull
             pcApprovalOutcomeUncertain = commitError != null &&
-                commitError !in setOf("SNAPSHOT_STALE", "APPROVAL_MISMATCH", "ELEMENT_UNAVAILABLE")
+                commitError !in setOf("SNAPSHOT_STALE", "APPROVAL_MISMATCH", "ELEMENT_UNAVAILABLE", "ELEMENT_OBSCURED")
             if (pcApprovalOutcomeUncertain && commitError != "ACTION_OUTCOME_UNKNOWN")
                 result = buildJsonObject { put("error", "ACTION_OUTCOME_UNKNOWN") }
             if(result["status"]?.jsonPrimitive?.contentOrNull=="approval_required")return refused(call,"APPROVAL_MISMATCH")
@@ -589,6 +589,8 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         }catch(cancel:CancellationException){throw cancel}
         catch(_:Exception){null}
         if(recovered?.get("loginRequired")==JsonPrimitive(true))return authenticationRequired(call,pcSession=true)
+        recovered?.string("error")?.takeIf { it in setOf("HTTP_403","HTTP_404","PAGE_CONTENT_UNAVAILABLE") }
+            ?.let { return refused(call,it) }
         if(recovered==null||!readablePage(url,recovered))return null
         recoveredTarget=url
         // Reobserve the bound URL. The PC result never supplies a handset action target.
@@ -696,20 +698,27 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
 
     private fun browserFailure(error:String,shown:Boolean?=null,attemptedControl:String?=null,navigationError:String?=null)=buildJsonObject {
         put("error",error)
-        put("hint",hint(error))
+        put("hint",hint(navigationError?.takeIf { it in setOf("EXTERNAL_POPUP","AMBIGUOUS_POPUP") } ?: error))
         shown?.let { put("phoneBrowserVisible",it) }
         attemptedControl?.trim()?.take(60)?.takeIf(String::isNotBlank)?.let { put("attemptedControl",it) }
-        navigationError?.takeIf { it in setOf("PAGE_TIMEOUT","PAGE_UNREACHABLE","HTTP_ERROR","TLS_ERROR","HTTPS_REQUIRED","NAVIGATION_BLOCKED") }
+        navigationError?.takeIf { it in setOf("PAGE_TIMEOUT","PAGE_UNREACHABLE","HTTP_ERROR","TLS_ERROR","HTTPS_REQUIRED","NAVIGATION_BLOCKED","EXTERNAL_POPUP","AMBIGUOUS_POPUP","PAGE_CONTENT_UNAVAILABLE","HTTP_403","HTTP_404") }
             ?.let { put("navigationError",it) }
     }.toString()
 
     private fun hint(code:String)=when(code){
         "SNAPSHOT_STALE"->"페이지가 바뀌었습니다. ${catalog.read}로 다시 읽은 뒤 새 snapshotId와 ref를 사용하세요."
+        "FIELD_READ_ONLY"->"이 칸은 직접 입력할 수 없어요. 옆의 선택 버튼을 열어 항목을 고른 뒤 다시 확인해 주세요."
+        "EXTERNAL_POPUP"->"다른 사이트의 새 창이 열렸어요. 그 창은 이 작업에서 확인할 수 없어 같은 버튼을 다시 누르지 않고 원래 사이트에서 결과를 확인해야 해요."
+        "AMBIGUOUS_POPUP"->"새 창이 여러 개 열려 어느 창에 결과가 있는지 확인하지 못했어요. 같은 버튼을 다시 누르기 전에 원래 사이트에서 결과를 확인해 주세요."
+        "HTTP_404"->"이 주소의 페이지를 찾지 못했어요. 같은 주소를 반복해서 열지 말고 공식 메뉴나 최신 안내를 확인해 주세요."
+        "PAGE_CONTENT_UNAVAILABLE"->"페이지는 열렸지만 읽을 본문이나 선택할 버튼이 보이지 않아요. 공식 사이트의 다른 페이지나 앱에서 이어갈 수 있는지 확인해 주세요."
+        "HTTP_403"->"사이트가 이 브라우저의 접속을 거절했어요. 공식 앱이나 사이트 연결에서 직접 열 수 있는지 확인해 주세요."
         "FIELD_NOT_ALLOWED","TEXT_NOT_ALLOWED"->"로그인·결제·인증은 휴대폰에서 소유자가 직접 진행해야 합니다."
         "URL_NOT_ALLOWED"->"공개 http(s) 웹페이지만 열 수 있습니다."
         "APPROVAL_MISMATCH"->"승인한 대상과 현재 페이지가 다릅니다. 다시 읽고 다시 요청하세요."
         "ELEMENT_OBSCURED"->"다른 화면 요소가 버튼을 가리고 있거나 버튼을 누를 수 없는 상태입니다. 페이지를 다시 읽고 팝업이나 가림 상태를 확인하세요."
-        "ELEMENT_UNAVAILABLE","OPTION_UNKNOWN"->"그 요소를 사용할 수 없습니다. 다시 읽어 ref와 선택지를 확인하세요."
+        "ELEMENT_UNAVAILABLE"->"그 항목을 사용할 수 없어요. 현재 화면을 다시 확인해 주세요."
+        "OPTION_UNKNOWN"->"선택지를 하나로 확인할 수 없어요. 같은 이름이 여러 개거나 선택할 수 없는 상태일 수 있어요."
         "PAGE_TIMEOUT"->"페이지 응답이 늦습니다. 다시 읽어 보세요."
         "PUBLIC_SEARCH_LOGIN_WALL"->"이 검색 페이지가 로그인 화면으로 이동했어요. 사용자에게 로그인을 요청하지 말고, 허용된 search_web(국내 장소는 naver_places) 또는 상품의 search_shopping과 다른 공개 출처로 이어가세요."
         "BROWSER_WORK_PAGE_CHANGED"->"이 작업의 페이지가 닫혔거나 다른 화면으로 바뀌었어요. 저장된 원래 주소에서 다시 확인해 주세요."
@@ -768,6 +777,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
                 "same-session-pdf".takeIf{e["sessionPdf"]==JsonPrimitive(true)||e["sameSessionPdf"]==JsonPrimitive(true)},
                 "needs-owner-approval".takeIf{e["needsApproval"]?.jsonPrimitive?.booleanOrNull==true},
                 "owner-only-field".takeIf{e["sensitive"]?.jsonPrimitive?.booleanOrNull==true},
+                "read-only".takeIf{e["readOnly"]==JsonPrimitive(true)},
                 "disabled".takeIf{e["disabled"]?.jsonPrimitive?.booleanOrNull==true},
                 "recoverable-link".takeIf{e.string("ruleHref").isNotBlank()},
                 "below-viewport".takeIf{e.string("position")=="below_viewport"},

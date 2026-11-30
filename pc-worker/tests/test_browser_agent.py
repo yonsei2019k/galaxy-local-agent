@@ -1,4 +1,4 @@
-import sys, unittest
+import base64, os, sys, unittest
 from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deployed'))
@@ -6,6 +6,15 @@ import browser_agent as b
 
 
 class WorkSessions(unittest.TestCase):
+    def test_element_identity_and_context_are_part_of_the_snapshot(self):
+        url = 'https://fixture.example/'
+        item = {'ref': 'e1', 'tag': 'button', 'label': 'Details',
+                'identity': 'document:1', 'nearby': 'Row A', 'disabled': False}
+        digest = b.signature(url, [item])
+        for change in ({'identity': 'document:2'}, {'nearby': 'Row B'}, {'disabled': True}):
+            with self.subTest(change=change):
+                self.assertNotEqual(digest, b.signature(url, [{**item, **change}]))
+
     def test_missing_optional_session_marker_preserves_captured_pdf(self):
         target = 'https://www.kairb.org/cme/sample.pdf'
         encoded_pdf = b.base64.b64encode(b'%PDF-1.7 fixture').decode()
@@ -51,7 +60,81 @@ class WorkSessions(unittest.TestCase):
         sessions.dispose()
 
 
+@unittest.skipUnless(os.getenv('ZIPHAP_CHROMIUM_WORKFLOW_TEST') == '1', 'requires local Chromium')
+class ChromiumWorkflows(unittest.TestCase):
+    def setUp(self):
+        self.agent = b.BrowserAgent()
+        self.addCleanup(self.agent.dispose)
+        self.agent._ensure()
+
+    def open_fixture(self, html):
+        page = self.agent.page
+        url = 'data:text/html;base64,' + base64.b64encode(html.encode('utf-8')).decode('ascii')
+        page.call('Page.navigate', {'url': url})
+        self.agent._settle()
+        return page
+
+    def test_overlay_never_clicks_the_covering_control_and_target_works_after_close(self):
+        page = self.open_fixture("""
+            <button onclick="window.clicks++">Apply</button>
+            <div id="cover" onclick="window.clicks+=100" style="position:fixed;inset:0"></div>
+            <script>window.clicks=0</script>
+        """)
+        snapshot = page.evaluate(b.SNAPSHOT_JS)
+        control = next(item for item in snapshot['elements'] if item['label'] == 'Apply')
+        with self.assertRaises(b.BrowserError) as blocked:
+            self.agent._click(control['ref'], control['identity'])
+        self.assertEqual(blocked.exception.code, 'ELEMENT_OBSCURED')
+        self.assertEqual(page.evaluate('window.clicks'), 0)
+        page.evaluate('document.querySelector("#cover").remove()')
+        self.agent._click(control['ref'], control['identity'])
+        self.assertEqual(page.evaluate('window.clicks'), 1)
+
+    def test_calendar_footer_survives_long_lists_and_native_date_reads_back(self):
+        days = '<a href="#day" aria-disabled="true">Day</a>' * 150
+        page = self.open_fixture("""
+            <button>Background action</button>
+            <dialog style="max-height:240px;overflow:auto"><div style="display:grid;grid-auto-rows:65px">""" + days + """</div>
+            <button onclick="this.closest('dialog').close()">Apply date</button></dialog>
+            <label>Date <input type="date" min="2026-12-01" value="2026-12-01"></label>
+            <label>Calendar only <input readonly value="saved"></label>
+            <script>document.querySelector('dialog').showModal()</script>
+        """)
+        modal = page.evaluate(b.SNAPSHOT_JS)
+        labels = [item['label'] for item in modal['elements']]
+        self.assertIn('Apply date', labels)
+        self.assertNotIn('Background action', labels)
+        apply = next(item for item in modal['elements'] if item['label'] == 'Apply date')
+        self.agent._click(apply['ref'], apply['identity'])
+        normal = page.evaluate(b.SNAPSHOT_JS)
+        controls = {item['label']: item for item in normal['elements']}
+        self.assertTrue(controls['Calendar only']['readOnly'])
+        self.assertFalse(controls['Calendar only']['editable'])
+        date = controls['Date']
+        self.agent._type_native_date(date['ref'], '2026-12-05', normal, normal['url'], date['identity'])
+        self.assertEqual(page.evaluate('document.querySelector("input[type=date]").value'), '2026-12-05')
+        with self.assertRaises(b.BrowserError):
+            self.agent._type_native_date(date['ref'], '2026-11-30', normal, normal['url'], date['identity'])
+        self.assertEqual(page.evaluate('document.querySelector("input[type=date]").value'), '2026-12-05')
+
+
 class Policy(unittest.TestCase):
+    def test_other_origin_popup_is_not_mistaken_for_success_on_the_original_tab(self):
+        agent = b.BrowserAgent(profile='unused')
+        agent._settle = lambda: None
+        agent._read = lambda: self.fail('Original tab is not proof of the popup result')
+        original = 'https://booking.example/find'
+        for destinations, expected in ((['https://payment.example/'], 'EXTERNAL_POPUP'),
+                                       (['https://booking.example/next', 'https://payment.example/'], 'AMBIGUOUS_POPUP')):
+            targets = [{'openerId': 'original', 'targetId': str(index), 'type': 'page', 'url': url}
+                       for index, url in enumerate(destinations)]
+            agent.page = type('Page', (), {'target_id':'original',
+                              'call':lambda *_args, **_kwargs: {'targetInfos': targets}})()
+            agent.snapshot = {'id':'old'}
+            result = agent._observe_action('click', {'ref':'e1'}, {'label':'Next'}, {'original'}, original)
+            self.assertEqual(result, {'error':'ACTION_OUTCOME_UNKNOWN', 'navigationError': expected, 'dataOnly':True})
+            self.assertIsNone(agent.snapshot)
+
     def test_public_korail_lookup_block_is_not_a_transaction_receipt(self):
         known = 'https://www.korail.com/ticket/search/general'
         agent = b.BrowserAgent(profile='unused')
@@ -75,7 +158,7 @@ class Policy(unittest.TestCase):
             {'ref':'e1', 'tag':'a', 'label':'Method', 'plainLink':True, 'actionBinding':[target]}]}
         current = [source]
         agent.page = type('Page', (), {'evaluate':lambda *_args, **_kwargs: deepcopy(current[0])})()
-        def click(_ref):
+        def click(_ref, _identity):
             current[0] = {'url':target, 'title':'Method', 'text':'Verified document content',
                           'truncated':False, 'elements':[]}
         agent._click = click
@@ -84,8 +167,13 @@ class Policy(unittest.TestCase):
             before = agent._read()
             if not unchanged:
                 current[0]['elements'][0]['actionBinding'] = [start]
-            after = agent.act({'snapshotId':before['snapshotId'], 'action':'click', 'ref':'e1'})
-            self.assertEqual(after.get('publicNavigationReadback', False), unchanged)
+            action = {'snapshotId':before['snapshotId'], 'action':'click', 'ref':'e1'}
+            if unchanged:
+                self.assertTrue(agent.act(action)['publicNavigationReadback'])
+            else:
+                with self.assertRaises(b.BrowserError) as rejected:
+                    agent.act(action)
+                self.assertEqual(rejected.exception.code, 'SNAPSHOT_STALE')
 
     def test_error_document_cannot_be_used_as_a_snapshot(self):
         agent = b.BrowserAgent(profile='unused')
@@ -108,7 +196,7 @@ class Policy(unittest.TestCase):
         agent.page = type('Page', (), {'evaluate':lambda self, expression, **kwargs: deepcopy(observed)})()
         agent._settle = lambda: None
         clicks = []
-        agent._click = clicks.append
+        agent._click = lambda ref, _identity: clicks.append(ref)
         read = agent._read()
         self.assertEqual(read['elements'][0]['label'], 'search_key')
         agent.act({'snapshotId':read['snapshotId'],'action':'click','ref':'e2'})
@@ -126,7 +214,7 @@ class Policy(unittest.TestCase):
                     'elements': [{'ref': 'e1', 'tag': 'button', 'label': '결제하기'}]}
         agent.page = type('Page', (), {'evaluate': lambda *_args, **_options: observed})()
         clicks = []
-        agent._click = clicks.append
+        agent._click = lambda ref, _identity: clicks.append(ref)
         page = agent._read()
         action = {'snapshotId': page['snapshotId'], 'action': 'click', 'ref': 'e1'}
         approval = agent.act(action)
@@ -151,7 +239,7 @@ class Policy(unittest.TestCase):
                     'truncated': False, 'elements': [{'ref': 'e1', 'tag': 'button', 'label': 'Pay'}]}
         agent.page = type('Page', (), {'evaluate': lambda *_args, **_options: observed})()
         clicks = []
-        agent._click = clicks.append
+        agent._click = lambda ref, _identity: clicks.append(ref)
         def fail_readback():
             raise b.BrowserError('PAGE_TIMEOUT', 504)
         agent._settle = fail_readback
@@ -234,6 +322,19 @@ class Shapes(unittest.TestCase):
         with patch.object(b.BrowserAgent, 'open', open_once):
             self.assertEqual(owner_browser.public_read({'url': 'https://example.com/'}),
                              {'url': 'https://example.com/', 'title': 'Public', 'text': 'Evidence'})
+
+    def test_empty_shell_is_not_evidence_and_anonymous_read_preserves_the_reason(self):
+        agent = b.BrowserAgent(profile='unused')
+        agent.page = type('Page', (), {'evaluate':lambda *_args, **_kwargs: {
+            'url':'https://example.org/app','title':'App shell','text':'  ','elements':[]}})()
+        expected = {'error':'PAGE_CONTENT_UNAVAILABLE','dataOnly':True}
+        self.assertEqual(agent._read(), expected)
+        self.assertIsNone(agent.snapshot)
+        agent._settle = lambda: None
+        self.assertEqual(agent._observe_action('click', {'ref': 'e1'}, {'label': 'Next'}, None, 'https://example.org/'),
+                         {'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': 'PAGE_CONTENT_UNAVAILABLE', 'dataOnly': True})
+        with patch.object(b.BrowserAgent, 'open', return_value=expected):
+            self.assertEqual(agent.public_read({'url':'https://example.org/app'}), expected)
 
     def test_navigation_error_is_never_returned_as_page_evidence(self):
         agent = b.BrowserAgent(profile='Z:/never-used')

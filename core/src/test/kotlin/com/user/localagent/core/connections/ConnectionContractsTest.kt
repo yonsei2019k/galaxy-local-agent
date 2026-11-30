@@ -26,6 +26,24 @@ class ConnectionContractsTest {
         assertTrue(GmailSendContract.names.all {ConnectionCatalog.tools.getValue(it).writes&&ConnectionCatalog.tools.getValue(it).definition.risk==Risk.HIGH})
         assertEquals(34,ConnectionCatalog.tools.size)
     }
+    @Test fun connectorDoesNotVerifyOrCacheA200ErrorPage()=runBlocking {
+        val h=Host()
+        val runtime=ConnectionRuntime(h)
+        val search=call("search_gmail_messages","query" to "test")
+        h.responses+=ApiResponse(200,"<html>Sign in</html>","text/html","error-etag")
+        assertEquals("invalid_service_response",runtime.execute(search).code)
+        h.responses+=ApiResponse(200,"""{"error":{"message":"missing scope"}}""")
+        assertEquals("service_response_rejected",runtime.execute(search).code)
+        h.responses+=ApiResponse(200,"""{"resultSizeEstimate":0}""")
+        assertTrue(runtime.execute(search).success)
+        assertTrue(h.sent.none {"If-None-Match" in it.extraHeaders})
+
+        h.responses+=ApiResponse(200,"""{"id":"different","payload":{"headers":[]}}""")
+        assertEquals("message_readback_mismatch",runtime.execute(call("read_gmail_message","id" to "requested")).code)
+        h.responses+=ApiResponse(200,"just a text file","text/plain")
+        assertTrue(runtime.execute(call("read_drive_text_file","id" to "file")).success)
+    }
+
     @Test fun workspaceReadsBindTargetsAndExcludeUnrequestedData()=runBlocking {
         assertTrue(ToolRegistry.definitions.keys.containsAll(listOf("list_github_repository_issues","read_slack_channel_history")))
         val github=call("list_github_repository_issues","repository" to "sample/team")

@@ -48,7 +48,7 @@ class CloudAgentFinalsTest {
         val obscured=outcome("""{"error":"ELEMENT_OBSCURED","attemptedControl":"동영상 재생"}""",false)
         val unavailable=outcome("""{"error":"ACTION_OUTCOME_UNKNOWN","attemptedControl":"강의실 입장","navigationError":"TLS_ERROR"}""",false)
         assertTrue(CloudAgentFinals.unfinishedNotice(listOf(opened)).contains("재생 버튼 못 봄"))
-        assertEquals("다른 화면이 ‘동영상 재생’ 버튼 가림 · 못 누름",
+        assertEquals("다른 화면에 ‘동영상 재생’ 버튼이 가려져서 누르지 못했어요. 가리고 있는 창부터 확인해야 해요.",
             CloudAgentFinals.unfinishedNotice(listOf(opened,obscured)))
         assertEquals("‘강의실 입장’ 버튼 누름 · 다음 화면에 안전하게 못 이어짐",
             CloudAgentFinals.unfinishedNotice(listOf(opened,unavailable)))

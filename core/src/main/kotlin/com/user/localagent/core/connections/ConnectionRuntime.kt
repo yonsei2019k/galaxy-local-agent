@@ -75,12 +75,14 @@ class ConnectionRuntime(private val host:ConnectionHost) {
                 if(response.status==304&&candidate!=null)return@withLock readOutcome(call,candidate.body,true)
                 if(response.status !in 200..299)return@withLock httpFailure(response.status,false)
                 if(call.name=="read_drive_text_file")require(response.contentType.startsWith("text/")||response.contentType.contains("json")){"not_a_text_file"}
+                val outcome=readOutcome(call,response.body,false)
+                if(!outcome.success)return@withLock outcome
                 // Bot updates are an externally changing stream; never cache or acknowledge them.
                 if(plan.service!=ConnectedService.TELEGRAM && plan.first.method=="GET" && !response.etag.isNullOrBlank() && response.body.toByteArray().size<=256*1024)synchronized(cache){
                     cache[cacheKey]=Cached(host.now(),response.body,response.etag)
                     while(cache.size>64||cache.values.sumOf {it.body.toByteArray().size}>1024*1024)cache.remove(cache.keys.first())
                 }
-                return@withLock readOutcome(call,response.body,false)
+                return@withLock outcome
             }
             val prior=host.mutation(operation)
             if(prior!=null && prior.requestHash!=fingerprint)return@withLock fail("operation_key_conflict")
@@ -142,9 +144,21 @@ class ConnectionRuntime(private val host:ConnectionHost) {
     }
     private fun readOutcome(call:ToolCall,body:String,cached:Boolean):ConnectionOutcome {
         val parsed=runCatching {Json.parseToJsonElement(body)}.getOrNull()
+        // Ordinary connector endpoints must return structured data. Drive also downloads plain text files.
+        if(call.name!="read_drive_text_file"){
+            if(parsed !is JsonObject && parsed !is JsonArray)return fail("invalid_service_response")
+            if(parsed is JsonObject && (parsed["ok"]==JsonPrimitive(false) ||
+                    parsed["error"]?.let {it!=JsonNull}==true ||
+                    parsed["object"]==JsonPrimitive("error")))return fail("service_response_rejected")
+        }
         val nextPage=if(parsed is JsonObject)listOf("nextPageToken","next_cursor","nextCursor","has_more","@odata.nextLink").any {parsed[it]?.let {v->v !is JsonNull && v.toString()!="false" && v.toString()!="\"\""}==true}else false
         val display=when(call.name){
-            "read_gmail_message" -> if(parsed is JsonObject)gmailPreview(parsed).toString() else body
+            "read_gmail_message" -> {
+                val message=parsed as? JsonObject ?: return fail("invalid_service_response")
+                if(message["id"]!=call.arguments["id"] || message["payload"] !is JsonObject)
+                    return fail("message_readback_mismatch")
+                gmailPreview(message).toString()
+            }
             "list_x_bookmarks" -> {
                 val page=parsed as? JsonObject ?: return fail("x_response_invalid")
                 val meta=page["meta"] as? JsonObject ?: return fail("x_response_invalid")
