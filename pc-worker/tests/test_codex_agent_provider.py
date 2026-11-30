@@ -121,7 +121,14 @@ class ProviderTests(unittest.TestCase):
         instructions = p.instructions_for(None, {"planAccepted": True, "remainingReads": []})
         self.assertIn("records the original plan", instructions)
         self.assertIn("When both eligible lists are empty", instructions)
-        self.assertIn("Only if planAccepted is false", instructions)
+        self.assertNotIn("Empty recovery lists are not a tool restriction", instructions)
+
+    def test_missing_plan_recovery_starts_using_current_catalog(self):
+        instructions = p.instructions_for(None, {"planAccepted": False, "acceptedTools": [],
+                                                 "observedReads": [], "failedReads": []})
+        self.assertIn("Empty recovery lists are not a tool restriction", instructions)
+        self.assertIn("submit a plan using the relevant offered tools", instructions)
+        self.assertNotIn("When both eligible lists are empty", instructions)
 
     def test_context_stdin_is_separate_from_current_request_and_never_written_to_disk_or_args(self):
         process = Process(self.events()); process.stdin = RecordedStdin()
