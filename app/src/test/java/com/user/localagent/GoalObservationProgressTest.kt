@@ -37,12 +37,13 @@ class GoalObservationProgressTest {
         return decisions
     }
 
-    @Test fun repeatingTheSameStatusReadWaitsForAnotherAttemptWithoutClaimingProgress() {
+    @Test fun repeatingTheSameStatusReadGetsOneDelayedAlternativeThenStopsWithoutClaimingProgress() {
         val decisions=chain(List(4) {"job: running 40%"})
-        val last=(decisions.last() as GoalSegmentDecision.Continue).binding
-        assertEquals(2,last.noProgressSegments)
-        assertEquals(1,last.transientRetries)
         assertEquals(4,decisions.size)
+        val attempts=decisions.dropLast(1).map {(it as GoalSegmentDecision.Continue).binding}
+        assertEquals(listOf(0,1,2),attempts.map {it.noProgressSegments})
+        assertEquals(listOf(0,0,1),attempts.map {it.transientRetries})
+        assertEquals(GoalSegmentDecision.Pause(GoalAutopilotPauseReason.NO_PROGRESS),decisions.last())
     }
     @Test fun aRepeatedReadWhoseActualObservationChangesIsProgress() {
         val decisions=chain(listOf("job: running 10%","job: running 40%","job: running 70%","job: running 90%"))
@@ -51,9 +52,11 @@ class GoalObservationProgressTest {
     }
     @Test fun aToolWhoseOutputAlwaysChangesNeverCountsAsProgressByItself() {
         val decisions=chain(listOf("10:00","10:01","10:02","10:03"),tool="get_current_datetime")
-        val last=(decisions.last() as GoalSegmentDecision.Continue).binding
-        assertEquals(2,last.noProgressSegments)
-        assertEquals(2,last.transientRetries)
+        assertEquals(3,decisions.size)
+        val attempts=decisions.dropLast(1).map {(it as GoalSegmentDecision.Continue).binding}
+        assertEquals(listOf(1,2),attempts.map {it.noProgressSegments})
+        assertEquals(listOf(0,1),attempts.map {it.transientRetries})
+        assertEquals(GoalSegmentDecision.Pause(GoalAutopilotPauseReason.NO_PROGRESS),decisions.last())
     }
     @Test fun observationIgnoresRefreshMetadataButKeepsRealPriceAndNoteChanges() {
         fun shopping(at:Long,price:Int)=read("""{"fetchedAt":$at,"offers":[{"price":$price,"priceFetchedAt":$at}]}""")

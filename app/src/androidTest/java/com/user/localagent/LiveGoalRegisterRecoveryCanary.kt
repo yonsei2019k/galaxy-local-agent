@@ -92,6 +92,7 @@ class LiveGoalRegisterRecoveryCanary {
                 coordinator.recoverVisibleGoal(parent.id,room.id)
                 check(jobs().size==1)
                 status("one_retry_registered")
+                var lastProgress=""
                 withTimeout(420_000) {
                     while(true) {
                         val runs=chat.runsForThread(room.id)
@@ -112,6 +113,12 @@ class LiveGoalRegisterRecoveryCanary {
                                     observed.getValue("excerpt").jsonPrimitive.content.contains(secret)
                             }}
                             val phoneReply=chat.assistantForRun(row.id)?.text.orEmpty()
+                            val code=row.errorCode.orEmpty().takeIf { it.matches(Regex("[A-Za-z0-9_]{1,80}")) }.orEmpty()
+                            val progress="successor_"+row.status+"_code_"+code+"_read_"+(exactRead!=null)+"_stored_"+observation+"_answered_"+(secret in phoneReply)
+                            if(progress!=lastProgress) {
+                                status(progress)
+                                lastProgress=progress
+                            }
                             if(exactRead!=null && observation && secret in phoneReply && row.status=="completed") {
                                 val receipt=checkNotNull(Json.parseToJsonElement(row.contextJson).jsonObject["externalAgentReceipt"]?.jsonObject)
                                 check(receipt["sessionClosed"]==JsonPrimitive(true) && receipt["actualPhoneCalls"]==JsonPrimitive(1))
