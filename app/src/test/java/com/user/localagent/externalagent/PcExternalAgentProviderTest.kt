@@ -1,5 +1,7 @@
 package com.user.localagent.externalagent
 
+import com.user.localagent.JipsooniVoice
+import com.user.localagent.core.ConversationPrivacy
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -33,6 +35,7 @@ class PcExternalAgentProviderTest {
         /** null: an older worker without the route (404); true/false: advertised support. */
         var personaSupport:Boolean?=null
         var expectedPersona:String?=null
+        var expectedProvider = "codex"
         var supportsRoom:Boolean?=null
         var expectedRoom:String?=null
         var busyLaunches=0
@@ -103,6 +106,7 @@ class PcExternalAgentProviderTest {
                 }
                 path.endsWith("/launch")->{check(method=="POST"&&body==buildJsonObject{
                     expectedPersona?.let{put("officePersona",it)};put("ownerRequest",request);expectedContext?.let{put("conversationContext",it)}
+                    if (expectedProvider != "codex") put("provider", expectedProvider)
                     expectedRoom?.let{put("roomSessionKey",it)}
                 });if(busyLaunches>0){busyLaunches--;throw PcAgentProviderBusy()};provider()}
                 path.endsWith("/provider-cancel")->{check(method=="POST"&&body==buildJsonObject{});provider()}
@@ -174,6 +178,26 @@ class PcExternalAgentProviderTest {
         wire.malformedReport=true
         assertTrue(runCatching{client.providerStatus()}.isFailure)
     }
+    @Test fun ordinaryVoiceFitsAndReachesBothProvidersWithoutChangingTheRequest() = runBlocking {
+        val persona = JipsooniVoice.GUIDANCE + JipsooniVoice.TASK_GUIDANCE
+        // Leave room for the public-answer policy and task-specific instructions on the release worker.
+        assertTrue(persona.length <= 4_800)
+        assertFalse(ConversationPrivacy.sensitiveText(JipsooniVoice.GUIDANCE))
+        val captured = capture()
+        val wire = Wire(captured)
+        val client = PcExternalAgentClient(captured, wire)
+        client.register(captured)
+        wire.personaSupport = true
+        wire.expectedPersona = persona
+        for (provider in listOf("codex", "claude")) {
+            wire.expectedProvider = provider
+            client.launchProvider(request, provider = provider, officePersona = persona)
+            val launch = requireNotNull(wire.calls.last().second)
+            assertEquals(persona, launch.getValue("officePersona").jsonPrimitive.content)
+            assertEquals(request, launch.getValue("ownerRequest").jsonPrimitive.content)
+        }
+    }
+
     @Test fun officePersonaIsSentOnlyWhenThePcAdvertisesSupport()=runBlocking {
         assertTrue(PcAgentBridgeTransport.acceptsPath("/v1/agent/sessions/$session/persona-capabilities"))
         val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
