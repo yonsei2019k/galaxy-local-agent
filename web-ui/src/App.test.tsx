@@ -94,12 +94,12 @@ describe('live work in the conversation', () => {
     mount()
     const pending = { id: 'reread', state: 'running' as const, label: '수정한 메모 다시 읽기', detail: '' }
     const withReport = { ...task, liveReport: { plan: ['메모를 수정하고 다시 읽어 볼게요.'], updates: [pending] },
-      progress: { done: 1, total: 2, unit: 'criterion' as const } }
+      progress: { done: 0, total: 2, unit: 'criterion' as const } }
     snapshot(running({ messages: [user], tasks: [withReport] }))
     const report = () => host.querySelector('#work-run-a')!
     expect(report().querySelector('li')?.textContent).toContain('확인 중')
     expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(true)
-    expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 1개')
+    expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 0개')
 
     const reason = '수정 요청은 보냈지만 메모를 다시 열 수 없었어요.'
     snapshot({ ...base, messages: [user], tasks: [{ ...withReport, phase: 'incomplete', detail: reason }] })
@@ -109,7 +109,7 @@ describe('live work in the conversation', () => {
     expect(report().textContent).not.toContain('확인 중')
     expect(report().textContent).not.toContain('이렇게 할게요')
     expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(false)
-    expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('1')
+    expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0')
   })
 
   it('keeps the real wait and its resume control when the website still reports running', () => {
