@@ -1,6 +1,7 @@
 package com.user.localagent.scheduling
 
 import android.content.Context
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -12,7 +13,6 @@ import com.user.localagent.AppContainer
 import com.user.localagent.FailureLog
 import com.user.localagent.LocalAgentApplication
 import com.user.localagent.core.ScheduledReadPolicy
-import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadToolCatalog
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ToolResult
@@ -32,7 +32,7 @@ import kotlinx.serialization.json.put
 
 internal class ScheduledReadWork(private val context: Context, private val app: AppContainer) {
     private val recovery = ScheduledReadRecovery(
-        isScheduled = { id -> app.repository.chat.run(id)?.status == ScheduledReadPolicy.SCHEDULED },
+        isPending = { id -> app.repository.chat.run(id)?.status in setOf(ScheduledReadPolicy.SCHEDULED, "queued") },
         arm = ::arm,
     )
 
@@ -40,12 +40,24 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
         fun text(key: String) = call.arguments.getValue(key).jsonPrimitive.content
         when (call.name) {
             ScheduledReadToolCatalog.CREATE -> {
+                val due = OffsetDateTime.parse(text("datetime")).toInstant().toEpochMilli()
                 val record = app.repository.chat.scheduleRead(registrationRunId, text("title").trim(), text("prompt"),
-                    OffsetDateTime.parse(text("datetime")).toInstant().toEpochMilli(), text("readTool"),
+                    due, text("readTool"),
                     ScheduledReadToolCatalog.clockReceiptOnly(call))
                 if (record.status == ScheduledReadPolicy.SCHEDULED) {
-                    arm(record.id, OffsetDateTime.parse(text("datetime")).toInstant().toEpochMilli())
-                    receipt(call, record.id, record.status, "한 번의 기기 내 조회 등록을 확인했습니다. 실행 결과는 원래 대화에서 확인할 수 있습니다.")
+                    try {
+                        recovery.rearm(record.id, due)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        FailureLog.record(context, "scheduled_read_register", error, "schedule_rearm_failed")
+                        return@withContext receipt(call, record.id, record.status, ScheduledReadPolicy.REGISTRATION_PENDING_LABEL,
+                            verification = VerificationState.PREPARED)
+                    }
+                    val status = checkNotNull(app.repository.chat.run(record.id)).status
+                    val summary = if (status == ScheduledReadPolicy.SCHEDULED) "예약 등록 확인 · 실행 결과는 원래 대화에서 확인"
+                        else "기존 예약 상태 확인"
+                    receipt(call, record.id, status, summary)
                 } else {
                     receipt(call, record.id, record.status, "기존 예약의 현재 상태를 확인했습니다.")
                 }
@@ -65,26 +77,28 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
         }
     }
 
-    suspend fun restore() {
-        restorePendingScheduledReads(app.repository.chat.pendingScheduledReads(), recovery::rearm) { error ->
+    suspend fun restore(): Boolean =
+        restoreScheduledEntries(app.repository.chat.pendingScheduledReadWakeups(), { (id, due) -> recovery.rearm(id, due) }) { error ->
             FailureLog.record(context, "scheduled_read_restore", error, "schedule_rearm_failed")
         }
-    }
 
     private suspend fun arm(id: String, time: Long) = withContext(Dispatchers.IO) {
         val request = OneTimeWorkRequestBuilder<ScheduledReadWorker>()
             .setInputData(workDataOf(INPUT_ID to id))
             .setInitialDelay((time - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
+            .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(id, ExistingWorkPolicy.KEEP, request).result
-            .get(5, TimeUnit.SECONDS)
-        Unit
+        check(withTimeoutOrNull(5_000) {
+            WorkManager.getInstance(context).enqueueUniqueWork(id, ExistingWorkPolicy.KEEP, request).await()
+            true
+        } == true) { "scheduled_read_arm_timeout" }
     }
 
-    private fun receipt(call: ToolCall, id: String, status: String, summary: String) = ToolResult(
+    private fun receipt(call: ToolCall, id: String, status: String, summary: String,
+        verification: VerificationState = VerificationState.VERIFIED) = ToolResult(
         call.id, true, buildJsonObject {
             put("scheduleId", id); put("status", status); put("runResultVerified", false)
-        }.toString(), VerificationState.VERIFIED, summary,
+        }.toString(), verification, summary,
     )
 
     companion object { const val INPUT_ID = "scheduledReadId" }
@@ -102,37 +116,41 @@ class ScheduledReadWorker(context: Context, parameters: WorkerParameters) : Coro
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) {runCatching {app.scopedRuns.interruptScheduledRead(id)}}
             throw cancelled
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            FailureLog.record(applicationContext, "scheduled_read_dispatch", error, "schedule_dispatch_failed")
             if (runAttemptCount < 5) Result.retry() else Result.failure()
         }
     }
 }
 
-internal suspend fun restorePendingScheduledReads(
-    reservations: Iterable<Pair<String, ScheduledReadRequest>>,
-    arm: suspend (String, Long) -> Unit,
+internal suspend fun <T> restoreScheduledEntries(
+    entries: Iterable<T>,
+    restore: suspend (T) -> Unit,
     onFailure: (Exception) -> Unit,
-) {
-    for ((id, plan) in reservations) {
+): Boolean {
+    var restored = true
+    for (entry in entries) {
         try {
-            arm(id, plan.atEpochMillis)
+            restore(entry)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
+            restored = false
             onFailure(error)
         }
     }
+    return restored
 }
 
 internal class ScheduledReadRecovery(
-    private val isScheduled: suspend (String) -> Boolean,
+    private val isPending: suspend (String) -> Boolean,
     private val arm: suspend (String, Long) -> Unit,
 ) {
     private val mutex = Mutex()
 
     suspend fun rearm(id: String, time: Long) = mutex.withLock {
         // Cancellation can commit after startup takes its pending snapshot.
-        if (isScheduled(id)) arm(id, time)
+        if (isPending(id)) arm(id, time)
     }
 
     suspend fun <T> cancel(action: suspend () -> T): T = mutex.withLock { action() }

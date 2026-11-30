@@ -53,6 +53,7 @@ object ScheduledReadPolicy {
     const val STOP_REQUESTED = "scheduled_owner_stop"
     const val WORKER_STOPPED = "scheduled_worker_stopped"
     const val CLOCK_TOOL = "get_current_datetime"
+    const val REGISTRATION_PENDING_LABEL = "예약 저장됨 · 휴대폰 실행 등록 확인 중"
     val localReads = setOf(CLOCK_TOOL, "search_notes", "read_note", "list_reminders")
 
     fun isId(value: String): Boolean = value.length == ID_PREFIX.length + 64 &&

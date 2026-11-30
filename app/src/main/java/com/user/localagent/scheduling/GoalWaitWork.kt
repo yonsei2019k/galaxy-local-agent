@@ -106,10 +106,14 @@ internal class GoalWaitWork(private val context: Context) {
         }
     }
 
-    suspend fun restore() {
+    suspend fun restore(reportRearmed: Boolean = true): Boolean {
         val app=(context.applicationContext as LocalAgentApplication).container
-        for (record in store.all()) {
-            if(armAfterWake(record))app.scopedRuns.reportRearmedGoalWait(record)
+        return restoreScheduledEntries(store.all(), { record ->
+            val armed = withTimeoutOrNull(5_000) { arm(record) }
+            check(armed != null) { "goal_wait_arm_timeout" }
+            if (armed && reportRearmed) app.scopedRuns.reportRearmedGoalWait(record)
+        }) { error ->
+            FailureLog.record(context,"goal_wait_restore",error)
         }
     }
 

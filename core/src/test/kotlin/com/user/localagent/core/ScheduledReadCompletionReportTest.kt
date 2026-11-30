@@ -43,6 +43,17 @@ class ScheduledReadCompletionReportTest {
         assertTrue(answer.contains(id))
     }
 
+    @Test fun savedReservationWithoutAnAndroidAcknowledgementDoesNotClaimRegistration() {
+        val original = outcome(ScheduledReadToolCatalog.CREATE, ScheduledReadPolicy.SCHEDULED)
+        val prepared = original.copy(result = original.result.copy(verification = VerificationState.PREPARED))
+        val report = ActionCompletionReport.compose(setOf(original.call.name), listOf(prepared))
+        assertFalse(report.complete)
+        val answer = ActionCompletionReport.render(setOf(original.call.name), listOf(prepared))
+        assertTrue(answer.contains(ScheduledReadPolicy.REGISTRATION_PENDING_LABEL))
+        assertTrue(answer.contains(id))
+        assertFalse(answer.contains("조회 예약 넣음"))
+    }
+
     private fun outcome(tool: String, status: String, cleanup: String? = null, receiptId: String = id): ObservedToolOutcome {
         val call = ToolCall("test-call", tool, buildJsonObject {
             if (tool == ScheduledReadToolCatalog.CANCEL) put("scheduleId", id)

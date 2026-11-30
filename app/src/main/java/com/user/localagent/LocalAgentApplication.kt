@@ -17,10 +17,15 @@ open class LocalAgentApplication : Application() {
         if (!startAssistantBackgroundWork) return
         com.user.localagent.updates.UpdateManager(this).apply {setBusy(false);schedule()}
         container.callFollowUp.restore()
+        maintenance.launch {
+            try {com.user.localagent.scheduling.RestoreWorker.enablePeriodicRecovery(this@LocalAgentApplication)}
+            catch(cancel:CancellationException){throw cancel}
+            catch(error:Exception){FailureLog.record(this@LocalAgentApplication,"schedule_reconciliation_register",error)}
+        }
         maintenance.launch {container.knowledgeIngestion.schedule()}
         maintenance.launch {
             try {container.scheduledReads.restore()} catch(cancel:CancellationException){throw cancel}
-            catch(_:Exception){ /* Dormant rows remain available to retry on next process start. */ }
+            catch(error:Exception){FailureLog.record(this@LocalAgentApplication,"scheduled_read_restore",error)}
         }
         com.user.localagent.analysis.AnalysisMemoryWorker.enqueue(this)
         maintenance.launch {

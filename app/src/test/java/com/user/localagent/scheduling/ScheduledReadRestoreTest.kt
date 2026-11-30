@@ -39,7 +39,9 @@ class ScheduledReadRestoreTest {
             pending.remove(targetId)
             jobs.remove(targetId)
         }
-        restorePendingScheduledReads(snapshot, recovery::rearm) { throw AssertionError(it) }
+        assertEquals(true, restoreScheduledEntries(snapshot, { (workId, request) ->
+            recovery.rearm(workId, request.atEpochMillis)
+        }) { throw AssertionError(it) })
 
         assertEquals(listOf(siblingId), attempts)
         assertEquals(mapOf(siblingId to sibling.atEpochMillis), jobs)
@@ -73,11 +75,12 @@ class ScheduledReadRestoreTest {
         val failure = IOException("synthetic enqueue failure")
         val attempts = mutableListOf<Pair<String, Long>>()
         val failures = mutableListOf<Exception>()
-        restorePendingScheduledReads(listOf("first" to plan(1000), "second" to plan(5000)), { id, due ->
+        val results = restoreScheduledEntries(listOf("first" to 1000L, "second" to 5000L, "already-queued" to 0L), { (id, due) ->
             attempts += id to due
             if (id == "first") throw failure
         }, { failures += it })
-        assertEquals(listOf("first" to 1000L, "second" to 5000L), attempts)
+        assertFalse(results)
+        assertEquals(listOf("first" to 1000L, "second" to 5000L, "already-queued" to 0L), attempts)
         assertEquals(listOf(failure), failures)
     }
 
@@ -86,7 +89,7 @@ class ScheduledReadRestoreTest {
         val attempts = mutableListOf<String>()
         val failures = mutableListOf<Exception>()
         try {
-            restorePendingScheduledReads(listOf("first" to plan(1000), "second" to plan(5000)), { id, _ ->
+            restoreScheduledEntries(listOf("first" to 1000L, "second" to 5000L), { (id, _) ->
                 attempts += id
                 throw cancel
             }, { failures += it })

@@ -9,6 +9,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.work.*
+import com.user.localagent.FailureLog
+import com.user.localagent.LocalAgentApplication
 import com.user.localagent.MainActivity
 import com.user.localagent.runtime.R
 import com.user.localagent.data.LocalRepository
@@ -70,22 +72,23 @@ class ReminderScheduler(private val context: Context) {
             .get(5,TimeUnit.SECONDS).any {it.state in setOf(WorkInfo.State.ENQUEUED,WorkInfo.State.RUNNING,WorkInfo.State.BLOCKED)}
     }
     /** At-least-once restoration: a crash after posting may repost the same stable notification tag/id. */
-    suspend fun restoreAll(): Int = deliveryMutex.withLock {
+    internal suspend fun restorePending(dueOnly: Boolean): Boolean = deliveryMutex.withLock {
+        if (dueOnly && !ReminderNotifier.notificationsAllowed(context)) return@withLock true
         val repository = LocalRepository(context)
         repository.recoverInterruptedReminders()
-        var count = 0
-        repository.pendingRemindersForDelivery().forEach { record ->
+        val pending = repository.pendingRemindersForDelivery()
+        val entries = if (dueOnly) pending.filter { it.atEpochMillis <= System.currentTimeMillis() } else pending
+        restoreScheduledEntries(entries, { record ->
             currentCoroutineContext().ensureActive()
             if (record.atEpochMillis > System.currentTimeMillis()) {
-                try { schedule(record); count++ }
+                if (!dueOnly) try { schedule(record) }
                 catch (error: IllegalArgumentException) {
-                    // A due time can pass between the comparison and schedule().
-                    if (record.atEpochMillis <= System.currentTimeMillis()) ReminderNotifier.deliverUnlocked(context, record.id)
-                    else throw error
+                    if (record.atEpochMillis <= System.currentTimeMillis()) ReminderNotifier.deliverUnlocked(context, record.id) else throw error
                 }
             } else ReminderNotifier.deliverUnlocked(context, record.id)
+        }) { error ->
+            FailureLog.record(context, "reminder_restore", error)
         }
-        count
     }
     fun scheduleBrief() {
         WorkManager.getInstance(context).enqueueUniquePeriodicWork("daily-local-brief", ExistingPeriodicWorkPolicy.KEEP,
@@ -114,10 +117,41 @@ class RestoreReceiver : BroadcastReceiver() {
     }
 }
 class RestoreWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result = try {
-        ReminderScheduler(applicationContext).restoreAll(); Result.success()
-    } catch (cancelled: CancellationException) { throw cancelled
-    } catch (_: Exception) { if (runAttemptCount < 5) Result.retry() else Result.failure() }
+    override suspend fun doWork(): Result {
+        val app = (applicationContext as? LocalAgentApplication)?.container ?: return Result.failure()
+        val dueOnly = inputData.getBoolean(DUE_ONLY, false)
+        val steps = listOf<suspend () -> Boolean>(
+            { app.scheduledReads.restore() },
+            { app.goalWaits.restore(reportRearmed = !dueOnly) },
+            { app.scheduler.restorePending(dueOnly) },
+        )
+        var success = true
+        for (step in steps) {
+            try {
+                if (!step()) success = false
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                success = false
+                FailureLog.record(applicationContext, "schedule_reconciliation", error)
+            }
+        }
+        return if (success) Result.success() else if (runAttemptCount < 5) Result.retry() else Result.failure()
+    }
+
+    companion object {
+        private const val DUE_ONLY = "dueOnly"
+
+        internal suspend fun enablePeriodicRecovery(context: Context) {
+            val work = PeriodicWorkRequestBuilder<RestoreWorker>(15, TimeUnit.MINUTES)
+                .setInputData(workDataOf(DUE_ONLY to true))
+                .setInitialDelay(15, TimeUnit.MINUTES)
+                .build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                "restore-local-schedules", ExistingPeriodicWorkPolicy.KEEP, work,
+            ).await()
+        }
+    }
 }
 class ReminderDeliveryWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
