@@ -67,7 +67,8 @@ class AppWebAgent private constructor(private val context:Context) {
     val showingCredentialPage:StateFlow<Boolean> get()=credentialScreen
     private var loginCompletion:CompletableDeferred<Boolean>?=null
     private var nextLoginId=0L
-    data class LoginCard(val id:Long,val host:String,val pairedPc:Boolean=false,val websiteOnly:Boolean=false)
+    data class LoginCard(val id:Long,val host:String,val pairedPc:Boolean=false,val websiteOnly:Boolean=false,
+        val work:WorkBinding?=null)
     private var pendingPcLogin:com.user.localagent.compute.PairedWebsiteLogin?=null
     private var pcLoginNeedsNewForm=false
     internal val pcLoginNeedsCheck=MutableStateFlow(false)
@@ -106,7 +107,8 @@ class AppWebAgent private constructor(private val context:Context) {
         putWebsiteWork(WebsiteWork(site,status,(steps+step).distinct().takeLast(4),working,binding,
             prior?.anchorRunId?:binding.runId))
     }
-    data class WebsiteLogin(val card:LoginCard,val url:String,val nolGuide:Boolean=false,val vaultSaveFailed:Boolean=false)
+    data class WebsiteLogin(val card:LoginCard,val url:String,val nolGuide:Boolean=false,val vaultSaveFailed:Boolean=false,
+        val liveChallenge:Boolean=false,val freshNoticePossible:Boolean=false)
     data class WorkBinding(val runId:String,val threadId:String,val branchId:String) {
         fun sameConversation(other:WorkBinding)=threadId==other.threadId&&branchId==other.branchId
     }
@@ -344,11 +346,12 @@ class AppWebAgent private constructor(private val context:Context) {
         if(agentActive.value||loginSubmitting||loginCard.value!=null||pendingPcLogin!=null)return null
         browserWorkBinding.value=binding
         browserNavigationWork=binding
+        browserEntryOrigin=origin
         confirmedPcLogin=null
         lastConfirmedCard=null
         lastConfirmedOrigin=null
         val authOrigin=if(naver)URI(BrowserLoginRoutes.NAVER_LOGIN_ORIGIN) else origin
-        val card=LoginCard(++nextLoginId,authOrigin.host,websiteOnly=true)
+        val card=LoginCard(++nextLoginId,authOrigin.host,websiteOnly=true,work=binding)
         cardOrigin=authOrigin
         capturedLoginUrl=url
         expiredLoginBinding="$loginProcess:${card.id}"
@@ -363,6 +366,7 @@ class AppWebAgent private constructor(private val context:Context) {
 
     suspend fun returnToLoginCard(id:Long){
         val request=websiteLogin.value?.takeIf{it.card.id==id}?:return
+        if(request.liveChallenge)return
         val origin=cardOrigin?:return
         loginStatus.value="로그인 입력창을 준비하고 있어요."
         var bound=loginDom("capture",id,origin)
@@ -386,14 +390,16 @@ class AppWebAgent private constructor(private val context:Context) {
         if(!loginNavigationAllowed(request.url))return false
         if(retry&&naverTaskReadbackAttempted==id)naverTaskReadbackAttempted=null
         val browser=view()
+        if(request.liveChallenge && (!loginNavigationAllowed(browser.url)||browserNavigationWork!=request.card.work||
+            websiteDisplayedId!=id))return false
         val wasPresented=websiteDisplayedId==id||browser.url==request.url
         websiteDisplayedId=id
         val alreadyHere=wasPresented&&loginNavigationAllowed(browser.url)&&!retry&&!loading&&navigation.value.error==null
-        val revision=if(alreadyHere)navigationRevision else beginNavigation(request.url)
+        val revision=if(alreadyHere||request.liveChallenge)navigationRevision else beginNavigation(request.url)
         val loaded=if(alreadyHere)navigation.value else withTimeoutOrNull(20_000){navigation.first{!it.loading}}
         if(loaded==null&&revision==navigationRevision&&navigation.value.loading){
             navigationFailed("PAGE_TIMEOUT")
-            browser.stopLoading()
+            if(!request.liveChallenge)browser.stopLoading()
             return false
         }
         if(loaded?.error!=null||websiteLogin.value!=request||!loginNavigationAllowed(browser.url))return false
@@ -406,9 +412,13 @@ class AppWebAgent private constructor(private val context:Context) {
             ready.await()
             true
         }==true
-        val readable=drawn||(!loading&&navigation.value.error==null&&loginFormPresent()==true)
-        loginStatus.value=if(readable)"사이트에서 직접 로그인한 뒤 확인 버튼을 눌러 주세요."
-            else "사이트 화면의 표시를 확인하지 못했어요. 다시 열거나 입력창으로 돌아가세요."
+        val readable=drawn||(!request.liveChallenge&&!loading&&navigation.value.error==null&&loginFormPresent()==true)
+        loginStatus.value=when{
+            request.liveChallenge&&readable->"지금 열린 화면에서 인증을 마쳐 주세요. 사이트의 완료 표시를 확인하고 있어요."
+            request.liveChallenge->"현재 인증 화면이 표시되지 않았어요. 화면 다시 확인을 눌러 주세요."
+            readable->"사이트에서 직접 로그인한 뒤 확인 버튼을 눌러 주세요."
+            else->"사이트 화면의 표시를 확인하지 못했어요. 다시 열거나 입력창으로 돌아가세요."
+        }
         return readable
     }
 
@@ -534,7 +544,8 @@ class AppWebAgent private constructor(private val context:Context) {
             settle()
             if(websiteLogin.value!=request)return false
             if(websiteLoginFormPresent(id)!=false||(request.card.host!="nid.naver.com"&&websiteFormObservedId!=id)){
-                loginStatus.value=if(request.card.host=="nid.naver.com")
+                loginStatus.value=if(request.liveChallenge)"원래 사이트에서 로그인 완료를 아직 확인할 수 없어요. 인증 화면과 계정 상태를 확인해 주세요."
+                    else if(request.card.host=="nid.naver.com")
                     naverAccountMenuHint
                     else "사이트 로그인이 확인되지 않았어요. 다시 시도하거나 입력창으로 돌아갈 수 있어요."
                 return false
@@ -543,6 +554,7 @@ class AppWebAgent private constructor(private val context:Context) {
             val address=page.url
             val revision=paymentDocumentRevision
             persistWebsiteSession()
+            if(request.liveChallenge && websiteLoginFormPresent(id)!=false)return false
             if(websiteLogin.value!=request||webView!==page||page.url!=address||loading||
                 paymentDocumentRevision!=revision||navigation.value.error!=null)return false
             val originalPage=reopenedNaverTaskPage.takeIf {request.card.host=="nid.naver.com"&&loginReturnOrigin!=null}
@@ -595,6 +607,30 @@ class AppWebAgent private constructor(private val context:Context) {
         val page=webView?:return null
         val address=page.url
         if(navigation.value.error!=null||navigation.value.loading||loading||!loginNavigationAllowed(address))return null
+        if(request.liveChallenge){
+            val work=request.card.work?:return null
+            if(!RuntimeGate.foreground.get()||browserWorkBinding.value!=work||browserNavigationWork!=work)return null
+            val revision=paymentDocumentRevision
+            val gate=ownerAuthGate()
+            val origin=secureOrigin(address)
+            val signed=request.freshNoticePossible&&gate=="clear"&&origin!=null&&origin==browserEntryOrigin&&
+                evaluateLoginDom("ownerChallengeNotice",id,origin)==JsonPrimitive(true)&&
+                evaluateLoginDom("ownerAuthenticationState",id,origin)?.contentOrNull=="signed_in"
+            if(websiteLogin.value!=request||browserWorkBinding.value!=work||browserNavigationWork!=work||
+                webView!==page||page.url!=address||paymentDocumentRevision!=revision||loading||navigation.value.error!=null)return null
+            return when {gate=="challenge"||gate=="login"->true; signed->false; else->null}
+        }
+        if(request.card.work!=null){
+            if(request.card.work!=browserWorkBinding.value||request.card.work!=browserNavigationWork)return null
+            val gate=ownerAuthGate()
+            if(websiteLogin.value!=request||page.url!=address||loading||navigation.value.error!=null)return null
+            if(gate=="challenge"){
+                val origin=secureOrigin(address)?:return null
+                if(!BrowserLoginRoutes.allowsLiveChallenge(browserEntryOrigin,address))return null
+                return if(showLiveChallenge(request.card,origin))true else null
+            }
+            if(gate!="clear"&&gate!="login")return null
+        }
         if(request.card.host=="nid.naver.com"){
             if(observeNaverLoginGuide(id)!=null)return true
             val origin=secureOrigin(address)?:return null
@@ -660,6 +696,7 @@ class AppWebAgent private constructor(private val context:Context) {
                     return false
                 }
                 if(nol==null&&!awaitLoginReadback(id,origin)){
+                    if(websiteLogin.value?.liveChallenge==true)return false
                     loginStatus.value=loginReadbackStatus()
                     // The previous binding is consumed by the submit. Prepare a fresh one on the same site for an owner retry.
                     val sameForm=loginCard.value?.id==id && secureOrigin(view().url)==origin && !loading &&
@@ -826,7 +863,7 @@ class AppWebAgent private constructor(private val context:Context) {
         val message=when(outcome.stage){
             PcLoginStage.CORRECT_INPUT->"사이트에서 입력 내용을 다시 확인해 달라고 해요. 아이디와 비밀번호를 확인해 주세요."
             PcLoginStage.OWNER_VERIFICATION->"휴대폰으로 온 본인인증 요청을 승인해 주세요. 이 카드로 돌아오면 집순이가 결과를 확인해요."
-            PcLoginStage.OWNER_CODE_ON_SITE->"사이트에서 열린 인증 화면에 번호를 직접 입력해야 해요. 이 작업은 해당 인증 단계에서 기다리고 있어요."
+            PcLoginStage.OWNER_CODE_ON_SITE->"사이트가 PC 화면에서 인증번호 입력을 요청했어요. 이 카드는 그 입력칸을 표시할 수 없어 PC 작업이 기다리고 있어요."
             PcLoginStage.RETRY_LATER->{
                 pcLoginRetryAt.value=System.currentTimeMillis()+(outcome.retryAfterSeconds?:300)*1_000L
                 pcLoginWaitMessage(pcLoginRetryAt.value)
@@ -876,8 +913,19 @@ class AppWebAgent private constructor(private val context:Context) {
         delay(400)
         while(loginCard.value?.id==id){
             if(navigation.value.error!=null || secureOrigin(view().url)!=origin)return@withTimeoutOrNull false
-            if(!loading && !navigation.value.loading && !isHallymLoginPage(view().url) &&
-                loginFormPresent()==false)return@withTimeoutOrNull true
+            if(!loading && !navigation.value.loading){
+                val revision=paymentDocumentRevision
+                val gate=ownerAuthGate()
+                if(loginCard.value?.id!=id||revision!=paymentDocumentRevision||loading||
+                    navigation.value.error!=null||secureOrigin(webView?.url)!=origin)return@withTimeoutOrNull false
+                if(gate=="challenge"){
+                    val card=loginCard.value?:return@withTimeoutOrNull false
+                    if(card.work!=null&&card.work==browserWorkBinding.value&&card.work==browserNavigationWork&&browserEntryOrigin==origin)
+                        showLiveChallenge(card,origin)
+                    return@withTimeoutOrNull false
+                }
+                if(gate=="clear"&&!isHallymLoginPage(view().url)&&loginFormPresent()==false)return@withTimeoutOrNull true
+            }
             delay(350)
         }
         false
@@ -906,15 +954,42 @@ class AppWebAgent private constructor(private val context:Context) {
         catch(cancel:CancellationException){throw cancel}
         catch(_:Exception){null}
 
+    private suspend fun ownerAuthGate():String? =
+        try {dom(buildJsonObject {put("action","ownerAuthGate")})?.s("gate")}
+        catch(_:TimeoutCancellationException){null}
+        catch(cancel:CancellationException){throw cancel}
+        catch(_:Exception){null}
+
+    private suspend fun showLiveChallenge(card:LoginCard,origin:URI):Boolean{
+        val page=webView?:return false
+        val previous=loginCard.value
+        if(previous!=null&&previous.id!=card.id)return false
+        val revision=paymentDocumentRevision
+        val fresh=evaluateLoginDom("ownerChallengeNotice",card.id,origin,includeHidden=true)==JsonPrimitive(false)
+        if(loginCard.value!=previous||card.work==null||browserWorkBinding.value!=card.work||browserNavigationWork!=card.work||
+            webView!==page||paymentDocumentRevision!=revision||secureOrigin(page.url)!=origin||navigation.value.error!=null||loading)return false
+        val ownerCard=card.copy(websiteOnly=true)
+        loginCard.value=ownerCard
+        capturedLoginUrl=null
+        cardOrigin=origin
+        websiteFormObservedId=card.id
+        websiteDisplayedId=card.id
+        presentation.value=null
+        websiteLogin.value=WebsiteLogin(ownerCard,origin.toString(),liveChallenge=true,freshNoticePossible=fresh)
+        loginStatus.value="이 화면에서 사이트가 요청한 인증을 마쳐 주세요. 원래 사이트의 로그인 상태를 확인한 뒤 이어갈게요."
+        return true
+    }
+
     private suspend fun loginDom(action:String,id:Long,origin:URI,account:String?=null,password:String?=null):Boolean =
         evaluateLoginDom(action,id,origin,account,password)==JsonPrimitive(true)
 
     private suspend fun naverAuthenticationState(id:Long,origin:URI):String? =
         evaluateLoginDom("authenticationState",id,origin)?.contentOrNull
 
-    private suspend fun evaluateLoginDom(action:String,id:Long,origin:URI,account:String?=null,password:String?=null):JsonPrimitive? {
+    private suspend fun evaluateLoginDom(action:String,id:Long,origin:URI,account:String?=null,password:String?=null,includeHidden:Boolean=false):JsonPrimitive? {
         val request=buildJsonObject{
             put("action",action);put("id",id);put("key",loginDomKey);put("origin",origin.toString())
+            if(includeHidden)put("includeHidden",true)
             if(account!=null)put("account",account)
             if(password!=null)put("password",password)
         }
@@ -931,6 +1006,7 @@ class AppWebAgent private constructor(private val context:Context) {
     private var paymentOffer:PaymentOffer?=null
     private var paymentDocumentRevision=0L
     private var browserNavigationWork:WorkBinding?=null
+    private var browserEntryOrigin:URI?=null
     private var browserPublicSearchUrl:String?=null
     private var paymentDocumentWork:WorkBinding?=null
     private var paymentMerchant:Pair<WorkBinding,OwnerPaymentAppPolicy.Merchant>?=null
@@ -1082,7 +1158,7 @@ class AppWebAgent private constructor(private val context:Context) {
         if(card!=null)foldOwnerLogin(card.id) else loginCompletion?.complete(false)
     }
     fun ownerFinishedBrowserLogin(id:Long){
-        if(loginWait.value!=id)return
+        if(loginWait.value!=id||websiteLogin.value?.liveChallenge==true)return
         if(secureOrigin(webView?.url)?.host=="nid.naver.com"){
             loginStatus.value="네이버 인증 확인을 기다리고 있어요. 공식 화면에서 인증을 마쳐 주세요."
             return
@@ -1090,7 +1166,7 @@ class AppWebAgent private constructor(private val context:Context) {
         loginCompletion?.complete(true)
     }
     private suspend fun isPresented():Boolean {
-        if(presentation.value==null)return false
+        if(presentation.value==null&&websiteLogin.value?.liveChallenge!=true)return false
         val browser=view()
         fun onScreen()=RuntimeGate.foreground.get()&&browser.isAttachedToWindow&&browser.isShown&&
             browser.windowVisibility==View.VISIBLE&&browser.width>0&&browser.height>0
@@ -1142,6 +1218,11 @@ class AppWebAgent private constructor(private val context:Context) {
                 return true
             }
             override fun onPageStarted(view:WebView,url:String?,favicon:Bitmap?){
+                if(websiteLogin.value?.liveChallenge==true&&!loginNavigationAllowed(url)){
+                    view.stopLoading()
+                    navigationFailed("NAVIGATION_BLOCKED")
+                    return
+                }
                 paymentDocumentRevision++
                 paymentOffer=null
                 paymentCard.value=paymentCard.value?.copy(state="unverified")
@@ -1218,6 +1299,7 @@ class AppWebAgent private constructor(private val context:Context) {
             return@withLock
         }
         browserNavigationWork=null
+        browserEntryOrigin=null
         browserPublicSearchUrl=null
         val revision=beginNavigation(url)
         val completed=withTimeoutOrNull(20_000){navigation.first{!it.loading}}
@@ -1281,7 +1363,7 @@ class AppWebAgent private constructor(private val context:Context) {
         val url=value.s("url")
         if(OwnerPaymentAppPolicy.trustedCheckout(url))return paymentHandoff()
         if(!WebAgentPolicy.urlAllowed(url)){snapshot=null;return buildJsonObject{put("url","");put("blocked",true);put("message","이 페이지는 브라우저 에이전트가 읽지 않습니다.")}}
-        if(value["loginRequired"]==JsonPrimitive(true))return loginHandoff(url)
+        if(value["loginRequired"]==JsonPrimitive(true))return loginHandoff(url,value["ownerChallenge"]==JsonPrimitive(true))
         val echo=loginEcho?.takeIf{it.origin==secureOrigin(url)}
         if(echo!=null&&(echo.blockLength<4||value.toString().contains(echo.encodedPassword))){
             credentialScreen.value=true
@@ -1455,11 +1537,12 @@ class AppWebAgent private constructor(private val context:Context) {
         }
     }
 
-    private suspend fun loginHandoff(url:String):JsonObject {
+    private suspend fun loginHandoff(url:String,challenge:Boolean=false):JsonObject {
         credentialScreen.value=true
-        showBrowser(url)
+        if(!challenge||browserNavigationWork==null)showBrowser(url)
         val shown=isPresented()
-        return buildJsonObject{put("loginRequired",true);put("dataOnly",true);put("phoneBrowserVisible",shown)}
+        return buildJsonObject{put("loginRequired",true);put("dataOnly",true);put("phoneBrowserVisible",shown)
+            if(challenge)put("ownerChallenge",true)}
     }
 
     private fun secureOrigin(url:String?):URI? {
@@ -1482,13 +1565,16 @@ class AppWebAgent private constructor(private val context:Context) {
         if(initial["loginRequired"]!=JsonPrimitive(true))return initial
         if(pendingPcLogin!=null)return initial
         confirmedPcLogin=null
-        val requiredOrigin=secureOrigin(requestedUrl)?:return initial
+        val challenge=initial["ownerChallenge"]==JsonPrimitive(true)
+        val requiredOrigin=(if(challenge)browserEntryOrigin else secureOrigin(requestedUrl))?:return initial
         val loginOrigin=secureOrigin(view().url)?:return initial
         if(allowPublicFallback&&(BrowserLoginRoutes.isPublicSearch(requestedUrl)||BrowserLoginRoutes.isPublicSearch(browserPublicSearchUrl))){
             presentation.value=null
             return fail("PUBLIC_SEARCH_LOGIN_WALL")
         }
         val naverHandoff=BrowserLoginRoutes.isNaverLoginFrom(requiredOrigin,view().url)
+        if(challenge && (browserNavigationWork==null||browserNavigationWork!=browserWorkBinding.value||
+            !BrowserLoginRoutes.allowsLiveChallenge(requiredOrigin,view().url)))return initial
         val completion=CompletableDeferred<Boolean>()
         loginCompletion=completion
         val id=++nextLoginId
@@ -1496,21 +1582,29 @@ class AppWebAgent private constructor(private val context:Context) {
         expiredLoginBinding=null
         var keepCard=false
         try {
-            val nativeForm=requiredOrigin==loginOrigin&&loginOrigin.host!="nid.naver.com"&&loginDom("capture",id,loginOrigin)
-            if((requiredOrigin==loginOrigin||naverHandoff) && (nativeForm || loginFormPresent()==true) && secureOrigin(view().url)==loginOrigin){
+            val revision=paymentDocumentRevision
+            val liveChallenge=challenge&&ownerAuthGate()=="challenge"
+            val nativeForm=!challenge&&requiredOrigin==loginOrigin&&loginOrigin.host!="nid.naver.com"&&loginDom("capture",id,loginOrigin)
+            if((requiredOrigin==loginOrigin||naverHandoff) && (liveChallenge || !challenge&&(nativeForm || loginFormPresent()==true)) &&
+                revision==paymentDocumentRevision && secureOrigin(view().url)==loginOrigin){
                 loginFolded.value=false
                 loginReturnOrigin=requiredOrigin.takeIf{naverHandoff}
                 observedNaverReturnPage=BrowserLoginRoutes.naverTaskPage(requestedUrl).takeIf{naverHandoff}
                 reopenedNaverTaskPage=null
                 cardOrigin=loginOrigin
-                capturedLoginUrl=view().url?.takeIf{secureOrigin(it)==loginOrigin}
+                capturedLoginUrl=if(liveChallenge)null else view().url?.takeIf{secureOrigin(it)==loginOrigin}
                 presentation.value=null
-                val card=LoginCard(id,loginOrigin.host,websiteOnly=naverHandoff||!nativeForm)
+                val card=LoginCard(id,loginOrigin.host,websiteOnly=naverHandoff||!nativeForm,
+                    work=browserWorkBinding.value)
                 websiteFormObservedId=id
                 websiteDisplayedId=id
-                loginCard.value=card
-                if(!nativeForm)switchToWebsiteLogin(id)
-                loginStatus.value="사이트에 로그인하면 작업을 이어갈 수 있어요."
+                if(liveChallenge){
+                    if(!showLiveChallenge(card,loginOrigin))return initial
+                }else{
+                    loginCard.value=card
+                    if(!nativeForm)switchToWebsiteLogin(id)
+                    loginStatus.value="사이트에 로그인하면 작업을 이어갈 수 있어요."
+                }
             }
             if(loginCard.value?.id!=id&&!RuntimeGate.foreground.get())return initial
             val ownerFinished=if(deferLogin && loginCard.value?.id==id)null
@@ -1534,6 +1628,9 @@ class AppWebAgent private constructor(private val context:Context) {
             val finalOrigin=secureOrigin(view().url)?:return initial
             if(!expected(finalOrigin)||navigation.value.error!=null||
                 navigation.value.loading){loginStatus.value=loginReadbackStatus();return initial}
+            if(challenge && (finalOrigin!=requiredOrigin || ownerAuthGate()!="clear" ||
+                evaluateLoginDom("ownerChallengeNotice",id,finalOrigin)!=JsonPrimitive(true) ||
+                evaluateLoginDom("ownerAuthenticationState",id,finalOrigin)?.contentOrNull!="signed_in"))return initial
             if((naverHandoff||directNaver)&&naverAuthenticationState(id,finalOrigin)!="signed_in"){
                 loginStatus.value=naverAccountMenuHint
                 return initial
@@ -1559,6 +1656,7 @@ class AppWebAgent private constructor(private val context:Context) {
         val destination=hallymSecureLoginRedirect(url,"GET","hallymedu.co.kr")?:url
         if(showOnPhone)showBrowser(destination)
         browserNavigationWork=work
+        browserEntryOrigin=secureOrigin(destination)
         browserPublicSearchUrl=destination.takeIf(BrowserLoginRoutes::isPublicSearch)
         beginNavigation(destination)
         settle()

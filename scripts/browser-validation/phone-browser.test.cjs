@@ -6,6 +6,81 @@ const { chromium, devices } = require('playwright');
 
 const source = readFileSync(path.join(__dirname, '../../public/app-web-agent.js'), 'utf8');
 
+test('phone task reaches a protected step and reads its result in the same browser after owner input', async () => {
+  const browser = await chromium.launch({headless:true});
+  const origin = 'https://workflow.example';
+  const auth = readFileSync(path.join(__dirname, '../../public/app-web-login.js'), 'utf8');
+  try {
+    const page = await browser.newPage(devices['Pixel 7']);
+    const visits = [];
+    await page.route(origin+'/**', async route => {
+      const request = route.request();
+      const name = new URL(request.url()).pathname;
+      visits.push([name,request.method()]);
+      const content = name === '/' ? '<a href="/verify?state=private-fixture">조회</a>'
+        : name === '/verify' ? '<p>보호된 테스트 화면</p><form method="post" action="/result"><label>인증번호<input name="code"></label><button>확인</button></form>'
+        : request.method() === 'POST' && request.postData() === 'code=fixture'
+          ? '<p role="status">본인 인증이 완료되었습니다.</p><a href="/logout">로그아웃</a><main>조회 결과</main>' : '<p>대기 중</p>';
+      await route.fulfill({contentType:'text/html; charset=utf-8',body:content});
+    });
+    const invoke = input => page.evaluate(`(${source})(${JSON.stringify({key:'owner-step',approvedSnapshot:null,...input})})`);
+    const state = () => page.evaluate(`(${auth})(${JSON.stringify({action:'ownerAuthenticationState',origin})})`);
+    const completeNotice = includeHidden => page.evaluate(`(${auth})(${JSON.stringify({action:'ownerChallengeNotice',origin,includeHidden})})`);
+    await page.goto(origin+'/');
+    const first = await invoke({action:'observe',snapshotId:'one'});
+    const item = first.elements.find(el => el.label === '조회');
+    assert.deepEqual(await invoke({action:'click',snapshotId:'one',ref:item.ref}),{performed:true});
+    await page.waitForURL(url=>url.pathname==='/verify');
+    const challenge = await invoke({action:'observe',snapshotId:'two'});
+    assert.deepEqual(challenge,{url:origin,loginRequired:true,ownerChallenge:true});
+    assert.deepEqual(await invoke({action:'ownerAuthGate'}),{gate:'challenge'});
+    assert.notEqual(await state(),'signed_in');
+    assert.equal(await completeNotice(true),false);
+    await page.getByLabel('인증번호').fill('fixture');
+    await Promise.all([page.waitForURL('**/result'),page.getByRole('button',{name:'확인'}).click()]);
+    assert.deepEqual(await invoke({action:'ownerAuthGate'}),{gate:'clear'});
+    assert.equal(await state(),'signed_in');
+    assert.equal(await completeNotice(false),true);
+    assert.match((await invoke({action:'observe',snapshotId:'three'})).text,/조회 결과/);
+    assert.deepEqual(visits,[['/','GET'],['/verify','GET'],['/result','POST']]);
+  } finally {await browser.close();}
+});
+
+test('QR and CAPTCHA challenges remain private and unrelated QR images do not trigger a handoff', async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await browser.newPage();
+    const origin = 'https://account.example';
+    const auth = readFileSync(path.join(__dirname, '../../public/app-web-login.js'), 'utf8');
+    await page.route(origin+'/**',route=>route.fulfill({contentType:'text/html',body:'<main></main>'}));
+    await page.goto(origin+'/');
+    const gate = () => page.evaluate(`(${source})({action:"ownerAuthGate"})`);
+    const state = () => page.evaluate(`(${auth})(${JSON.stringify({action:'ownerAuthenticationState',origin})})`);
+    for (const element of ['<canvas aria-label="QR 로그인"></canvas>', '<iframe title="reCAPTCHA"></iframe>',
+        '<p role="status">휴대폰에서 로그인 요청을 승인해 주세요.</p>']) {
+      await page.setContent('<p>보호된 인증 데이터</p>'+element);
+      const result = await page.evaluate(`(${source})({action:"observe",snapshotId:"private",key:"fixture"})`);
+      assert.deepEqual(result,{url:origin,loginRequired:true,ownerChallenge:true});
+      assert.deepEqual(await gate(),{gate:'challenge'});
+    }
+    await page.setContent('<canvas aria-label="메뉴 QR 코드"></canvas><a href="https://other.example/">로그아웃</a>');
+    assert.deepEqual(await gate(),{gate:'clear'});
+    assert.notEqual(await state(),'signed_in');
+    await page.setContent('<main>확인 중</main>');
+    assert.notEqual(await state(),'signed_in');
+    await page.setContent('<main><a href="/logout">로그아웃</a><section id="challenge"></section></main>');
+    await page.locator('#challenge').evaluate(el=>{el.attachShadow({mode:'open'}).innerHTML='<input aria-label="인증 코드"><span>private fixture</span>';});
+    assert.deepEqual(await gate(),{gate:'challenge'});
+    await page.locator('#challenge').evaluate(el=>el.remove());
+    assert.deepEqual(await gate(),{gate:'clear'});
+    assert.equal(await state(),'signed_in');
+    assert.equal(await page.evaluate(`(${auth})(${JSON.stringify({action:'ownerChallengeNotice',origin})})`),false);
+    await page.evaluate(()=>history.replaceState(null,'','/callback#access_token=fixture'));
+    assert.deepEqual(await gate(),{gate:'callback'});
+    assert.deepEqual(await page.evaluate(`(${source})({action:"observe",key:"private",snapshotId:"final"})`),{error:'PAGE_SECURITY_CHECK_INCOMPLETE'});
+  } finally {await browser.close();}
+});
+
 test('phone browser asset checks actionability and refreshes stale references in Chromium', async () => {
   const browser = await chromium.launch({ headless: true });
   try {

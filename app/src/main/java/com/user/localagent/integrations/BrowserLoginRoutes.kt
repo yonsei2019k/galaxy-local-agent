@@ -70,4 +70,9 @@ internal object BrowserLoginRoutes {
         return requested.host in naverServices && login.host == "nid.naver.com" &&
             login.path == "/nidlogin.login"
     }
+
+    fun allowsLiveChallenge(original: URI?, current: String?): Boolean {
+        if (original == null || com.user.localagent.compute.PcLoginSite.origin(original.toString()) != original.toString()) return false
+        return com.user.localagent.compute.PcLoginSite.origin(current) == original.toString() || isNaverLoginFrom(original, current)
+    }
 }

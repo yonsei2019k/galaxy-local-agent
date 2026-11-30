@@ -42,10 +42,25 @@ function (request) {
     return false;
   };
 
+  const authKeys = new Set(['accesstoken','refreshtoken','idtoken','token','session','sessionid','code','authcode',
+    'authorizationcode','state','nonce','oauth','oauthtoken','oauthverifier','redirecturi','redirecturl','returnurl',
+    'callback','codechallenge','codeverifier','password','passwd','otp','authorization','credential','apikey',
+    'signature','sig','samlrequest','samlresponse','relaystate']);
+  const carriesAuthContext = raw => {
+    if (!raw || !/[?#]/.test(raw)) return false;
+    try {
+      const uri = new URL(raw);
+      const keys = [...uri.searchParams.keys()];
+      for (const part of uri.hash.slice(1).split(/[?&]/))
+        keys.push(decodeURIComponent(part.split('=',1)[0]));
+      return keys.some(key => authKeys.has(key.toLowerCase().replace(/[^a-z0-9]/g,'')));
+    } catch (_) { return true; }
+  };
   const protectedKind = (root = ownerDocument) => {
     const controls = root.querySelectorAll('input:not([type=hidden]),select,textarea');
     if (controls.length > maxScanned) return 'unreadable';
     let login = false;
+    let challenge = false;
     for (const field of controls) {
       if (!field.getClientRects().length) continue;
       const labelIds = (field.getAttribute('aria-labelledby') || '').trim().split(/\s+/).filter(Boolean).slice(0, 12);
@@ -55,14 +70,28 @@ function (request) {
       if (/(?:^|\s)cc-[a-z-]+(?:\s|$)/i.test(field.autocomplete || '') ||
           /card[\s_.-]*(?:number|no|num|expiry|expiration|cvc|cvv|pin)|(?:^|\W)(?:cvv|cvc|csc)(?:$|\W)|카드[\s_-]*(?:번호|비밀번호)|카드.+유효기간/i.test(name) ||
           containsPan(String(field.value || ''))) return 'payment';
-      if (field.type === 'password' ||
-          /(?:^|\s)(?:current-password|new-password|one-time-code)(?:\s|$)/i.test(field.autocomplete || '') ||
-          /\b(?:otp|mfa|2fa)[a-z0-9_-]*|(?:auth(?:entication)?|verification|one[ -]?time|security)[\s_.-]*code|인증[\s_.-]*(?:번호|코드)|보안[\s_.-]*코드|일회용[\s_.-]*(?:번호|코드)/i.test(name)) login = true;
+      if (field.type === 'password' || /(?:^|\s)(?:current-password|new-password)(?:\s|$)/i.test(field.autocomplete || '')) login = true;
+      if (/(?:^|\s)one-time-code(?:\s|$)/i.test(field.autocomplete || '') ||
+          /\b(?:otp|mfa|2fa)[a-z0-9_-]*|(?:auth(?:entication)?|verification|one[ -]?time|security)[\s_.-]*code|인증[\s_.-]*(?:번호|코드)|보안[\s_.-]*코드|일회용[\s_.-]*(?:번호|코드)/i.test(name)) challenge = true;
     }
     const url = root === ownerDocument ? location.href : root.URL || '';
     const text = root.body?.innerText || (root.host ? root.textContent : '') || '';
     if (containsPan(url) || containsPan(text)) return 'payment';
-    return login ? 'login' : null;
+    const markers = root.querySelectorAll('img[alt],img[aria-label],canvas[aria-label],svg[aria-label],iframe[title],[role=img][aria-label]');
+    if (markers.length > maxScanned) return 'unreadable';
+    for (const node of markers) {
+      const label = [node.getAttribute('alt'),node.getAttribute('aria-label'),node.getAttribute('title')].join(' ').slice(0,256);
+      if (node.getClientRects().length && getComputedStyle(node).visibility === 'visible' && !node.closest('[inert],[hidden],[aria-hidden=true]') &&
+          /(?:QR|큐알).{0,24}(?:로그인|인증|sign[ -]?in|verification)|(?:로그인|인증|sign[ -]?in|verification).{0,24}(?:QR|큐알)|\b(?:reCAPTCHA|hCaptcha)\b|자동\s*입력\s*(?:방지|확인)/i.test(label)) challenge = true;
+    }
+    const notices = root.querySelectorAll('[role=status],[role=alert],dialog[open],[role=dialog]');
+    if (notices.length > maxScanned) return 'unreadable';
+    for (const node of notices) {
+      if (node.getClientRects().length && getComputedStyle(node).visibility === 'visible' && !node.closest('[inert],[hidden],[aria-hidden=true]') &&
+          /(?:휴대폰|기기)에서\s*(?:로그인\s*|인증\s*)?요청을\s*승인해\s*주세요|approve\s+(?:the\s+)?(?:sign[ -]?in|verification)\s+request\s+on\s+your\s+(?:phone|device)/i.test((node.innerText || '').slice(0,512))) challenge = true;
+    }
+    if (challenge) return 'challenge';
+    return login ? 'login' : carriesAuthContext(url) ? 'callback' : null;
   };
 
   // Check that a human pointer would reach this control in the current viewport.
@@ -101,10 +130,12 @@ function (request) {
           item.ruleHref = node.href;
       } catch (_) { /* No eligible link. */ }
     }
+    if (item.ruleHref && carriesAuthContext(item.ruleHref)) delete item.ruleHref;
     if (form && node.type === 'submit' && ['INPUT','BUTTON'].includes(node.tagName) &&
         (node.getAttribute('formmethod') || form.method || '').toLowerCase() === 'post' &&
         (!node.getAttribute('formtarget') && (!form.target || form.target === '_self'))) {
       item.assessmentForm = (node.getAttribute('formaction') ? node.formAction : form.action).slice(0,2049);
+      if (carriesAuthContext(item.assessmentForm)) delete item.assessmentForm;
     }
     const row = node.closest('tr,[role=row],li');
     const nearby = (row?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 144);
@@ -161,29 +192,36 @@ function (request) {
   const sameControl = (a, b) => a.node === b.node && a.form === b.form && a.binding === b.binding &&
     a.options.length === b.options.length && a.options.every((node, i) => node === b.options[i]);
 
-  const safeForExport = () => {
+  const protectedTree = (requireAllFrames = false) => {
     const roots = [ownerDocument];
     let inspected = 0;
+    let found = null;
     for (const root of roots) {
-      if (protectedKind(root) !== null) return false;
+      const kind = protectedKind(root);
+      if (kind === 'payment' || kind === 'unreadable') return kind;
+      if (kind === 'challenge' || kind === 'login' && found !== 'challenge' || !found) found = kind;
       const elements = root.querySelectorAll('*');
       inspected += elements.length;
-      if (inspected > 4 * maxScanned) return false;
+      if (inspected > 4 * maxScanned) return 'unreadable';
       for (const element of elements) {
         if (element.shadowRoot) roots.push(element.shadowRoot);
       }
       for (const frame of root.querySelectorAll('iframe,frame')) {
         const child = frame.contentDocument;
-        if (!child?.defaultView || child.readyState !== 'complete') return false;
+        if (!child?.defaultView || child.readyState !== 'complete') {
+          if (requireAllFrames) return 'unreadable';
+          continue;
+        }
         roots.push(child);
       }
-      if (roots.length > 32) return false;
+      if (roots.length > 32) return 'unreadable';
     }
-    return true;
+    return found;
   };
+  const safeForExport = () => protectedTree(true) === null;
 
   if (request.action === 'printSnapshot') {
-    if (!ownerDocument.body || ownerDocument.readyState !== 'complete' || protectedKind() !== null)
+    if (!ownerDocument.body || ownerDocument.readyState !== 'complete' || protectedTree() !== null)
       return fail('PAGE_SECURITY_CHECK_INCOMPLETE');
 
     // Build an independent text document. A closed component has no reachable text nodes
@@ -252,6 +290,10 @@ function (request) {
     return {text};
   }
   if (request.action === 'securityCheck') return {safe: safeForExport()};
+  if (request.action === 'ownerAuthGate') {
+    if (ownerDocument.readyState !== 'complete' || !ownerDocument.body) return {gate: 'unreadable'};
+    return {gate: protectedTree() || 'clear'};
+  }
   if (!Object.prototype.hasOwnProperty.call(ownerDocument, request.key)) {
     if (request.action !== 'observe') return fail('SNAPSHOT_STALE');
     let observed;
@@ -303,13 +345,16 @@ function (request) {
         rate: Number.isFinite(player.playbackRate) ? player.playbackRate : null};
     };
     const dispatch = input => {
-      const protectedPage = protectedKind();
+      const checkingExport = ['checkPdfLink','startBlobPdf','readBlobPdf'].includes(input.action);
+      const protectedPage = protectedTree(checkingExport);
       if (protectedPage) {
         observed = null;
         blobPdf = null;
+        if (checkingExport) return fail('PAGE_SECURITY_CHECK_INCOMPLETE');
         if (protectedPage === 'payment') return {paymentProtected: true};
-        if (protectedPage === 'login') return ['observe','observeBoundMedia','pauseBoundMedia'].includes(input.action)
-          ? {url: location.href, loginRequired: true} : fail('SNAPSHOT_STALE');
+        if (protectedPage === 'login' || protectedPage === 'challenge') return ['observe','observeBoundMedia','pauseBoundMedia'].includes(input.action)
+          ? (protectedPage === 'challenge' ? {url: location.origin, loginRequired: true, ownerChallenge: true}
+            : {url: carriesAuthContext(location.href) ? location.origin : location.href, loginRequired: true}) : fail('SNAPSHOT_STALE');
         return fail('PAGE_SECURITY_CHECK_INCOMPLETE');
       }
       if (input.action === 'observe') {
@@ -326,10 +371,6 @@ function (request) {
       }
       const expected = observed;
       if (!expected || expected.id !== input.snapshotId) return fail('SNAPSHOT_STALE');
-      if (['checkPdfLink', 'startBlobPdf', 'readBlobPdf'].includes(input.action) && !safeForExport()) {
-        blobPdf = null;
-        return fail('PAGE_SECURITY_CHECK_INCOMPLETE');
-      }
       if (!['checkPdfLink', 'startBlobPdf', 'readBlobPdf', 'clearBlobPdf'].includes(input.action)) {
         observed = null;
         blobPdf = null;
