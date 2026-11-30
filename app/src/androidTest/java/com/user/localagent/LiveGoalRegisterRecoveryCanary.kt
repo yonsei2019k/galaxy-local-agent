@@ -14,6 +14,7 @@ import com.user.localagent.engine.RustExecutionJournal
 import com.user.localagent.externalagent.ExternalAgentSettings
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -95,41 +96,69 @@ class LiveGoalRegisterRecoveryCanary {
                 var lastProgress=""
                 withTimeout(420_000) {
                     while(true) {
-                        val runs=chat.runsForThread(room.id)
-                        val children=runs.filter {it.id!=parent.id}.map {it to QueuedChatRequest.fromJson(it.contextJson)}
-                        val direct=children.filter {(_,child)->child.goalSegment?.parentRunId==parent.id}
-                        check(direct.size<=1) { "More than one direct successor for one offline checkpoint" }
-                        val reads=children.sumOf {(_,child)->child.previousSteps.drop(child.goalReadbackSeedCount).count {it.tool=="read_project_file"}}
-                        check(reads<=1) { "Fixture was read more than once" }
-                        for((row,child) in direct) {
-                            check(child.goal?.id==goal.id && child.goalSegment?.rootRunId==parent.id &&
-                                child.projectId==project.id && child.threadId==room.id && child.branchId==room.activeBranchId)
-                            check(child.capturedPcRevision==pcRevision && child.externalAgentRevision==authority.revision)
-                            check(child.previousSteps.all {it.tool in allowed})
-                            val exactRead=child.previousSteps.drop(child.goalReadbackSeedCount).singleOrNull {step->step.tool=="read_project_file" &&
-                                step.arguments["path"]==JsonPrimitive(file) && step.evidence.state==VerificationState.VERIFIED}
-                            val observation=child.goalWorkObservations.any {item->item.jsonObject.let {observed->
-                                observed["sourceRunId"]==JsonPrimitive(row.id) && observed["tool"]==JsonPrimitive("read_project_file") &&
+                        val (liveGoal,rows)=coordinator.goalMutation.withLock {
+                            checkNotNull(coordinator.goals.loadGuarded(access)) to chat.runsForThread(room.id).associateBy {it.id}
+                        }
+                        val chain=liveGoal.linkedRunIds
+                        check(liveGoal.id==goal.id && chain.firstOrNull()==parent.id && chain.toSet()==rows.keys)
+                        var readSource:String?=null
+                        var completedRun:String?=null
+                        for((index,id) in chain.drop(1).withIndex()) {
+                            val row=rows.getValue(id)
+                            val child=requireGoalRunBinding(liveGoal,row)
+                            requireSameGoalAuthority(request,child)
+                            requireGoalSegmentScope(child,access)
+                            val part=checkNotNull(child.goalSegment)
+                            val prior=rows.getValue(chain[index])
+                            check(part.rootRunId==parent.id && part.parentRunId==prior.id &&
+                                part.parentCheckpointDigest==goalDigest(prior.contextJson) && part.segmentIndex==index+2) {
+                                "Duplicate or disconnected successor in fixture goal"
+                            }
+                            val fresh=child.previousSteps.drop(child.goalReadbackSeedCount)
+                            for(step in fresh) {
+                                check(step.tool in allowed && step.arguments["path"]==JsonPrimitive(file))
+                                if(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied) {
+                                    check(readSource==null) { "Fixture was read more than once" }
+                                    readSource=id
+                                } else check(step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied) {
+                                    "Uncertain read attempt in fixture goal"
+                                }
+                            }
+                            val stored=readSource!=null && child.goalWorkObservations.any {item->item.jsonObject.let {observed->
+                                observed["sourceRunId"]==JsonPrimitive(readSource) && observed["tool"]==JsonPrimitive("read_project_file") &&
                                     observed.getValue("excerpt").jsonPrimitive.content.contains(secret)
                             }}
-                            val phoneReply=chat.assistantForRun(row.id)?.text.orEmpty()
-                            val code=row.errorCode.orEmpty().takeIf { it.matches(Regex("[A-Za-z0-9_]{1,80}")) }.orEmpty()
-                            val progress="successor_"+row.status+"_code_"+code+"_read_"+(exactRead!=null)+"_stored_"+observation+"_answered_"+(secret in phoneReply)
-                            if(progress!=lastProgress) {
-                                status(progress)
-                                lastProgress=progress
+                            val answered=secret in chat.assistantForRun(id)?.text.orEmpty()
+                            if(id==chain.last()) {
+                                val code=row.errorCode.orEmpty().takeIf {it.matches(Regex("[A-Za-z0-9_]{1,80}"))}.orEmpty()
+                                val progress="segment_"+part.segmentIndex+"_"+row.status+"_code_"+code+"_read_"+(readSource!=null)+"_stored_"+stored+"_answered_"+answered
+                                if(progress!=lastProgress) { status(progress); lastProgress=progress }
                             }
-                            if(exactRead!=null && observation && secret in phoneReply && row.status=="completed") {
+                            if(stored && answered && row.status=="completed") {
                                 val receipt=checkNotNull(Json.parseToJsonElement(row.contextJson).jsonObject["externalAgentReceipt"]?.jsonObject)
-                                check(receipt["sessionClosed"]==JsonPrimitive(true) && receipt["actualPhoneCalls"]==JsonPrimitive(1))
-                                val state=jobs().single().state
-                                if(!state.isFinished) continue
+                                check(receipt["sessionClosed"]==JsonPrimitive(true) && receipt["actualPhoneCalls"]==JsonPrimitive(fresh.size))
+                                completedRun=id
+                            }
+                        }
+                        if(completedRun!=null) {
+                            val state=jobs().single().state
+                            if(state.isFinished) {
                                 check(state==WorkInfo.State.SUCCEEDED)
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
                             }
-                            if(row.status in setOf("failed","interrupted","cancelled"))
-                                error("Successor ended before the verified read: "+row.errorCode.orEmpty().take(80))
+                        } else {
+                            val tip=rows.getValue(chain.last())
+                            check(liveGoal.status in setOf(GoalStatus.ACTIVE,GoalStatus.WAITING)) {
+                                "Fixture goal ended without the verified answer: "+liveGoal.status.name
+                            }
+                            if(liveGoal.status==GoalStatus.ACTIVE && tip.status in setOf("failed","interrupted","cancelled","paused")) {
+                                val decision=goalRestartDecision(tip,liveGoal,access.scopeKey,System.currentTimeMillis(),
+                                    goalRunEffectsUnresolved(tip,access.scopeKey),useNativeBudget=true)
+                                check(decision is GoalSegmentDecision.Continue) {
+                                    "Fixture goal cannot resume: "+tip.status+" "+(decision as? GoalSegmentDecision.Pause)?.reason?.name
+                                }
+                            }
                         }
                         delay(250)
                     }
