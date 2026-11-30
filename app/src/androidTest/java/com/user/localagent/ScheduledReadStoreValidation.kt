@@ -12,6 +12,9 @@ import com.user.localagent.core.StepEvidence
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ToolResult
 import com.user.localagent.core.VerificationState
+import com.user.localagent.inference.GenerationEvidence
+import com.user.localagent.inference.GenerationStopReason
+import com.user.localagent.inference.GenerationSummary
 import com.user.localagent.inference.InferenceOptions
 import com.user.localagent.data.ChatStore
 import com.user.localagent.data.LocalDatabase
@@ -213,6 +216,10 @@ class ScheduledReadStoreValidation {
             assertEquals(tool,pending.previousSteps.single().tool)
             assertEquals("First part.",chat.fullMessageText(output.id))
             chat.startRun(id)
+            val secondRecovery=checkNotNull(chat.recoverOrphanedRun(checkNotNull(chat.run(id))))
+            assertEquals("queued",secondRecovery.status)
+            assertFalse(QueuedChatRequest.fromJson(secondRecovery.contextJson).allowTools)
+            chat.startRun(id)
             assertTrue(runCatching {chat.appendChunk(id,output.id,first.id,1,"stale bytes")}.isFailure)
             val second=chat.beginSegment(id,output.id,2)
             chat.appendChunk(id,output.id,second.id,0," Second part.")
@@ -221,6 +228,57 @@ class ScheduledReadStoreValidation {
             chat.recoverInterruptedRuns()
             assertEquals("scheduled_scope_changed",chat.run(id)?.errorCode)
             assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+        }
+    }
+
+    @Test fun sealedWriterOnlyContinuesWithBoundOutputLimitEvidence() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            data class Case(val reason:GenerationStopReason?,val cap:Boolean?=null,val resume:Boolean=false,
+                val nextPart:Int=2,val segmentStatus:String="completed")
+            val cases=listOf(
+                Case(GenerationStopReason.EOG),Case(GenerationStopReason.EOG,true),
+                Case(GenerationStopReason.SDK_DONE_UNKNOWN),Case(GenerationStopReason.SDK_DONE_UNKNOWN,false),
+                Case(GenerationStopReason.CANCELLED),Case(GenerationStopReason.CONTEXT_REJECTED),
+                Case(GenerationStopReason.RESOURCE_LIMIT,true),Case(GenerationStopReason.ENGINE_ERROR),
+                Case(null), // process died after sealing the segment, before checkpointing its finish reason
+                Case(null,segmentStatus="interrupted"), // manual/resource pause predates orphan recovery
+                Case(GenerationStopReason.MAX_OUTPUT,nextPart=3),
+                Case(GenerationStopReason.MAX_OUTPUT,resume=true),
+                Case(GenerationStopReason.SDK_DONE_UNKNOWN,true,resume=true),
+            )
+            val room=chat.createThread(title="Scheduled finish boundaries")
+            val owner=chat.startRun(chat.createRun(room.id,room.activeBranchId).id)
+            val baseDue=System.currentTimeMillis()+60_000
+            val tool=ScheduledReadPolicy.CLOCK_TOOL
+            for((index,case) in cases.withIndex()) {
+                val due=baseDue+index
+                val prompt="Explain fixture $index"
+                val id=chat.scheduleRead(owner.id,"Fixture",prompt,due,tool).id
+                val request=QueuedChatRequest.fromJson(checkNotNull(chat.promoteScheduledRead(id,due)).contextJson)
+                chat.startRun(id)
+                val proof=HarnessStep(tool,buildJsonObject {},StepEvidence(tool,VerificationState.VERIFIED,"fixture"))
+                chat.updateRunContext(id,request.copy(previousSteps=listOf(proof)).toJson())
+                val output=chat.beginAssistant(id)
+                val segment=chat.beginSegment(id,output.id,1)
+                val cursor=ContinuationSnapshot(output.id,"gemma-e2b",prompt,"",emptyList(),InferenceOptions(),case.nextPart)
+                chat.checkpointScheduledAnswer(id,checkNotNull(writerCheckpoint(request,cursor,null)))
+                chat.appendChunk(id,output.id,segment.id,0,"Saved output.")
+                chat.finishSegment(segment.id,case.segmentStatus)
+                case.reason?.let {reason->
+                    val finish=GenerationSummary("fixture",reason,GenerationEvidence.HOST,case.cap,512)
+                    chat.checkpointScheduledAnswer(id,checkNotNull(writerCheckpoint(request,cursor,finish)))
+                }
+                val restored=checkNotNull(chat.recoverOrphanedRun(checkNotNull(chat.run(id))))
+                assertEquals(case.toString(),if(case.resume)"queued" else "interrupted",restored.status)
+                assertEquals(case.toString(),case.resume,chat.queuedRuns().any {it.id==id})
+                assertEquals(case.toString(),"Saved output.",chat.fullMessageText(output.id))
+                assertEquals(segment.id,chat.segmentsForMessage(output.id).single().id)
+                if(case.resume) {
+                    assertFalse(QueuedChatRequest.fromJson(restored.contextJson).allowTools)
+                    val started=chat.startRun(id)
+                    assertEquals("queued",chat.recoverOrphanedRun(started)?.status)
+                }else assertEquals("scheduled_output_unconfirmed",restored.errorCode)
+            }
         }
     }
 

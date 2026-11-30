@@ -10,6 +10,7 @@ import com.user.localagent.core.ScheduledReadCancellation
 import com.user.localagent.core.ScheduledReadPolicy
 import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadScope
+import com.user.localagent.inference.GenerationStopReason
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -749,14 +750,32 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         if(com.user.localagent.ScheduledClockObservation.restore(request,context)!=null)
             return row.copy(status="queued",errorCode=null,updatedAt=now(),startedAt=null,finishedAt=null).also {dao.run(it)}
         val snapshot=request.continuation
-        val retry=when {
-            verified && snapshot?.messageId==output.id -> request.copy(allowTools=false)
-            fullMessageText(output.id).isEmpty() && request.allowTools -> request.copy(
-                previousSteps=emptyList(),continuation=null)
+        val segment=dao.segmentsForMessage(output.id).lastOrNull()
+        val retryContext=when {
+            verified && snapshot?.messageId==output.id && segment!=null && segment.runId==row.id &&
+                snapshot.nextPart==segment.partNumber+1 && scheduledWriterCanResume(segment,context) -> buildJsonObject {
+                    Json.parseToJsonElement(request.copy(allowTools=false).toJson()).jsonObject.forEach {(key,value)->put(key,value)}
+                    context["lastFinish"]?.let {put("lastFinish",it)}
+                    // The next process may itself stop before the writer opens another part.
+                    put("scheduledResumeSegment",segment.id)
+                }.toString()
+            snapshot==null && segment==null && "lastFinish" !in context && fullMessageText(output.id).isEmpty() &&
+                request.allowTools -> request.copy(previousSteps=emptyList(),continuation=null).toJson()
             else -> return stopped("scheduled_output_unconfirmed").also {dao.run(it)}
         }
-        return row.copy(status="queued",contextJson=retry.toJson(),startedAt=null,finishedAt=null,
+        return row.copy(status="queued",contextJson=retryContext,startedAt=null,finishedAt=null,
             errorCode=null,updatedAt=now()).also {dao.run(it)}
+    }
+
+    private fun scheduledWriterCanResume(segment:GenerationSegmentRecord,context:JsonObject):Boolean {
+        val finish=context["lastFinish"] ?: return segment.status=="running" ||
+            (segment.status=="interrupted" && context["scheduledResumeSegment"]==JsonPrimitive(segment.id))
+        if(segment.status!="completed" || finish !is JsonObject)return false
+        return when(finish["reason"]) {
+            JsonPrimitive(GenerationStopReason.MAX_OUTPUT.name) -> true
+            JsonPrimitive(GenerationStopReason.SDK_DONE_UNKNOWN.name) -> finish["capReached"]==JsonPrimitive(true)
+            else -> false
+        }
     }
 
     /** The writer was constructed before planning; keep the actual read evidence with its text cursor. */
@@ -1109,9 +1128,11 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         true
     }
     private suspend fun recoverInterruptedRun(r:ChatRunRecord):ChatRunRecord {
+        // Classify the writer's last part before changing running parts to interrupted in this transaction.
+        val restored=if(ScheduledReadPolicy.isId(r.id) && r.status=="running" &&
+            (r.errorCode==null||r.errorCode==ScheduledReadPolicy.WORKER_STOPPED))recoverScheduledRead(r) else null
         dao.allMessages(r.threadId).filter {it.runId==r.id}.forEach {m->checkpointMessage(r.id,m.id);dao.segmentsForMessage(m.id).filter {it.status=="running"}.forEach {finishSegment(it.id,"interrupted")}}
-        if(ScheduledReadPolicy.isId(r.id) && r.status=="running" &&
-            (r.errorCode==null||r.errorCode==ScheduledReadPolicy.WORKER_STOPPED))return recoverScheduledRead(r)
+        if(restored!=null)return restored
         val stoppedByOwner=ScheduledReadPolicy.isId(r.id)&&r.errorCode==ScheduledReadPolicy.STOP_REQUESTED ||
             r.errorCode==com.user.localagent.GOAL_STOP_REQUESTED
         val stoppedAuth=r.errorCode==com.user.localagent.BrowserAuthContinuation.OWNER_CANCELLED
