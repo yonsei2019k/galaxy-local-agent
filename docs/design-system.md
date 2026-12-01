@@ -1,6 +1,16 @@
 # ZipHap.Agent design system
 
-## Design language 2.0 (2026-11-25)
+## Shared application surfaces (2026-12-01)
+
+The main chat, settings, archive, discovery and connected-service pages use the same warm pearl canvas (`bg`), white groups (`surface`) and quiet inset controls (`surface-sunken`). Main text uses `text`, supporting text uses `text-sub`, and keyboard focus and the selected navigation destination use cobalt. The bottom bar has four equal destinations. Use the existing role colors for statuses and approvals.
+
+Use a single group for related actions. A hairline can separate its rows. Keep the screen title and back action on one row where space allows. The character is largest in the welcome and appearance views. Small instances beside results and status labels let the work itself take priority.
+
+The hood, face and reflected light are distinct vector layers. Subtle perspective and relative motion convey the turn. The web illustration follows the visible situation and the system motion preference. The Android portrait atlas, launcher artwork and short launch intro are rendered from the same character source.
+
+Edit `design/tokens.json` and run `python scripts/gen-design-tokens.py` to update CSS, Compose and Android resource colors. The generator's `--check` option detects drift.
+
+## Earlier design language (2026-11-25)
 
 Surfaces replace lines. The language is a pale grey page with white rounded cards, grouped by spacing rather than borders. All values come from `design/tokens.json` (CSS names shown; Compose names are the PascalCase equivalents in `ZipHapTokens`). Components adopt them in D3 (web) and D6 (Compose); until then the older component rules still apply.
 

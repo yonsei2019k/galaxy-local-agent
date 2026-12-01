@@ -21,8 +21,8 @@ const markup = renderToStaticMarkup(<div id="stage">
 writeFileSync(out, `<!doctype html><meta charset="utf-8"><style>
 @font-face{font-family:'SUIT Variable';src:url('${font}') format('woff2-variations'),url('${font}') format('woff2');font-weight:100 900}
 ${css('tokens.css')}${css('character/character.css')}
-html,body{margin:0;width:960px;height:540px;overflow:hidden;background:var(--color-bg,#F3F4F8)}
-#stage{position:relative;width:960px;height:540px;background:#F3F4F8}
+html,body{margin:0;width:960px;height:540px;overflow:hidden;background:var(--color-bg)}
+#stage{position:relative;width:960px;height:540px;background:var(--color-bg)}
 #figure{position:absolute;left:277px;top:17px;width:${SIZE}px;height:${SIZE}px;transform-origin:50% 93%}
 #wordmark{position:absolute;left:0;right:0;top:424px;text-align:center;font:800 54px/1 'SUIT Variable','SUIT',system-ui,sans-serif;letter-spacing:-0.035em;color:#141318}
 svg{display:block;overflow:visible}

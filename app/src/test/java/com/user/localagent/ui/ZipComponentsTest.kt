@@ -16,7 +16,7 @@ class ZipComponentsTest {
     fun contrastMathMatchesWcagReferencePoints() {
         assertEquals(21.0, zipContrastRatio(Color.Black, Color.White), 0.01)
         assertEquals(1.0, zipContrastRatio(ZipHapTokens.Bg, ZipHapTokens.Bg), 0.0001)
-        assertEquals(6.13, zipContrastRatio(ZipHapTokens.TextSub, ZipHapTokens.Surface), 0.01)
+        assertEquals(6.13, zipContrastRatio(Color(0xFF5B6178), Color.White), 0.01)
         assertEquals(zipContrastRatio(ZipHapTokens.Cobalt, Color.White), zipContrastRatio(Color.White, ZipHapTokens.Cobalt), 0.0)
     }
 
@@ -84,8 +84,10 @@ class ZipComponentsTest {
     }
 
     @Test
-    fun legacyColorNamesMapOntoTheTwoPointZeroPalette() {
-        assertEquals(ZipHapTokens.Surface, ZipHapColors.Background)
+    fun legacyColorNamesUseTheSharedPageAndPanelPalette() {
+        assertEquals(ZipHapTokens.Bg, ZipHapColors.Background)
+        assertNotEquals(ZipHapColors.Background, ZipHapColors.Surface)
+        assertEquals(ZipHapTokens.Surface, ZipHapColors.Surface)
         assertEquals(ZipHapTokens.Divider, ZipHapColors.OutlineSoft)
         assertEquals(ZipHapTokens.SurfaceSunken, ZipHapColors.SurfaceSoft)
         assertEquals(ZipHapTokens.TextSub, ZipHapColors.TextSecondary)
@@ -103,9 +105,9 @@ class ZipComponentsTest {
     fun statusChipTonesAreReadableAndVisibleOnCardsAndPages() {
         ZipStatusTone.entries.forEach { tone ->
             assertContrast(4.5, tone.content, tone.background, "status ${tone.name}")
-            // A chip must not melt into the grey section card or the white page.
-            assertNotEquals("status ${tone.name} on card", ZipHapColors.SurfaceSunken, tone.background)
-            assertNotEquals("status ${tone.name} on page", ZipHapColors.Surface, tone.background)
+            // Status remains distinguishable on both panel and canvas.
+            assertNotEquals("status ${tone.name} on card", ZipHapColors.Surface, tone.background)
+            assertNotEquals("status ${tone.name} on page", ZipHapColors.Background, tone.background)
         }
         assertEquals(ZipHapTokens.MintSoft, ZipStatusTone.Positive.background)
         assertEquals(ZipHapTokens.SunSoft, ZipStatusTone.Attention.background)
@@ -119,8 +121,8 @@ class ZipComponentsTest {
         assertTrue(ZipPillStyle.TouchTarget >= ZipPillStyle.VisualHeight)
         assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnPage, "pill label on the page pill")
         assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnCard, "pill label on the card pill")
-        assertNotEquals(ZipHapColors.SurfaceSunken, ZipPillStyle.OnCard)
-        assertNotEquals(ZipHapColors.Surface, ZipPillStyle.OnPage)
+        assertNotEquals(ZipHapColors.Surface, ZipPillStyle.OnCard)
+        assertNotEquals(ZipHapColors.Background, ZipPillStyle.OnPage)
     }
 
     @Test

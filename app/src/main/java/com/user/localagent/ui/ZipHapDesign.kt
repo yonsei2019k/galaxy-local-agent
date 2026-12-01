@@ -41,32 +41,24 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.user.localagent.runtime.R
 
-/**
- * "Sunlit Porcelain" 2.0 (design language 2.0, 2026-11-25): a pale grey page with white rounded cards grouped by
- * spacing, no dark lines (owner direction 2026-11-19: no black UI). Values come from the generated [ZipHapTokens].
- * Text-safe shades are used for text (WCAG AA >= 4.5:1 on white); the soft tints are backgrounds only.
- * Cobalt = the one primary action, Coral = needs the owner, Mint = done/connected, Sun = waiting, Lilac = creative/collab.
- *
- * Member names stay source-compatible for existing screens; the legacy names map onto the 2.0 values.
- */
+/** Shared light palette. Legacy names remain aliases for feature screens using the earlier theme. */
 object ZipHapColors {
-    val Background = ZipHapTokens.Surface            // white page, gray content cards
+    val Background = ZipHapTokens.Bg                 // pearl canvas beneath white panels
     val Surface = ZipHapTokens.Surface               // cards, sheets, dialogs
-    val Elevated = Color(0xFFEEF2FF)                 // cobalt-tinted container (user bubble, selected rows)
+    val Elevated = ZipHapTokens.SurfaceSunken        // quiet inset surface for messages and controls
     val SurfaceSoft = ZipHapTokens.SurfaceSunken     // filled inputs, secondary buttons, tags
     val TextPrimary = ZipHapTokens.Text
-    val TextSecondary = ZipHapTokens.TextSub         // 6.13:1 white, 5.58:1 page, 5.52:1 sunken
-    /** Input/focus outlines where one is unavoidable: 3.33:1 white, 3.03:1 page, 3.00:1 sunken (>= 3:1). */
-    val Outline = Color(0xFF868CA4)
-    /** Legacy "card border and divider" name; now the faint inset hairline #EEF0F4. */
+    val TextSecondary = ZipHapTokens.TextSub
+    /** Visible input and switch outlines on both panel and inset backgrounds. */
+    val Outline = Color(0xFF767981)
+    /** Shared panel hairline. */
     val OutlineSoft = ZipHapTokens.Divider
 
     // 2.0 additions.
     val SurfaceSunken = ZipHapTokens.SurfaceSunken
     val Divider = ZipHapTokens.Divider
-    /** Disabled text, placeholders and decorative glyphs (4.61:1 on sunken since the D1 text-faint change). */
+    /** Disabled text, placeholders and decorative glyphs. */
     val TextFaint = ZipHapTokens.TextFaint
-    /** Placeholder text: token text-faint #676D85, 4.61:1 on sunken #F1F3F7 and 5.1:1 on white (AA). */
     val Placeholder = ZipHapTokens.TextFaint
 
     val Cobalt = ZipHapTokens.Cobalt
@@ -122,10 +114,10 @@ private val ZipHapScheme = lightColorScheme(
     onSurfaceVariant = ZipHapColors.TextSecondary,
     surfaceTint = ZipHapColors.Ink,
     surfaceBright = Color.White,
-    surfaceDim = Color(0xFFE6E8EF),
+    surfaceDim = ZipHapTokens.SoftStrong,
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color.White,
-    surfaceContainer = ZipHapColors.SurfaceSunken,
+    surfaceContainer = ZipHapColors.Surface,
     surfaceContainerHigh = Color.White,
     surfaceContainerHighest = ZipHapColors.SurfaceSunken,
     inverseSurface = ZipHapColors.TextPrimary,
@@ -240,7 +232,7 @@ fun ZipHapHeader(
         }
     }
 }
-/** Shared gray surface for settings, saved items and other grouped content. */
+/** Shared panel for settings, saved items and other grouped content. */
 @Composable
 fun ZipHapCard(
     modifier: Modifier = Modifier,
@@ -249,7 +241,8 @@ fun ZipHapCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
-        color = ZipHapColors.SurfaceSunken,
+        border = androidx.compose.foundation.BorderStroke(1.dp, ZipHapColors.Divider),
+        color = ZipHapColors.Surface,
         contentColor = ZipHapColors.TextPrimary,
     ) {
         Column(Modifier.padding(16.dp)) { content() }

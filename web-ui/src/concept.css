@@ -1,43 +1,36 @@
-/* Concept match (2026-11-28, .local/sdd/2026-11-28-concept-match/spec.md): the phone chat screen takes the approved
-   concept's structure. White page; cards, chips and the composer are the lightest grey (--color-soft); no lines,
-   no card shadows. Applies to the single-conversation phone screen (.workspace--single); the office/desktop layout
-   keeps styles.css. Loaded after styles.css and motion.css so these rules win at equal specificity. */
-
-.workspace--single {
-  --canvas: var(--color-surface);
-  background: var(--color-surface);
-}
-.workspace--single .main-column { background: var(--color-surface); }
+/* Phone presentation of the shared platform. Use the same canvas, cards and actions as the native pages. */
 
 /* S1. Header: ☰ circle · small 집순이 over its name · round buttons. White, no edge. -------------------------- */
 .topbar--center {
+  --header-side: var(--touch-min);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: var(--header-side) minmax(0, 1fr) var(--header-side);
   align-items: center;
   gap: 8px;
-  min-height: calc(76px + env(safe-area-inset-top));
+  min-height: calc(68px + env(safe-area-inset-top));
   padding: env(safe-area-inset-top) max(16px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
-  background: var(--color-surface);
-  box-shadow: none;
+  background: var(--canvas);
 }
+/* Mirror the real action group on both sides so the room name stays on the centerline. */
+.topbar--center:has(.header-work--round) { --header-side: calc(2 * var(--touch-min) + var(--space-2)); }
 .topbar--center .topbar-context { display: contents; }
 .topbar--center .menu-button { grid-column: 1; justify-self: start; }
-.topbar--center .topbar-who { grid-column: 2; display: flex; flex-direction: column; align-items: center; min-width: 0; max-width: min(52vw, 240px); }
-.topbar--center .topbar-actions { grid-column: 3; justify-self: end; gap: 8px; }
-/* Round grey 40px buttons; each keeps a 44px hit area through its pseudo-element. */
+.topbar--center .topbar-who { grid-column: 2; display: flex; flex-direction: column; align-items: center; justify-self: center; min-width: 0; max-width: 100%; }
+.topbar--center .topbar-actions { grid-column: 3; justify-self: end; gap: var(--space-2); }
+/* Keep all header controls inside their own touch target. */
 .topbar--center .menu-button, .topbar--center .topbar-round, .header-work--round {
   position: relative;
   display: inline-grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: var(--touch-min);
+  height: var(--touch-min);
   padding: 0;
   border: 0;
   border-radius: var(--radius-pill);
-  background: var(--color-soft);
+  background: var(--color-surface);
   color: var(--color-ink);
 }
-.topbar--center .menu-button::after, .topbar--center .topbar-round::after, .header-work--round::after { content: ""; position: absolute; inset: -2px; }
+.header-work--round::after { content: none; }
 .topbar--center .menu-button svg, .topbar--center .topbar-round svg, .header-work--round svg { width: 20px; height: 20px; }
 .topbar--center .menu-button:not(:disabled):hover, .topbar--center .topbar-round:not(:disabled):hover,
 .header-work--round:hover { background: var(--color-soft-strong); color: var(--color-ink); }
@@ -47,7 +40,7 @@
   content: ""; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px;
   border-radius: 50%; background: var(--color-ink); box-shadow: 0 0 0 2px var(--color-soft);
 }
-.topbar--center .character-button { min-width: 44px; min-height: 40px; margin-bottom: -2px; }
+.topbar--center .character-button { min-width: var(--touch-min); min-height: var(--touch-min); }
 .topbar--center .character-button:hover { background: transparent; }
 /* A tiny pencil on the header 집순이 says it can be changed (owner request 2026-11-28). */
 /* A small white coin at the lower right, past the face, with a thin shadow so it reads on the white header. */
@@ -59,10 +52,10 @@
 }
 .character-edit-badge svg { width: 9px; height: 9px; }
 .welcome-character-change {
-  margin-top: 6px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px;
-  background: var(--color-soft); color: var(--color-text-sub); font-size: 13px; font-weight: var(--fw-bold);
+  min-height: 44px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-control);
+  background: transparent; color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-medium);
 }
-.welcome-character-change:hover { background: var(--color-soft-strong); }
+.welcome-character-change:hover { color: var(--color-cobalt-text); }
 .topbar--center .topbar-title {
   display: block;
   max-width: 100%;
@@ -78,10 +71,14 @@
   color: var(--color-ink);
 }
 
-/* S2. Empty conversation: a big 집순이, the question and a grey subline; suggestions sit right above the composer. */
+/* The mascot anchors the welcome view; examples form a single action list. */
 .workspace--single .conversation { padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right)); }
 .welcome-hero { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-.welcome-character { display: grid; place-items: center; }
+.welcome-character { position: relative; isolation: isolate; display: grid; place-items: center; }
+.welcome-character::before {
+  content: ""; position: absolute; z-index: -1; bottom: -4%; left: 20%; right: 20%; height: 12%;
+  border-radius: 50%; background: radial-gradient(ellipse, rgba(68, 55, 43, .17), transparent 72%);
+}
 .welcome-character .character { display: block; }
 .welcome--plain { justify-content: flex-start; padding: 0 0 16px; }
 /* Short phones: a smaller 집순이 and tighter hero so the suggestions keep clear space above the composer. */
@@ -89,22 +86,26 @@
   .welcome--plain .welcome-hero { gap: 6px; padding-block: 4px; }
   .welcome--plain .welcome-character .character { width: 92px; height: 92px; }
   .welcome--plain h1 { font-size: 20px; }
-  .welcome--plain .room-suggestions { gap: 6px; margin-top: 12px; }
+  .welcome--plain .room-suggestions { margin-top: var(--space-2); }
   .welcome--plain .suggestion-chip { min-height: 46px; padding-block: 10px; }
 }
 .welcome--plain .welcome-hero { flex: 1 1 auto; justify-content: center; padding-block: 12px; }
-.welcome h1 { font-size: 22px; font-weight: var(--fw-heavy); letter-spacing: -0.03em; color: var(--color-ink); }
+.welcome h1 { font-size: var(--fs-screen); font-weight: var(--fw-heavy); letter-spacing: -0.03em; color: var(--color-ink); }
 .welcome .welcome-hero p { margin: 0; color: var(--color-text-sub); font-size: 14px; }
 .welcome .welcome-hero h1 + p { margin-top: -4px; }
-.room-suggestions {
+.suggestion-list {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   justify-content: stretch;
-  gap: 8px;
-  width: 100%;
-  max-width: 30rem;
-  margin: 16px 0 0;
+  gap: 0;
+  width: min(100%, 30rem);
+  margin: 0;
+  padding: var(--space-1);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
 }
+.room-suggestions { margin-top: var(--space-3); }
 .suggestion-chip {
   display: flex;
   align-items: center;
@@ -121,14 +122,20 @@
   text-align: start;
 }
 .suggestion-chip:not(:disabled):hover { background: var(--color-soft-strong); }
+.suggestion-list .suggestion-chip {
+  position: relative; gap: var(--space-3); padding-inline: var(--space-3);
+  background: transparent; color: var(--color-text); border-radius: var(--radius-chip);
+}
+.suggestion-list .suggestion-chip + .suggestion-chip::before {
+  content: ""; position: absolute; inset: 0 var(--space-3) auto calc(var(--space-3) * 2 + 18px); height: 1px;
+  background: var(--color-divider);
+}
+.suggestion-list .suggestion-chip svg { color: var(--color-text-sub); }
+.suggestion-list .suggestion-chip:focus-visible { outline-offset: -2px; }
 
 /* S3. The owner's words: a right-aligned black bubble with white bold text. -------------------------------- */
 .workspace--single .message--user {
   max-width: 80%;
-  padding: 10px 14px;
-  border-radius: 18px 18px 6px 18px;
-  background: var(--color-ink);
-  color: var(--color-on-ink);
 }
 .workspace--single .message--user .message-text { font-weight: 600; font-size: 15px; line-height: 1.45; }
 
@@ -152,12 +159,12 @@
 .workspace--single .rich-answer li + li { margin-top: .25em; }
 .workspace--single .rich-answer pre, .workspace--single .answer-table, .workspace--single .answer-chart { box-shadow: none; background: var(--color-soft); }
 
-/* S5. Work status: grey rounded cards with a 집순이 face, a bold title, a grey line and an ink bar. ----------- */
+/* Use the same white surface for work, execution and approval cards. */
 .workspace--single .work-card, .workspace--single .execution-report {
   width: 100%;
-  border-radius: 20px;
-  background: var(--color-soft);
-  box-shadow: none;
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-card);
 }
 .workspace--single .work-card {
   grid-template-columns: 40px minmax(0, 1fr);
@@ -165,7 +172,7 @@
   min-height: 64px;
   padding: 12px 14px 12px 12px;
 }
-.workspace--single .work-card:hover { background: var(--color-soft-strong); box-shadow: none; }
+.workspace--single .work-card:hover { background: var(--color-surface-sunken); }
 .workspace--single .work-icon { width: 40px; height: 40px; border-radius: 0; background: transparent; }
 .workspace--single .work-icon .character { display: block; width: 40px; height: 40px; }
 .workspace--single .work-title { font-size: 15px; font-weight: var(--fw-bold); line-height: 1.35; color: var(--color-ink); }
@@ -195,7 +202,7 @@
 @keyframes concept-progress { from { transform: translateX(-100%); } to { transform: translateX(190%); } }
 .workspace--single .work-cards { gap: 12px; }
 
-/* The progress report as the same grey card: face on the left, the report beside it. */
+/* Keep the face and report in separate columns. */
 .workspace--single .execution-report {
   display: grid;
   grid-template-columns: 40px minmax(0, 1fr);
@@ -223,7 +230,7 @@
 .workspace--single .execution-report-content > .execution-report-face { grid-row: auto; }
 .workspace--single .execution-report-steps { min-width: 0; }
 
-/* Run status and action receipts: the same grey card. Label bold, facts as grey lines, one small ink pill. */
+/* Run status and action receipts. */
 .workspace--single .run-status-reason, .workspace--single .run-status-instruction,
 .workspace--single .receipt-status, .workspace--single .receipt-incomplete {
   margin: 2px 0 0; color: var(--color-text-sub); font-size: 13px; line-height: 1.45;
@@ -245,20 +252,21 @@
 .workspace--single .receipt-link { display: inline-block; margin-top: 6px; font-size: 13px; font-weight: var(--fw-bold); color: var(--color-ink); }
 
 /* Approval slot and reply choices in the same tone. */
-.workspace--single .task-card { box-shadow: none; background: var(--color-soft); border-radius: 20px; }
+.workspace--single .task-card { box-shadow: var(--shadow-card); background: var(--color-surface); border-radius: var(--radius-card); }
 .workspace--single .reply-needed .reply-options button:not(.reply-chip--recommended) { background: var(--color-soft); }
 .workspace--single .reply-needed .reply-options button[aria-pressed="true"] {
   background: var(--color-ink); color: var(--color-on-ink); opacity: 1;
 }
 .workspace--single .reply-needed .reply-options button[aria-pressed="true"] span { color: inherit; }
 
-/* S6. Composer: one grey pill; grey + and mic on the left, the hint in the middle, the ink ▲ on the right. ---- */
+/* The composer is one white surface. */
 .workspace--single .composer-footer {
-  padding: 6px max(8px, env(safe-area-inset-right)) 8px max(8px, env(safe-area-inset-left));
-  background: var(--color-surface);
+  padding: var(--space-2) max(var(--gutter), env(safe-area-inset-right)) var(--space-3) max(var(--gutter), env(safe-area-inset-left));
+  background: var(--canvas);
   box-shadow: none;
 }
-.workspace--single .composer { border-radius: 28px; background: var(--color-soft); }
+.workspace--single .composer { border-radius: var(--radius-sheet); background: var(--color-surface); box-shadow: var(--shadow-card), inset 0 0 0 1px var(--color-line); }
+.workspace--single .composer:focus-within { box-shadow: var(--shadow-card), inset 0 0 0 1px var(--color-cobalt); }
 .workspace--single .composer--compact { padding: 2px; }
 .workspace--single .composer--compact .editor { margin: 0 2px; }
 /* The hint stays on one line even when the run controls leave the field narrow. */
@@ -280,32 +288,30 @@
   .workspace--single .composer--compact:has(.stop-button) .send-button:not(:has(span)) { width: 44px; min-width: 44px; }
 }
 
-/* S7. Bottom tabs: lighter and lower. Each tab has its own clay icon; the current tab shows it in full color with
-   an ink bold label (no ink pill); the others are a little paler with a grey label; disabled icons turn grey. */
-/* White bar above the gesture area; labels 12px SUIT 600 in AA grey, the current tab ink bold. */
+/* Share the native bottom bar’s 56px targets and selected icon capsule. */
 .workspace--single .bottom-nav {
   padding: 2px max(var(--pad), env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
-  gap: 2px; background: var(--color-surface); box-shadow: none;
+  gap: 2px; background: var(--color-surface); border-block-start: 1px solid var(--color-divider);
 }
 .workspace--single .bottom-nav button {
-  min-height: 52px; gap: 2px; color: var(--color-text-sub); font-family: var(--font-ui); font-size: 12px; font-weight: 600;
+  min-height: 56px; gap: 2px; color: var(--color-text-sub); font-family: var(--font-ui); font-size: 12px; font-weight: 600;
   line-height: 1.2; letter-spacing: -0.01em;
 }
-.workspace--single .bottom-nav button[aria-current="page"] { color: var(--color-ink); font-weight: var(--fw-heavy); }
+.workspace--single .bottom-nav button[aria-current="page"] { color: var(--color-cobalt-text); font-weight: var(--fw-heavy); }
 
 /* S8. Clay icons (design/clay.json): colorful soft 3D icons in tabs, the composer and menu rows; the chrome stays
    white, grey and ink. Inactive = paler, disabled = grey; meaning is always in the label or the button name. */
 .workspace .bottom-nav button svg.clay {
-  box-sizing: border-box; width: 30px; height: 30px; padding: 0; border-radius: 0; background: none;
+  box-sizing: content-box; width: 24px; height: 24px; padding: 1px 10px; border-radius: var(--radius-pill); background: transparent;
   filter: saturate(.5) brightness(1.05); opacity: .8;
 }
-.workspace .bottom-nav button[aria-current="page"] svg.clay { background: none; filter: none; opacity: 1; }
+.workspace .bottom-nav button[aria-current="page"] svg.clay { background: var(--color-cobalt-soft); filter: none; opacity: 1; }
 .workspace .bottom-nav button:disabled svg.clay, .attach-button:disabled svg.clay, .voice-button:disabled svg.clay,
 .sidebar-row:disabled > svg.clay { filter: grayscale(1); opacity: .5; }
 .attach-button svg.clay, .voice-button svg.clay { width: 26px; height: 26px; }
 .workspace--single .voice-button[aria-pressed="true"] { background: var(--color-surface); }
-.sidebar-row > svg.clay:first-child { padding: 5px; border-radius: var(--radius-pill); background: var(--color-soft); }
-.sidebar-row[aria-current="page"] > svg.clay:first-child { background: var(--color-surface); }
+.sidebar-row > svg.clay:first-child { width: 34px; height: 34px; padding: 4px; border-radius: var(--radius-tile); background: transparent; }
+.sidebar-row[aria-current="page"] > svg.clay:first-child { background: transparent; }
 .sidebar-row:disabled > svg.clay:first-child { opacity: .5; }
 
 .workspace--single .work-progress--known span { animation: none; width: 100%; transform-origin: left; }

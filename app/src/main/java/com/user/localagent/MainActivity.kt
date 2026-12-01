@@ -80,6 +80,41 @@ private val Background = ZipHapColors.DeepNavy
 private val Panel = ZipHapColors.NavySurface
 private val Accent = ZipHapColors.Periwinkle
 private val Mint = ZipHapColors.Mint
+
+private val destinations = listOf(
+    Triple(0, "기본 채팅", com.user.localagent.runtime.R.drawable.zi_chat),
+    Triple(DISCOVER_TAB, "둘러보기", com.user.localagent.runtime.R.drawable.zi_compass),
+    Triple(6, "보관함", com.user.localagent.runtime.R.drawable.zi_archive),
+    Triple(4, "나의 집순이", com.user.localagent.runtime.R.drawable.zi_person),
+)
+
+@Composable
+private fun DestinationBar(current: Int, open: (Int) -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().background(ZipHapColors.Surface)
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
+    ) {
+        HorizontalDivider(color = ZipHapColors.Divider)
+        Row(Modifier.fillMaxWidth().selectableGroup()) {
+            destinations.forEach { (id, label, icon) ->
+                val selected = current == id
+                val tint = if (selected) ZipHapTokens.CobaltText else ZipHapColors.TextSecondary
+                Tab(selected, onClick = { if (!selected) open(id) }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
+                    Box(
+                        Modifier.padding(top = 4.dp).size(width = 44.dp, height = 26.dp)
+                            .background(if (selected) ZipHapColors.CobaltSoft else Color.Transparent, RoundedCornerShape(ZipHapTokens.RadiusPill)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        ZipIcon(icon, null, tint = tint, size = 22.dp)
+                    }
+                    Text(label, Modifier.padding(horizontal = 2.dp, vertical = 2.dp), textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelSmall, color = tint)
+                }
+            }
+        }
+    }
+}
+
 data class ChatLine(val id:String = UUID.randomUUID().toString(), val role:String, val text:String,val requestText:String?=null,val createdAt:Long?=null)
 data class PendingAction(val call:ToolCall, val decision:CompletableDeferred<Boolean>,val remember:MutableStateFlow<Boolean> = MutableStateFlow(false),val runId:String="",val threadId:String="",val projectId:String?=null,val reviewText:String?=null,
     val recipientChoices:List<com.user.localagent.core.ContactCandidate> =emptyList(),val selectedRecipient:MutableStateFlow<String?> = MutableStateFlow(null),val branchId:String=""){
@@ -453,11 +488,13 @@ class MainActivity : ComponentActivity() {
                 externalAgentConsentThread.value=null
             }){Text("연결하고 선택")}},dismissButton={TextButton(onClick={externalAgentConsentThread.value=null}){Text("취소")}})}
         var tab by rememberSaveable {mutableIntStateOf(0)}
+        var contactsFromDiscover by rememberSaveable { mutableStateOf(false) }
         var settingsPage by rememberSaveable {mutableStateOf(SettingsPage.HOME)}
         var panelFromSettings by rememberSaveable {mutableStateOf(false)}
         var manualSettings by rememberSaveable {mutableStateOf(false)}
         var showServiceCatalog by rememberSaveable {mutableStateOf(false)}
         fun openPanel(destination:Int,fromSettings:Boolean=false){
+            contactsFromDiscover = destination == CONTACTS_TAB && tab == DISCOVER_TAB
             settingsPage=SettingsPage.HOME
             panelFromSettings=fromSettings
             manualSettings=fromSettings
@@ -637,7 +674,10 @@ class MainActivity : ComponentActivity() {
         val assistantBusy by app.runs.busy.collectAsState()
         val imageWork by app.imageStudio.state.collectAsState()
         val onConnectionAsk:(String)->Unit={request->connectionsOpen=false;openPanel(0);send(request)}
-        Scaffold(containerColor=if(tab==0&&!chatScreenUnavailable)ZipHapColors.Surface else Background,
+        val showDestinationBar = (!connectionsOpen || connectionSheet) &&
+            (tab in setOf(6, DISCOVER_TAB) || tab == 4 && !manualSettings)
+        Scaffold(containerColor=Background,
+            bottomBar = { if (showDestinationBar) DestinationBar(tab) { openPanel(it) } },
             contentWindowInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)) {padding->
             if(connectionsOpen&&!connectionSheet){
                 Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()){
@@ -1083,7 +1123,7 @@ class MainActivity : ComponentActivity() {
                 if(launchIntroPending) LaunchIntro(launchIntroChatReady,{launchIntroPending=false},Modifier.matchParentSize())
                 }
             }
-            else Column(Modifier.fillMaxSize().padding(padding).navigationBarsPadding().padding(horizontal=18.dp)) {
+            else Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).navigationBarsPadding().padding(horizontal=ZipHapTokens.Gutter)) {
                 val returnsToSettings = panelFromSettings || (tab == 4 && manualSettings)
                 fun showManual(link:SettingsLink) {
                     if(link==SettingsLink.VOICE) {openPanel(1,fromSettings=true);return}
@@ -1098,6 +1138,7 @@ class MainActivity : ComponentActivity() {
                 }
                 fun returnToParent(){
                     when {
+                        tab == CONTACTS_TAB && contactsFromDiscover -> openPanel(DISCOVER_TAB)
                         panelFromSettings -> {openPanel(4);showManual(SettingsLink.MANUAL)}
                         tab==4 && settingsPage!=SettingsPage.HOME -> showManual(SettingsLink.MANUAL)
                         tab==4 && manualSettings -> openPanel(4)
@@ -1105,15 +1146,18 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 androidx.activity.compose.BackHandler {returnToParent()}
-                ZipTopBar(::returnToParent,if(returnsToSettings)"설정으로 돌아가기"else"대화로 돌아가기",Modifier.offset(x=(-8).dp)){
-                    if(tab==4 && !manualSettings) ZipPillButton("수동 설정",{showManual(SettingsLink.MANUAL)},Modifier.offset(x=8.dp))
+                val title=if(tab==4&&settingsPage==SettingsPage.HOME&&!manualSettings)"나의 집순이"
+                    else if(tab==4)settingsPage.title
+                    else if(tab==DISCOVER_TAB&&showServiceCatalog)"앱과 서비스"
+                    else listOf("","음성을 글로 바꾸기","","파일 작업","설정","","보관함","이미지 작업실","","웹·쇼핑 검색","프로젝트","연락처","둘러보기","대화 검색")[tab]
+                val backLabel = when {
+                    returnsToSettings -> "설정으로 돌아가기"
+                    tab == CONTACTS_TAB && contactsFromDiscover -> "둘러보기로 돌아가기"
+                    else -> "대화로 돌아가기"
                 }
-                run {
-                    val title=if(tab==4&&settingsPage==SettingsPage.HOME&&!manualSettings)"나의 집순이"
-                        else if(tab==4)settingsPage.title
-                        else if(tab==DISCOVER_TAB&&showServiceCatalog)"앱과 서비스"
-                        else listOf("","음성을 글로 바꾸기","","파일 작업","설정","","보관함","이미지 작업실","","웹·쇼핑 검색","프로젝트","연락처","둘러보기","대화 검색")[tab]
-                    ZipScreenTitle(title,Modifier.padding(start=4.dp,bottom=12.dp))
+                ZipTopBar(::returnToParent, backLabel,
+                    modifier = Modifier.padding(vertical = ZipHapTokens.Space2), title = title) {
+                    if(tab==4 && !manualSettings) ZipPillButton("수동 설정",{showManual(SettingsLink.MANUAL)})
                 }
                 val panelStatus=if(tab==7)imageStudioStatus else state
                 if(panelStatus.isNotBlank() && (tab!=4 || manualSettings))Text(panelStatus,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=12.dp))
@@ -1152,24 +1196,6 @@ class MainActivity : ComponentActivity() {
                             if(!chat.selectionReady.value||chat.selectedThreadId.value!=composerThreadId||chat.draft.value.isNotBlank())false
                             else {chat.updateDraft(text,composerThreadId);openPanel(0);true}
                         },modifier=Modifier.weight(1f))
-                    }
-                }
-                if(tab in setOf(6,DISCOVER_TAB,CONTACTS_TAB) || tab==4&&!manualSettings){
-                    val barShape=RoundedCornerShape(ZipHapTokens.RadiusCard)
-                    Row(Modifier.fillMaxWidth().padding(top=8.dp,bottom=8.dp).zipShadow(ZipHapTokens.ShadowCard,barShape)
-                        .clip(barShape).background(ZipHapColors.Surface).selectableGroup()){
-                        listOf(Triple(0,"기본 채팅",com.user.localagent.runtime.R.drawable.zi_chat), Triple(DISCOVER_TAB,"둘러보기",com.user.localagent.runtime.R.drawable.zi_compass),
-                            Triple(6,"보관함",com.user.localagent.runtime.R.drawable.zi_archive), Triple(4,"나의 집순이",com.user.localagent.runtime.R.drawable.zi_person)).forEach { (destination, label, icon) ->
-                            val selected = tab == destination
-                            Tab(selected=selected, onClick={ if (!selected) openPanel(destination) },
-                                modifier=Modifier.weight(1f).heightIn(min=56.dp)) {
-                                ZipIcon(icon,null,Modifier.padding(top=6.dp),
-                                    tint=if(selected) MaterialTheme.colorScheme.primary else ZipHapColors.TextFaint,size=22.dp)
-                                Text(label, modifier=Modifier.padding(start=2.dp, end=2.dp, top=2.dp, bottom=6.dp),
-                                    textAlign=TextAlign.Center, style=MaterialTheme.typography.labelMedium,
-                                    color=if(selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
                     }
                 }
             }

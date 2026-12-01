@@ -22,6 +22,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import com.user.localagent.ui.ZipFilledButton
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -37,7 +39,7 @@ class OutlookConnectActivity : ComponentActivity() {
         if(service==null){finish();return}
         setContent {
             ZipHapTheme { Column(Modifier.fillMaxSize().background(ZipHapColors.Background).safeDrawingPadding()
-                .padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 ZipScreenTitle(service.label)
                 OutlookConnectCard(ConnectionHub.get(this@OutlookConnectActivity),service){setResult(RESULT_OK);finish()}
                 TextButton(onClick={finish()}){Text("닫기")}

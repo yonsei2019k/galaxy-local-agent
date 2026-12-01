@@ -197,10 +197,10 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
             }
         }
     }
-    if(sheet)ModalBottomSheet(onDismissRequest=onClose,containerColor=ZipHapColors.Surface){ content() }
+    if(sheet)ModalBottomSheet(onDismissRequest=onClose,containerColor=ZipHapColors.Background){ content() }
     else {
         BackHandler(onBack=::back)
-        Surface(color=ZipHapColors.Surface,modifier=Modifier.fillMaxSize()){content()}
+        Surface(color=ZipHapColors.Background,modifier=Modifier.fillMaxSize()){content()}
     }
 }
 
@@ -220,8 +220,8 @@ internal fun ConnectionTitle(label:String,icon:Int,badge:ConnectionBadge?=null) 
 }
 
 /**
- * Compact connection row (56dp+): 36dp clay icon, 16/600 title, status chip, then either a white pill naming the
- * direct action (설정, 허용, 지도 열기) or a chevron when the row opens a page. The whole row is the one button.
+ * Keep the state with its service name so both can use the full text column at large font scales.
+ * The trailing action describes the same button as the row.
  */
 @Composable
 internal fun ConnectionRow(label:String,icon:Int,status:ZipStatus?,tag:String?=null,
@@ -231,11 +231,11 @@ internal fun ConnectionRow(label:String,icon:Int,status:ZipStatus?,tag:String?=n
         .padding(start=14.dp,end=10.dp,top=6.dp,bottom=6.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
         ZipIllustration(icon,null,Modifier.size(ZipRowStyle.IconSize))
-        Column(Modifier.weight(1f)){
+        Column(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(2.dp)){
             Text(label,style=zipRowTitleStyle(),color=ZipHapColors.TextPrimary)
             subtitle?.let {Text(it,style=MaterialTheme.typography.bodySmall,color=ZipHapColors.TextSecondary)}
+            status?.let {ZipStatusChip(it)}
         }
-        status?.let {ZipStatusChip(it)}
         if(action!=null)ZipPillLabel(action,container=ZipPillStyle.OnCard)
         else ZipIcon(R.drawable.zi_chevron_right,null,size=18.dp,tint=ZipHapColors.TextSecondary)
     }

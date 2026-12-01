@@ -90,7 +90,7 @@ export function CloudImages({ state, onPromptChange, onPickReference, onGenerate
         <header className="cloud-images-header">
           <div className="cloud-images-heading">
             <h2 className="cloud-images-title">클라우드 이미지</h2>
-            <p className="cloud-images-subtitle">{state.providerLabel}로 만들고 편집합니다</p>
+            <p className="cloud-images-subtitle">{state.providerLabel}로 만들고 편집해요</p>
           </div>
           <button type="button" className="cloud-images-secondary" onClick={onOpenLocalImages}>
             <Icon name="open" />로컬 이미지 앱 열기
@@ -104,12 +104,9 @@ export function CloudImages({ state, onPromptChange, onPickReference, onGenerate
         )}
 
         <div className="cloud-images-field">
-          <label htmlFor="cloud-images-prompt" className="cloud-images-label">프롬프트</label>
+          <label htmlFor="cloud-images-prompt" className="cloud-images-label">만들고 싶은 이미지</label>
           <textarea id="cloud-images-prompt" className="cloud-images-textarea" rows={5} maxLength={2000}
             value={state.prompt} disabled={active} onChange={event => onPromptChange(event.target.value)} />
-        </div>
-
-        <div className="cloud-images-field">
           <div className="cloud-images-row">
             <span className="cloud-images-label">참조 사진 {references.length}장</span>
             <button type="button" className="cloud-images-secondary" disabled={active} onClick={onPickReference}>

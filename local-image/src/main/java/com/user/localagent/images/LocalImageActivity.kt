@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,12 +20,15 @@ import androidx.core.content.ContextCompat
 import com.user.localagent.benchmark.RuntimeGate
 import com.user.localagent.ui.ImageStudioPanel
 import com.user.localagent.ui.ZipHapTheme
+import com.user.localagent.ui.ZipHapTokens
+import com.user.localagent.ui.ZipScreenTitle
 
 /** Image-only launcher. Original image work remains in the primary app's private data. */
 class LocalImageActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        val lightBars = SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(lightBars, lightBars)
         val app = (application as LocalImageApplication).container
         setContent {
             ZipHapTheme {
@@ -37,11 +41,12 @@ class LocalImageActivity : ComponentActivity() {
                 val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
                     notificationsAllowed = it
                 }
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-                            Text("집합 로컬 이미지", style = MaterialTheme.typography.titleLarge)
-                            Text(status, style = MaterialTheme.typography.bodySmall)
+                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
+                        .padding(horizontal = ZipHapTokens.Gutter)) {
+                        Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
+                            ZipScreenTitle("집합 로컬 이미지")
+                            Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             TextButton(enabled = !imageState.running && !helperPreparing, onClick = {
                                 if (!app.imageStudio.state.value.running) helperOpen = true
                             }) { Text("한국어 보조 모델") }

@@ -268,7 +268,7 @@ fun ZipAssistChip(
 }
 
 /**
- * Gray rounded card in place of Card/OutlinedCard. With [onClick] the whole
+ * Rounded panel shared by grouped content and forms. With [onClick] the whole
  * card is one button, like the Material clickable card.
  */
 @Composable
@@ -276,7 +276,7 @@ fun ZipCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     enabled: Boolean = true,
-    color: Color = ZipHapColors.SurfaceSunken,
+    color: Color = ZipHapColors.Surface,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(ZipHapTokens.RadiusCard)
@@ -286,6 +286,7 @@ fun ZipCard(
             .heightIn(min = if (onClick == null) 0.dp else ZipHapTokens.TouchMin)
             .clip(shape)
             .background(color)
+            .then(if (color == ZipHapColors.Surface) Modifier.border(1.dp, ZipHapColors.Divider, shape) else Modifier)
             .then(click),
         content = content,
     )
