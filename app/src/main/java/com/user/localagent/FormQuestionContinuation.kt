@@ -5,6 +5,7 @@ import com.user.localagent.compute.respondentFormId
 import com.user.localagent.core.PcBrowserToolCatalog
 import com.user.localagent.core.SkillToolCatalog
 import com.user.localagent.core.VerificationState
+import com.user.localagent.core.connections.ConnectionCatalog
 import com.user.localagent.externalagent.PhoneAgentExecution
 import kotlinx.serialization.json.*
 import java.net.URI
@@ -38,10 +39,12 @@ internal fun resumableFormId(evidence:JsonObject,actual:Collection<PhoneAgentExe
         val p=exec.proposal
         val row=receipts[p.callId]?:return null
         val result=exec.result
-        if(row["state"]!=JsonPrimitive("COMPLETED")||row["tool"]!=JsonPrimitive(p.tool)||
+        if(evidence["parentRunId"]!=JsonPrimitive(exec.parentRunId) || evidence["projectBinding"]!=JsonPrimitive(exec.projectBinding) ||
+            evidence["authorityRevision"]!=JsonPrimitive(exec.authorityRevision) || row["state"]!=JsonPrimitive("COMPLETED")||row["tool"]!=JsonPrimitive(p.tool)||
             row["sequence"]!=JsonPrimitive(p.sequence)||exec.withheldFromCloud||result.id!=p.callId||
             !result.success||result.verification!=VerificationState.VERIFIED||result.effectNotApplied)return null
-        if(p.tool in SkillToolCatalog.names)continue
+        // A mail or document lookup can lead to this form without changing the browser or the service.
+        if(p.tool in SkillToolCatalog.names || ConnectionCatalog.tools[p.tool]?.writes==false)continue
         if(p.tool!=PcBrowserToolCatalog.READ&&p.tool!=PcBrowserToolCatalog.OPEN&&
             !(p.tool==PcBrowserToolCatalog.ACTION&&(result.verificationSummary==PC_FORM_DRAFT_OBSERVED||
                 p.arguments["action"]==JsonPrimitive("scroll"))))return null

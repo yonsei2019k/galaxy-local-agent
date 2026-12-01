@@ -292,6 +292,15 @@ class Policy(unittest.TestCase):
 
 
 class Shapes(unittest.TestCase):
+    def test_failed_browser_handshake_releases_the_socket(self):
+        for failure in (b'', b'HTTP/1.1 404 Not Found\r\n\r\n', TimeoutError()):
+            with self.subTest(failure=failure), patch.object(b.socket, 'create_connection') as connect:
+                sock = connect.return_value
+                sock.recv.side_effect = [failure]
+                with self.assertRaises((TimeoutError, b.BrowserError)):
+                    b._Socket('ws://127.0.0.1:1234/page')
+                sock.close.assert_called_once_with()
+
     def test_pc_media_observation_is_opt_in_and_never_reads_login(self):
         agent = b.BrowserAgent(profile='Z:/never-used')
         agent._ensure = lambda: None
@@ -352,7 +361,15 @@ class Shapes(unittest.TestCase):
                 agent._ensure = lambda: None
                 agent._settle = lambda: None
                 agent.page = Mock()
-                agent.page.call.side_effect = [failure, {}]
+                navigation = iter([failure, {}])
+                def dispatch(method, *args):
+                    if method == 'Page.getFrameTree':
+                        return {}
+                    result = next(navigation)
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+                agent.page.call.side_effect = dispatch
                 agent.page.evaluate.return_value = {
                     'url': 'https://example.com/fresh', 'title': 'Fresh', 'text': 'New page',
                     'elements': [], 'truncated': False,
@@ -368,6 +385,39 @@ class Shapes(unittest.TestCase):
                 fresh = agent.open({'url': 'https://example.com/fresh'})
                 self.assertEqual(fresh['text'], 'New page')
                 self.assertTrue(fresh['snapshotId'])
+
+    def test_late_cross_service_navigation_recovers_only_the_requested_document_without_reopening(self):
+        agent = b.BrowserAgent(profile='unused')
+        agent._ensure = lambda: None
+        agent.page = Mock()
+        target = 'https://example.org/courses?year=2027'
+        frame = {'id': 'tab', 'loaderId': 'old', 'url': target}
+        history = {'url': 'https://example.org/member/#courses', 'userTypedURL': target}
+        navigations = []
+        def dispatch(method, *args):
+            if method == 'Page.getFrameTree':
+                return {'frameTree': {'frame': frame.copy()}}
+            if method == 'Page.getNavigationHistory':
+                return {'currentIndex': 0, 'entries': [history.copy()]}
+            self.assertEqual(method, 'Page.navigate')
+            navigations.append(args[0]['url'])
+            raise TimeoutError()
+        agent.page.call.side_effect = dispatch
+        self.assertEqual('PAGE_TIMEOUT', agent.open({'url': target})['error'])
+        frame.update(loaderId='new', url='https://another.example.org/member/')
+        self.assertEqual('PAGE_TIMEOUT', agent.read({})['error'])
+        frame.update(url='https://example.org/member/', urlFragment='#courses', unreachableUrl=target)
+        self.assertEqual('PAGE_TIMEOUT', agent.read({})['error'])
+        frame.pop('unreachableUrl')
+        history['userTypedURL'] = 'https://example.org/other'
+        self.assertEqual('PAGE_TIMEOUT', agent.read({})['error'])
+        agent.page.evaluate.assert_not_called()
+        history['userTypedURL'] = target
+        agent.page.evaluate.return_value = {
+            'url': history['url'], 'text': 'Welcome', 'title': 'Account', 'elements': [], 'truncated': False,
+        }
+        self.assertTrue(agent.read({})['snapshotId'])
+        self.assertEqual([target], navigations)
 
     def test_timeout_after_dispatch_does_not_mark_the_click_safe_to_repeat(self):
         agent = b.BrowserAgent(profile='unused')

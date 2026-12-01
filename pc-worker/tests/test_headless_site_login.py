@@ -35,7 +35,7 @@ LOGOUT = '<a href="/logout">로그아웃</a>'
 
 
 def serve_fixture(directory, respond):
-    hosts = [browser.HALLYM_ORIGIN[8:], GENERIC[8:], OTHER[8:]]
+    hosts = [browser.HALLYM_ORIGIN[8:], GENERIC[8:], OTHER[8:], browser.KAIRB_ORIGIN[8:]]
     key = ec.generate_private_key(ec.SECP256R1())
     name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, hosts[1])])
     now = datetime.now(timezone.utc)
@@ -113,6 +113,43 @@ class HeadlessSiteLogin(unittest.TestCase):
                 server.shutdown()
                 thread.join()
                 server.server_close()
+
+    def test_result_recheck_restores_the_filtered_original_list_without_resubmitting(self):
+        origin = browser.KAIRB_ORIGIN
+        destination = browser.KAIRB_COMPLETED + '?year=2026'
+        posts = []
+        authenticated = threading.Event()
+        form = ('<form method="post" action="/member/login_reg.php"><input name="id">'
+                '<input type="password" name="passwd"><input type="submit"></form>')
+
+        def respond(route):
+            if route.request.method == 'POST':
+                posts.append(route.request.url)
+                body = '<input autocomplete="one-time-code">'
+            elif route.request.url == destination and not authenticated.is_set():
+                route.fulfill(status=302, headers={'Location': origin + '/member/'})
+                return
+            elif authenticated.is_set():
+                body = '<a href="/member/logout.php">Logout</a>'
+            else:
+                body = form
+            route.fulfill(content_type='text/html; charset=utf-8', body=body)
+
+        def flow(agent):
+            agent.open({'url': destination})
+            challenge = agent.owner_login_form({'origin': origin})['challenge']
+            result = agent.owner_login_submit({'challenge': challenge, 'account': 'fixture', 'password': 'fixture'})
+            self.assertEqual(result, {'signedIn': False, 'outcome': 'owner_verification'})
+            authenticated.set()
+            agent.page.call('Page.navigate', {'url': origin + '/'})
+            agent._settle()
+            self.assertEqual(agent.owner_login_status({'challenge': challenge}), {'signedIn': True, 'outcome': 'signed_in'})
+            self.assertEqual(agent.page.evaluate('location.href'), destination)
+            self.assertEqual(posts, [origin + '/member/login_reg.php'])
+            with self.assertRaisesRegex(browser.BrowserError, 'OWNER_LOGIN_EXPIRED'):
+                agent.owner_login_status({'challenge': '0' * 64})
+
+        self.run_site(respond, flow)
 
     def test_classroom_alert_and_one_card_return_to_the_authenticated_classroom(self):
         posts = []

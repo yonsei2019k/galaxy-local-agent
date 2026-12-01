@@ -105,6 +105,13 @@ class _Socket:
         parts = urllib.parse.urlsplit(url)
         if parts.hostname != '127.0.0.1': raise BrowserError('DEVTOOLS_NOT_LOOPBACK', 500)
         self.sock = socket.create_connection((parts.hostname, parts.port), timeout=timeout)
+        try:
+            self._handshake(parts)
+        except Exception:
+            self.sock.close()
+            raise
+
+    def _handshake(self, parts):
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET {parts.path} HTTP/1.1\r\nHost: 127.0.0.1:{parts.port}\r\nUpgrade: websocket\r\n"
                            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
@@ -712,6 +719,7 @@ class BrowserAgent:
         self.owner_login_return_url = None
         self.work_origin = None
         self.open_error = None
+        self.timed_out_navigation = None
 
     def owner_login_form(self, request):
         """Bind a native paired-phone card to one form in this work session."""
@@ -719,7 +727,7 @@ class BrowserAgent:
             raise BrowserError('OWNER_LOGIN_SITE_UNSUPPORTED', 400)
         origin = request['origin']
         with self.lock:
-            if self.page is None or self.open_error is not None:
+            if self.page is None or (self.open_error is not None and not self._late_open_committed()):
                 raise BrowserError('OWNER_LOGIN_PAGE_CHANGED', 409)
             if origin != KAIRB_ORIGIN and self.work_origin != origin:
                 raise BrowserError('OWNER_LOGIN_SITE_UNSUPPORTED', 400)
@@ -1043,8 +1051,41 @@ class BrowserAgent:
                 raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
             self._settle(timeout=5)
 
+    def _main_frame(self):
+        try:
+            tree = self.page.call('Page.getFrameTree', {}, 3)
+            return tree['frameTree']['frame']
+        except (BrowserError, OSError, KeyError, TypeError, ValueError):
+            return {}
+
+    def _late_open_committed(self):
+        if self.open_error != 'PAGE_TIMEOUT' or not self.timed_out_navigation:
+            return False
+        page, target, frame_id, old_loader = self.timed_out_navigation
+        if self.page is not page:
+            return False
+        frame = self._main_frame()
+        url = frame.get('url', '') + frame.get('urlFragment', '')
+        if (frame.get('id') != frame_id or not frame.get('loaderId') or frame['loaderId'] == old_loader
+                or frame.get('unreachableUrl') or not url_allowed(url) or browser_origin(url) != browser_origin(target)):
+            return False
+        if url != target:
+            try:
+                history = page.call('Page.getNavigationHistory', {}, 3)
+                index = history['currentIndex']
+                if not 0 <= index < len(history['entries']):
+                    return False
+                entry = history['entries'][index]
+                if entry.get('url') != url or entry.get('userTypedURL') != target:
+                    return False
+            except (BrowserError, OSError, KeyError, TypeError, ValueError):
+                return False
+        self.open_error = None
+        self.timed_out_navigation = None
+        return True
+
     def _read(self):
-        if self.open_error is not None:
+        if self.open_error is not None and not self._late_open_committed():
             return {'error': self.open_error, 'dataOnly': True}
         self._open_acastar_frame()
         if self.work_origin == ACASTAR_ORIGIN and self.page.acastar_login_required:
@@ -1222,6 +1263,8 @@ class BrowserAgent:
                 self.owner_login_return_url = None
             self.snapshot = None
             self.open_error = 'PAGE_NAVIGATION_FAILED'
+            self.timed_out_navigation = None
+            previous = self._main_frame()
             try:
                 navigation = self.page.call('Page.navigate', {'url': target})
                 if navigation.get('errorText'):
@@ -1231,7 +1274,9 @@ class BrowserAgent:
                 if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
                     raise
                 self.open_error = 'PAGE_TIMEOUT'
-                return {'error': self.open_error, 'dataOnly': True}
+                if previous.get('id') and previous.get('loaderId'):
+                    self.timed_out_navigation = (self.page, target, previous['id'], previous['loaderId'])
+                return self._read()
             self.open_error = None
             return self._read()
 
@@ -1550,6 +1595,7 @@ class BrowserAgent:
         with self.lock:
             self.owner_login = None
             self.snapshot = None; self.pending = None; self.open_error = None
+            self.timed_out_navigation = None
             if self.page: self.page.close(); self.page = None
             # Drop the control socket. There is no visible window or owner's browser session.
             return {'closed': True}

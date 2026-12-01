@@ -1,5 +1,7 @@
 package com.user.localagent.core
 
+import com.user.localagent.core.connections.ConnectionCatalog
+
 /** Classifies the host's actual tool timeout. No result, permission or completion is invented.
  * A read deadline is not an uncertain save/send. Unknown tools and all effects stay uncertain.
  * Deliberately enumerated registered contracts; neither LOW risk nor a read-like name is enough.
@@ -8,12 +10,11 @@ object ToolInterruptionPolicy {
     private val noMutationOnTimeout=setOf(
         "get_current_datetime","calculate","search_web","search_shopping","read_webpage",
         "search_notes","read_note","read_project_file","list_reminders","read_app_browser_page","read_pc_browser_page",
-        "search_gmail_messages","read_gmail_message","list_google_calendar_events",
-        "search_drive_files","read_drive_text_file","read_google_document",
     )
 
     fun hasNoMutation(name:String):Boolean =
-        name in noMutationOnTimeout && ToolRegistry.definitions[name]?.risk == Risk.LOW
+        (name in noMutationOnTimeout || ConnectionCatalog.tools[name]?.writes == false) &&
+            ToolRegistry.definitions[name]?.risk == Risk.LOW
 
     fun observed(call:ToolCall,result:ToolResult):ToolResult {
         if(call.id!=result.id || !hasNoMutation(call.name) || result.success ||

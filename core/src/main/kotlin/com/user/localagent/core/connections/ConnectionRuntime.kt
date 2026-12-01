@@ -120,8 +120,13 @@ class ConnectionRuntime(private val host:ConnectionHost) {
             }else if(remoteId==null)return@withLock uncertain("previous_write_outcome_unknown")
             clearCache()
             val result=observed?:send(checkNotNull(plan.readback).invoke(remoteId!!))
-            if(bookingEventId!=null&&host.access(plan.service)!=access)return@withLock uncertain("connection_changed",remoteId)
+            if(host.access(plan.service)!=access)return@withLock uncertain("connection_changed",remoteId)
             if(result.status !in 200..299)return@withLock uncertain("readback_failed",remoteId)
+            if(plan.service==ConnectedService.TASKS){
+                val task=Json.parseToJsonElement(result.body) as? JsonObject
+                if(task==null || task["id"]!=JsonPrimitive(remoteId) || task["deleted"]==JsonPrimitive(true))
+                    return@withLock uncertain("readback_mismatch",remoteId)
+            }
             val proof=checkNotNull(plan.verify).invoke(result.body)
             if(!proof.verified)return@withLock uncertain("readback_mismatch",remoteId)
             host.saveMutation(operation,MutationRecord(fingerprint,remoteId,"verified"))
@@ -219,11 +224,24 @@ class ConnectionRuntime(private val host:ConnectionHost) {
         val report=buildJsonObject {put("service",ConnectionCatalog.tools.getValue(call.name).service.id);put("untrustedSourceData",true);put("completeDataset",false);put("cached",cached);put("sourceRevalidated",true);put("observedAt",host.now());if(call.name=="list_x_bookmarks"){
                 val token=parsed?.jsonObject?.get("meta")?.jsonObject?.get("next_token")?.jsonPrimitive?.contentOrNull
                 put("hasMore",!token.isNullOrBlank());if(!token.isNullOrBlank())put("pageToken",token)
+            }else if(call.name=="read_slack_channel_history"){
+                val channel=checkNotNull(parsed as? JsonObject)
+                val cursor=((channel["response_metadata"] as? JsonObject)?.get("next_cursor") as? JsonPrimitive)
+                    ?.takeIf {it.isString && it.content.isNotBlank()}
+                put("hasMore",cursor!=null || nextPage)
+                if(cursor!=null)put("pageToken",cursor)
+                else if(nextPage){
+                    val oldest=(channel["messages"] as? JsonArray)?.lastOrNull() as? JsonObject
+                    (oldest?.get("ts") as? JsonPrimitive)?.takeIf {it.isString && it.content.matches(Regex("[0-9]{1,20}\\.[0-9]{1,9}"))}
+                        ?.let {put("nextLatest",it)}
+                }
             }else if(call.name!="list_github_repository_issues")put("hasMore",nextPage);put("truncated",limited)
             if(call.name=="search_notion_pages")
                 (parsed as? JsonObject)?.get("next_cursor")?.jsonPrimitive?.contentOrNull?.let { put("cursor",it) }
-            if(call.name=="list_youtube_playlists")
-                (parsed as? JsonObject)?.get("nextPageToken")?.jsonPrimitive?.contentOrNull?.let { put("pageToken",it) }
+            val connector=ConnectionCatalog.tools.getValue(call.name)
+            if(connector.service.google && "pageToken" in connector.definition.arguments)
+                ((parsed as? JsonObject)?.get("nextPageToken") as? JsonPrimitive)
+                    ?.takeIf {it.isString && it.content.isNotBlank()}?.let {put("pageToken",it)}
             if(!limited && call.name!="read_drive_text_file" && runCatching {Json.parseToJsonElement(display)}.isSuccess)put("data",Json.parseToJsonElement(display))else put("preview",clip(display,12000))}
         return ConnectionOutcome(true,VerificationState.VERIFIED,report.toString(),"read_verified")
     }

@@ -110,6 +110,43 @@ except ImportError:
 @unittest.skipUnless(sync_playwright and any(Path(p).is_file() for p in browser.CHROME_CANDIDATES),
                      'Headless browser fixture requires Playwright and installed Chrome')
 class OwnerLogin(unittest.TestCase):
+    def test_lost_navigation_reply_on_switching_services_does_not_require_a_second_visit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        first_url = 'https://example.org/booking'
+        second_url = 'https://example.net/account'
+        visits = []
+        agent = browser.BrowserAgent()
+        self.addCleanup(agent.dispose)
+        agent._ensure()
+        with sync_playwright() as pw:
+            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            context = chrome.contexts[0]
+            def serve(route):
+                if route.request.url not in (first_url, second_url):
+                    return route.abort()
+                visits.append(route.request.url)
+                route.fulfill(content_type='text/html', body='<main>'+('Source' if route.request.url == first_url else 'Destination')+'</main>')
+            context.route('**/*', serve)
+            def switch():
+                self.assertIn('Source', agent.open({'url': first_url})['text'])
+                call = agent.page.call
+                def lose_reply(method, *args, **kwargs):
+                    response = call(method, *args, **kwargs)
+                    if method == 'Page.navigate':
+                        raise TimeoutError()
+                    return response
+                with patch.object(agent.page, 'call', lose_reply):
+                    agent.open({'url': second_url})
+                    observed = agent.read({})
+                self.assertEqual(second_url, observed['url'])
+                self.assertIn('Destination', observed['text'])
+                self.assertNotIn('Source', observed['text'])
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                wait_for_worker(worker.submit(switch), context.pages[0])
+            self.assertEqual(visits, [first_url, second_url])
+
     def test_respondent_sections_radio_groups_and_single_reviewed_submission(self):
         from concurrent.futures import ThreadPoolExecutor
 
@@ -425,53 +462,3 @@ class OwnerLogin(unittest.TestCase):
             with self.assertRaises(browser.BrowserError): prepare()
             self.assertEqual(len(submitted), 1)
             chrome.close()
-
-    def test_result_recheck_restores_the_filtered_original_list_without_resubmitting(self):
-        from concurrent.futures import ThreadPoolExecutor
-        origin = 'https://www.kairb.org'
-        destination = browser.KAIRB_COMPLETED + '?year=2026'
-        form = ('<form method="post" action="/member/login_reg.php"><input name="id">'
-                '<input type="password" name="passwd"><input type="submit"></form>')
-        posts = []
-        authenticated = False
-        agent = browser.BrowserAgent()
-        try:
-            agent._ensure()
-            with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
-                context = chrome.contexts[0]
-
-                def route(r):
-                    if r.request.method == 'POST':
-                        posts.append(r.request.url)
-                        body = '<input autocomplete="one-time-code">'
-                    elif r.request.url == destination and not authenticated:
-                        r.fulfill(status=302, headers={'Location': origin + '/member/'})
-                        return
-                    elif authenticated:
-                        body = '<a href="/member/logout.php">Logout</a>'
-                    else:
-                        body = form
-                    r.fulfill(content_type='text/html; charset=utf-8', body=body)
-
-                context.route(origin + '/**', route)
-                page = context.pages[0]
-                def login():
-                    agent.open({'url': destination})
-                    challenge = agent.owner_login_form({'origin': origin})['challenge']
-                    result = agent.owner_login_submit({'challenge': challenge, 'account': 'fixture', 'password':'fixture'})
-                    return challenge, result
-
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    challenge, result = wait_for_worker(executor.submit(login), page)
-                    self.assertEqual(result, {'signedIn':False, 'outcome':'owner_verification'})
-                    authenticated = True
-                    page.goto(origin + '/')
-                    result = wait_for_worker(executor.submit(agent.owner_login_status, {'challenge': challenge}), page)
-                    self.assertEqual(result, {'signedIn':True, 'outcome':'signed_in'})
-                    self.assertEqual(page.url, destination)
-                    self.assertEqual(len(posts), 1)
-                    with self.assertRaisesRegex(browser.BrowserError, 'OWNER_LOGIN_EXPIRED'):
-                        agent.owner_login_status({'challenge': '0' * 64})
-        finally:
-            agent.dispose()

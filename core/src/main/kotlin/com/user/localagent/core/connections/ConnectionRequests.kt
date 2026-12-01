@@ -37,8 +37,6 @@ object ConnectionRequests {
     private fun ToolCall.s(key:String,default:String="")=arguments[key]?.jsonPrimitive?.content?:default
     private fun obj(vararg fields:Pair<String,JsonElement>)=JsonObject(mapOf(*fields)).toString()
     private fun str(value:String)=JsonPrimitive(value)
-    private fun titleProof(body:String,title:String,idField:String)=ResponseProof(
-        runCatching {val data=Json.parseToJsonElement(body).jsonObject;data[idField]?.jsonPrimitive?.content?.isNotBlank()==true && (data["title"]?.jsonPrimitive?.content?:data["properties"]?.jsonObject?.get("title")?.jsonPrimitive?.content?:data["info"]?.jsonObject?.get("title")?.jsonPrimitive?.content)==title}.getOrDefault(false),"제목과 원격 자료 ID 재조회")
     fun strings(element:JsonElement,key:String):List<String> = when(element) {
         is JsonObject->element.flatMap {(k,v)->if(k==key&&v is JsonPrimitive&&v.isString)listOf(v.content)else strings(v,key)}
         is JsonArray->element.flatMap {strings(it,key)}
@@ -74,10 +72,11 @@ object ConnectionRequests {
         }
         val service=spec.service
         fun read(url:String,method:String="GET",body:String?=null,headers:Map<String,String> = emptyMap())=ApiPlan(service,false,ApiRequest(url,method,body,extraHeaders=headers))
+        fun readPage(url:String)=read(url+pageToken(call.s("pageToken")))
         val title=call.s("title");val content=call.s("content");val id=call.s("id").takeIf {it.isNotBlank()}?.let(::key)
         return when(call.name) {
             "send_gmail_message","reply_gmail_message"->GmailSendContract.plan(call)
-            "search_drive_files"->{val q=call.s("query").replace("\\","\\\\").replace("'","\\'");read("https://www.googleapis.com/drive/v3/files?pageSize=20&fields=files(id,name,mimeType,modifiedTime,size),nextPageToken&q="+encode("trashed=false and name contains '$q'"))}
+            "search_drive_files"->{val q=call.s("query").replace("\\","\\\\").replace("'","\\'");readPage("https://www.googleapis.com/drive/v3/files?pageSize=20&fields=files(id,name,mimeType,modifiedTime,size),nextPageToken&q="+encode("trashed=false and name contains '$q'"))}
             "read_drive_text_file"->read("https://www.googleapis.com/drive/v3/files/$id?alt=media")
             "create_drive_text_file"->{val boundary="ziphap_"+java.util.UUID.randomUUID().toString().replace("-","")
                 val metadata=obj("name" to str(title),"mimeType" to str("text/plain"))
@@ -98,7 +97,7 @@ object ConnectionRequests {
                     add(buildJsonObject {put("createShape",buildJsonObject {put("objectId","ziphap_body");put("shapeType","TEXT_BOX");put("elementProperties",buildJsonObject {put("pageObjectId","ziphap_page");put("size",buildJsonObject {put("width",buildJsonObject {put("magnitude",600);put("unit","PT")});put("height",buildJsonObject {put("magnitude",300);put("unit","PT")})});put("transform",buildJsonObject {put("scaleX",1);put("scaleY",1);put("translateX",40);put("translateY",40);put("unit","PT")})})})})
                     add(buildJsonObject {put("insertText",buildJsonObject {put("objectId","ziphap_body");put("text",text)})})
                 })}.toString())},readback={ApiRequest("https://slides.googleapis.com/v1/presentations/${key(it)}")},verify={textProof(it,text)})}
-            "search_gmail_messages"->read("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q="+encode(call.s("query")))
+            "search_gmail_messages"->readPage("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q="+encode(call.s("query")))
             "read_gmail_message"->read("https://gmail.googleapis.com/gmail/v1/users/me/messages/$id?format=full")
             "create_gmail_draft"->{val to=call.s("to");val subject=call.s("subject");require(to.matches(Regex("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+")) && listOf(to,subject).none {it.any {c->c=='\r'||c=='\n'}})
                 val encodedSubject=Base64.getEncoder().encodeToString(subject.toByteArray(StandardCharsets.UTF_8))
@@ -111,7 +110,7 @@ object ConnectionRequests {
                     .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
                 val endTimestamp=(if(bookingEventId==null)end else end.withOffsetSameInstant(java.time.ZoneOffset.UTC))
                     .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
-                if(!spec.writes)read("$base?singleEvents=true&maxResults=20&timeMin=${encode(startTimestamp)}&timeMax=${encode(endTimestamp)}")else {
+                if(!spec.writes)readPage("$base?singleEvents=true&maxResults=20&timeMin=${encode(startTimestamp)}&timeMax=${encode(endTimestamp)}")else {
                     val eventId=bookingEventId?:java.security.MessageDigest.getInstance("SHA-256").digest(call.id.toByteArray()).joinToString(""){"%02x".format(it)}
                     val privateEvent=call.arguments["private"]==JsonPrimitive(true)
                     val payload=buildJsonObject {
@@ -127,13 +126,30 @@ object ConnectionRequests {
                     ApiPlan(service,true,ApiRequest(insertUrl,"POST",payload.toString()),createdIdField="id",knownId=eventId,
                         readback={ApiRequest("$base/${key(it)}")},
                         verify={body->CalendarTargetIntegrity.readback(eventId,title,start,end,body,privateEvent,bookingEventId)})}}
-            "list_google_tasks"->read("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?maxResults=20&showCompleted=false")
-            "create_google_task"->{val body=buildJsonObject {put("title",title);if(call.s("notes").isNotEmpty())put("notes",call.s("notes"));if(call.s("dueDate").isNotEmpty())put("due",LocalDate.parse(call.s("dueDate")).toString()+"T00:00:00.000Z")}.toString()
-                ApiPlan(service,true,ApiRequest("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks","POST",body),"id",readback={ApiRequest("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/${key(it)}")},verify={titleProof(it,title,"id")})}
+            "list_google_tasks"->readPage("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks?maxResults=20&showCompleted=false")
+            "create_google_task"->{
+                val notes=call.arguments["notes"]
+                val dueDate=call.arguments["dueDate"]?.jsonPrimitive?.content?.let(LocalDate::parse)
+                val body=buildJsonObject {
+                    put("title",title)
+                    notes?.let {put("notes",it)}
+                    dueDate?.let {put("due","${it}T00:00:00.000Z")}
+                }.toString()
+                ApiPlan(service,true,ApiRequest("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks","POST",body),"id",
+                    readback={ApiRequest("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/${key(it)}")},
+                    verify={response->
+                        val saved=Json.parseToJsonElement(response).jsonObject
+                        val matches=saved["title"]==JsonPrimitive(title) && (notes==null || saved["notes"]==notes) &&
+                            (dueDate==null || (saved["due"] as? JsonPrimitive)?.contentOrNull?.let {
+                                runCatching {java.time.Instant.parse(it).atOffset(java.time.ZoneOffset.UTC).toLocalDate()}.getOrNull()
+                            }==dueDate)
+                        ResponseProof(matches,"할 일 제목·요청한 메모·기한 재조회")
+                    })
+            }
             "complete_google_task"->ApiPlan(service,true,ApiRequest("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/$id","PATCH","{\"status\":\"completed\"}"),knownId=call.s("id"),readback={ApiRequest("https://tasks.googleapis.com/tasks/v1/lists/@default/tasks/${key(it)}")},verify={body->ResponseProof(runCatching {Json.parseToJsonElement(body).jsonObject["status"]?.jsonPrimitive?.content=="completed"}.getOrDefault(false),"할 일 완료 상태 재조회")})
             "search_google_contacts"->read("https://people.googleapis.com/v1/people:searchContacts?readMask=names,emailAddresses,phoneNumbers&pageSize=20&query="+encode(call.s("query")))
             "read_google_form"->read("https://forms.googleapis.com/v1/forms/$id")
-            "list_google_form_responses"->read("https://forms.googleapis.com/v1/forms/$id/responses?pageSize=20")
+            "list_google_form_responses"->readPage("https://forms.googleapis.com/v1/forms/$id/responses?pageSize=20")
             "create_google_form"->{val questions=Json.parseToJsonElement(call.s("questionsJson")) as? JsonArray?:error("질문 배열 필요");require(questions.size in 1..10&&questions.all {it is JsonPrimitive&&it.isString&&it.content.isNotBlank()&&it.content.length<=300})
                 ApiPlan(service,true,ApiRequest("https://forms.googleapis.com/v1/forms","POST",obj("info" to buildJsonObject {put("title",title)})),"formId",populate={ApiRequest("https://forms.googleapis.com/v1/forms/${key(it)}:batchUpdate","POST",buildJsonObject {put("requests",buildJsonArray {questions.forEachIndexed {index,q->add(buildJsonObject {put("createItem",buildJsonObject {put("location",buildJsonObject {put("index",index)});put("item",buildJsonObject {put("title",q);put("questionItem",buildJsonObject {put("question",buildJsonObject {put("required",false);put("textQuestion",buildJsonObject {})})})})})})}})}.toString())},readback={ApiRequest("https://forms.googleapis.com/v1/forms/${key(it)}")},verify={body->ResponseProof(runCatching {val data=Json.parseToJsonElement(body).jsonObject;data.getValue("info").jsonObject["title"]?.jsonPrimitive?.content==title&&data.getValue("items").jsonArray.map {it.jsonObject.getValue("title").jsonPrimitive.content}==questions.map {it.jsonPrimitive.content}}.getOrDefault(false),"설문 제목·질문 순서 재조회")})}
             "search_youtube_videos"->read("https://www.googleapis.com/youtube/v3/search?part=snippet&type=video&maxResults=10&q="+encode(call.s("query")))
@@ -169,7 +185,12 @@ object ConnectionRequests {
             "read_slack_channel_history"->{
                 val channel=call.s("channel")
                 require(channel.matches(Regex("[CG][A-Z0-9]{1,31}"))){"Slack 채널 ID를 확인해주세요."}
-                read("https://slack.com/api/conversations.history?channel=$channel&limit=15")
+                val cursor=call.s("pageToken")
+                val latest=call.s("latest")
+                require(latest.isEmpty() || latest.matches(Regex("[0-9]{1,20}\\.[0-9]{1,9}")))
+                val range=if(latest.isEmpty())"" else "&latest=$latest"
+                val page=if(cursor.isEmpty())"" else "&cursor="+encode(cursor)
+                read("https://slack.com/api/conversations.history?channel=$channel&limit=15"+range+page)
             }
             "search_notion_pages"->{
                 val query=call.s("query");val blockId=call.s("blockId");val offset=call.s("offset");val cursor=call.s("cursor")

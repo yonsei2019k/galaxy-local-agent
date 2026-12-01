@@ -7,6 +7,83 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConnectionContractsTest {
+    @Test fun secondPageKeepsTheOriginalQueryAndCanLeadToOneVerifiedTaskAfterRestart()=runBlocking {
+        val host=Host()
+        val runtime=ConnectionRuntime(host)
+        val token="next/+&="
+        val search=call("search_gmail_messages","query" to "subject:brief")
+        host.responses+=ApiResponse(200,"""{"nextPageToken":"$token","messages":[]}""")
+        val first=Json.parseToJsonElement(runtime.execute(search).data).jsonObject
+        val next=search.copy(arguments=JsonObject(search.arguments+("pageToken" to first.getValue("pageToken"))))
+        host.responses+=ApiResponse(200,"""{"messages":[{"id":"mail2"}]}""")
+        val messageId=Json.parseToJsonElement(runtime.execute(next).data).jsonObject.getValue("data")
+            .jsonObject.getValue("messages").jsonArray.single().jsonObject.getValue("id").jsonPrimitive.content
+        assertEquals(host.sent.first().url+"&pageToken=next%2F%2B%26%3D",host.sent.last().url)
+        host.responses+=ApiResponse(200,"""{"id":"mail2","payload":{"mimeType":"text/plain","body":{"data":"YnJpZWY"}}}""")
+        val note=Json.parseToJsonElement(runtime.execute(call("read_gmail_message","id" to messageId)).data)
+            .jsonObject.getValue("data").jsonObject.getValue("plainText").jsonPrimitive.content
+        val task=ConnectionExecutionScope.bind(call("create_google_task","title" to "follow up","notes" to note,"dueDate" to "2027-02-04"),"original-run")
+        host.responses+=ApiResponse(200,"""{"id":"task2"}""")
+        host.responses+=ApiResponse(503,"")
+        assertEquals(VerificationState.UNVERIFIED,runtime.execute(task).state)
+        host.responses+=ApiResponse(200,"""{"id":"task2","title":"follow up","notes":"brief","due":"2027-02-04T00:00:00Z"}""")
+        assertTrue(ConnectionRuntime(host).execute(task).success)
+        assertEquals(listOf("GET","GET","GET","POST","GET","GET"),host.sent.map {it.method})
+    }
+
+    @Test fun pageTokensRemainUsableAfterClippingAndAreLimitedToPagedReads()=runBlocking<Unit> {
+        val queries=listOf(call("search_drive_files","query" to "brief"),call("list_google_tasks"),
+            call("list_google_form_responses","id" to "form1"),call("list_google_calendar_events",
+                "start" to "2027-02-01T00:00:00Z","end" to "2027-02-04T00:00:00Z","calendarId" to "work"))
+        val host=Host()
+        for(query in queries){
+            host.responses+=ApiResponse(200,buildJsonObject {put("items","x".repeat(14000));put("nextPageToken","p/2")}.toString())
+            val result=Json.parseToJsonElement(ConnectionRuntime(host).execute(query).data).jsonObject
+            assertEquals(JsonPrimitive(true),result["truncated"])
+            val second=query.copy(arguments=JsonObject(query.arguments+("pageToken" to result.getValue("pageToken"))))
+            ToolRegistry.validate(second)
+            assertEquals(host.sent.last().url+"&pageToken=p%2F2",ConnectionRequests.build(second).first.url)
+        }
+        assertThrows(IllegalArgumentException::class.java){ConnectionRequests.build(call("complete_google_task","id" to "x","pageToken" to "p"))}
+    }
+
+    @Test fun mismatchedTaskOrAccountCannotFinishACrossServiceRequest()=runBlocking {
+        val host=Host()
+        val task=call("create_google_task","title" to "brief","notes" to "read","dueDate" to "2027-02-04")
+        val expected=buildJsonObject {put("id","task2");put("title","brief");put("notes","read");put("due","2027-02-04T00:00:00.000Z")}
+        host.responses+=ApiResponse(200,"""{"id":"task2"}""")
+        for ((key,value) in listOf("id" to "wrong","notes" to "different","due" to "2027-02-05T00:00:00Z")){
+            host.responses+=ApiResponse(200,JsonObject(expected+(key to JsonPrimitive(value))).toString())
+            assertEquals(key,VerificationState.UNVERIFIED,ConnectionRuntime(host).execute(task).state)
+        }
+        host.afterSend={host.identity=host.identity!!.copy(generation=2)}
+        host.responses+=ApiResponse(200,expected.toString())
+        assertEquals("connection_changed",ConnectionRuntime(host).execute(task).code)
+        host.afterSend=null
+        host.responses+=ApiResponse(200,expected.toString())
+        assertTrue(ConnectionRuntime(host).execute(task).success)
+        assertEquals(1,host.sent.count {it.method=="POST"})
+    }
+
+    @Test fun slackPagesStayInTheirChannelAndCanContinueWithTheLastMessageTime()=runBlocking {
+        val h=Host()
+        val runtime=ConnectionRuntime(h)
+        suspend fun page(args:ToolCall,body:String):JsonObject {
+            h.responses+=ApiResponse(200,body)
+            return Json.parseToJsonElement(runtime.execute(args).data).jsonObject
+        }
+        val first=call("read_slack_channel_history","channel" to "C01234")
+        val cursor=page(first,"""{"ok":true,"messages":[],"response_metadata":{"next_cursor":"next/+&"}}""")
+        assertEquals(JsonPrimitive(true),cursor["hasMore"])
+        val second=first.copy(arguments=JsonObject(first.arguments+("pageToken" to cursor.getValue("pageToken"))))
+        val older=page(second,"""{"ok":true,"has_more":true,"messages":[{"ts":"102.1"},{"ts":"101.9"}]}""")
+        assertTrue(h.sent.last().url.endsWith("channel=C01234&limit=15&cursor=next%2F%2B%26"))
+        val third=first.copy(arguments=JsonObject(first.arguments+("latest" to older.getValue("nextLatest"))))
+        val end=page(third,"""{"ok":true,"has_more":false,"messages":[]}""")
+        assertTrue(h.sent.last().url.endsWith("channel=C01234&limit=15&latest=101.9"))
+        assertEquals(JsonPrimitive(false),end["hasMore"])
+        assertNull(end["nextLatest"])
+    }
     private fun call(name:String,vararg fields:Pair<String,String>,id:String="operation1")=ToolCall(id,name,buildJsonObject {fields.forEach {(k,v)->put(k,v)}})
     private class Host:ConnectionHost {
         var identity:ConnectionAccess?=ConnectionAccess("owner1",1,true,true)
