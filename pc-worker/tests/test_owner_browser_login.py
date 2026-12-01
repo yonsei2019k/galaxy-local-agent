@@ -18,6 +18,33 @@ def wait_for_worker(future, page):
 
 
 class OwnerLoginDialog(unittest.TestCase):
+    def test_acastar_classroom_retries_only_unreadable_landing_and_preserves_handover(self):
+        from unittest.mock import Mock, call, patch
+        agent = browser.BrowserAgent(profile='unused')
+        agent.page = Mock()
+        agent.page.call.return_value = {'frameTree': {'frame': {'id': 'classroom'}}}
+        home = call(browser.ACASTAR_HOME)
+        login = call(browser.ACASTAR_ORIGIN + '/Member/Login/')
+        study = call(browser.ACASTAR_STUDY)
+        secure = {'loginRequired': True, 'loginOrigin': browser.ACASTAR_ORIGIN}
+        handover = {'loginRequired': True}
+        unavailable = {'error': 'PAGE_CONTENT_UNAVAILABLE'}
+        signed_in = {'snapshotId': 'current', 'url': browser.ACASTAR_HOME}
+        courses = {'snapshotId': 'courses', 'url': browser.ACASTAR_STUDY}
+        cases = [
+            ([unavailable, secure], [home, login], secure),
+            ([TimeoutError(), handover], [home, login], handover),
+            ([handover], [home], handover),
+            ([unavailable, unavailable], [home, login], unavailable),
+            ([signed_in, courses], [home, study], courses),
+        ]
+        for observations, visits, expected in cases:
+            with self.subTest(visits=visits), patch.object(agent, '_ensure'), \
+                    patch.object(agent, '_navigate_to', side_effect=observations) as navigate:
+                self.assertEqual(agent.open({'url': browser.ACASTAR_STUDY}), expected)
+                self.assertEqual(navigate.call_args_list, visits)
+                self.assertEqual(agent.owner_login_return_url, browser.ACASTAR_STUDY)
+
     def test_owner_login_observation_requires_bound_attempt_and_positive_marker(self):
         from unittest.mock import Mock, patch
         agent = browser.BrowserAgent(profile='unused')
@@ -293,6 +320,7 @@ class OwnerLogin(unittest.TestCase):
         shell = '<frameset rows="*,0"><frame src="/companys/hallym/"></frameset>'
         courses = '<a href="/Member/Logout/">로그아웃</a><a href="/course/1">내 강의실</a>'
         posts = []
+        classroom_visits = []
         agent = browser.BrowserAgent()
         try:
             agent._ensure()
@@ -301,6 +329,8 @@ class OwnerLogin(unittest.TestCase):
                 context = chrome.contexts[0]
                 def serve(route):
                     req = route.request
+                    if req.url == browser.ACASTAR_STUDY:
+                        classroom_visits.append(bool(posts))
                     if req.method == 'POST':
                         self.assertEqual(req.url, browser.ACASTAR_POST)
                         posts.append(parse_qs(req.post_data))
@@ -323,6 +353,7 @@ class OwnerLogin(unittest.TestCase):
                         agent.owner_login_submit(args)
                     self.assertFalse(posts)
                     self.assertEqual(agent.open({'url': browser.ACASTAR_STUDY})['loginOrigin'], origin)
+                    self.assertEqual(classroom_visits, [])
                     args['challenge'] = agent.owner_login_form({'origin': origin})['challenge']
                     self.assertTrue(agent.owner_login_submit(args)['signedIn'])
                     self.assertTrue(agent.owner_login_status({'challenge': args['challenge']})['signedIn'])
@@ -332,6 +363,8 @@ class OwnerLogin(unittest.TestCase):
                     self.assertIn('내 강의실', observed['text'])
                     with self.assertRaisesRegex(browser.BrowserError, 'OWNER_LOGIN_EXPIRED'):
                         agent.owner_login_submit(args)
+                    self.assertEqual(agent.open({'url': browser.ACASTAR_STUDY})['url'], browser.ACASTAR_STUDY)
+                    self.assertEqual(classroom_visits, [True, True])
 
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     wait_for_worker(executor.submit(run), context.pages[0])

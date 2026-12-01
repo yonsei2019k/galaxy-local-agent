@@ -1290,28 +1290,54 @@ class BrowserAgent:
                     target = HALLYM_LOGIN
             if requested.netloc == 'www.kairb.org' and requested.scheme == 'https' and requested.path in ('/cme/cme_ing.php', '/cme/cme_complete.php'):
                 self.owner_login_return_url = request['url']
-            elif target == HALLYM_CLASSROOM:
+            elif target in (HALLYM_CLASSROOM, ACASTAR_STUDY):
                 self.owner_login_return_url = target
             elif target not in (HALLYM_LOGIN, 'https://www.kairb.org/member/'):
                 self.owner_login_return_url = None
-            self.snapshot = None
-            self.open_error = 'PAGE_NAVIGATION_FAILED'
-            self.timed_out_navigation = None
-            previous = self._main_frame()
-            try:
-                navigation = self.page.call('Page.navigate', {'url': target})
-                if navigation.get('errorText'):
-                    raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
-                self._settle()
-            except (TimeoutError, BrowserError) as error:
-                if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
-                    raise
-                self.open_error = 'PAGE_TIMEOUT'
-                if previous.get('id') and previous.get('loaderId'):
-                    self.timed_out_navigation = (self.page, target, previous['id'], previous['loaderId'])
-                return self._read()
-            self.open_error = None
+            if target == ACASTAR_STUDY:
+                # The unauthenticated classroom blocks navigation on a synchronous alert.
+                # The tenant landing page exposes the same login form in this work session.
+                # Only an actual credential view can replace the requested classroom read.
+                transient = {'PAGE_CONTENT_UNAVAILABLE', 'PAGE_NAVIGATION_FAILED', 'DEVTOOLS_TIMEOUT', 'PAGE_TIMEOUT'}
+                for entry in (ACASTAR_HOME, ACASTAR_ORIGIN + '/Member/Login/'):
+                    try:
+                        landing = self._navigate_to(entry)
+                    except BrowserError as error:
+                        if error.code not in transient or entry != ACASTAR_HOME:
+                            raise
+                        continue
+                    except TimeoutError:
+                        if entry != ACASTAR_HOME:
+                            raise
+                        continue
+                    if landing.get('blocked') or landing.get('loginRequired'):
+                        return landing
+                    if landing.get('error') in transient and entry == ACASTAR_HOME:
+                        continue
+                    if landing.get('error'):
+                        return landing
+                    break
+            return self._navigate_to(target)
+
+    def _navigate_to(self, target):
+        self.snapshot = None
+        self.open_error = 'PAGE_NAVIGATION_FAILED'
+        self.timed_out_navigation = None
+        previous = self._main_frame()
+        try:
+            navigation = self.page.call('Page.navigate', {'url': target})
+            if navigation.get('errorText'):
+                raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
+            self._settle()
+        except (TimeoutError, BrowserError) as error:
+            if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
+                raise
+            self.open_error = 'PAGE_TIMEOUT'
+            if previous.get('id') and previous.get('loaderId'):
+                self.timed_out_navigation = (self.page, target, previous['id'], previous['loaderId'])
             return self._read()
+        self.open_error = None
+        return self._read()
 
     def read(self, request):
         if request and (set(request) != {'observeMedia'} or request['observeMedia'] is not True):
