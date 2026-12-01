@@ -110,6 +110,64 @@ except ImportError:
 @unittest.skipUnless(sync_playwright and any(Path(p).is_file() for p in browser.CHROME_CANDIDATES),
                      'Headless browser fixture requires Playwright and installed Chrome')
 class OwnerLogin(unittest.TestCase):
+    def test_respondent_sections_radio_groups_and_single_reviewed_submission(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        base = 'https://docs.google.com/forms/d/e/synthetic/'
+        intro = ('<form action="formResponse"><input type="hidden" name="pageHistory" value="0">'
+                 '<button type="button" role="button" jsname="OCpkoe" onclick="location.href=this.form.action">Next</button></form>')
+        group = ('<section role="radiogroup" aria-label="{}"><button type="button" role="radio" '
+                 'aria-checked="false" onclick="this.setAttribute(\'aria-checked\',\'true\')">Same option</button></section>')
+        form = ('<form action="formResponse" method="post"><input type="hidden" name="pageHistory" value="0,1">'
+                + group.format('First question') + group.format('Second question') + '<textarea aria-label="Comment"></textarea><button>Submit</button></form>')
+        posts = []
+        agent = browser.BrowserAgent()
+        self.addCleanup(agent.dispose)
+        agent._ensure()
+        with sync_playwright() as pw:
+            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            context = chrome.contexts[0]
+            def serve(route):
+                if route.request.url not in (base + 'viewform', base + 'formResponse'):
+                    return route.abort()
+                if route.request.method == 'POST':
+                    posts.append(True)
+                    body = '<main>Response recorded</main>'
+                else:
+                    body = intro if route.request.url.endswith('viewform') else form
+                route.fulfill(content_type='text/html', body=body)
+            context.route('**/*', serve)
+            def click(page, item, **extra):
+                return agent.act(dict(snapshotId=page['snapshotId'], ref=item['ref'], action='click', **extra))
+            def run():
+                first = agent.open({'url': base + 'viewform'})
+                second = click(first, first['elements'][0])
+                self.assertEqual(second['formDraftReadback'], 'section')
+                radios = [e for e in second['elements'] if e['role'] == 'radio']
+                self.assertEqual([e['groupLabel'] for e in radios], ['First question', 'Second question'])
+                self.assertTrue(all(not e['checked'] for e in radios))
+                updated = click(second, radios[1])
+                self.assertEqual(updated['formDraftReadback'], 'choice')
+                self.assertEqual([e['checked'] for e in updated['elements'] if e['role'] == 'radio'], [False, True])
+                with self.assertRaisesRegex(browser.BrowserError, 'SNAPSHOT_STALE'):
+                    click(second, radios[0])
+                field = next(e for e in updated['elements'] if e['label'] == 'Comment')
+                updated = agent.act({'action': 'type', 'text': 'Helpful', 'ref': field['ref'], 'snapshotId': updated['snapshotId']})
+                self.assertEqual(updated.get('formDraftReadback'), 'field')
+                self.assertIs(updated['performed']['valueVerified'], True)
+                final = next(e for e in updated['elements'] if e['label'] == 'Submit')
+                review = click(updated, final)
+                self.assertEqual(review['status'], 'approval_required')
+                self.assertFalse(posts)
+                receipt = click(updated, final, approvalId=review['approvalId'])
+                self.assertIn('Response recorded', receipt['text'])
+                self.assertNotIn('formDraftReadback', receipt)
+                with self.assertRaisesRegex(browser.BrowserError, 'SNAPSHOT_STALE'):
+                    click(updated, final, approvalId=review['approvalId'])
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                wait_for_worker(executor.submit(run), context.pages[0])
+            self.assertEqual(posts, [True])
+
     def test_acastar_frameset_login_returns_to_courses_and_never_repeats_the_post(self):
         from concurrent.futures import ThreadPoolExecutor
         from urllib.parse import parse_qs

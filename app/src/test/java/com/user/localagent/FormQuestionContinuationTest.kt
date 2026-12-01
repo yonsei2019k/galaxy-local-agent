@@ -1,0 +1,76 @@
+package com.user.localagent
+
+import com.user.localagent.compute.PC_FORM_DRAFT_OBSERVED
+import com.user.localagent.compute.pcFormDraftObserved
+import com.user.localagent.core.*
+import com.user.localagent.externalagent.*
+import kotlinx.serialization.json.*
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.UUID
+
+class FormQuestionContinuationTest {
+    private val root=UUID.randomUUID().toString()
+    private val url="https://docs.google.com/forms/d/e/sample/formResponse"
+    private val args=buildJsonObject {put("action","click");put("ref","e4");put("snapshotId","before")}
+    private fun page(destination:String=url)=buildJsonObject {
+        put("url",destination);put("snapshotId","after");put("loginRequired",false);put("respondentDraft",true)
+        put("formDraftReadback","section");put("performed",buildJsonObject {put("action","click");put("ref","e4")})
+    }
+    private fun execution(index:Int,tool:String,summary:String,destination:String=url):PhoneAgentExecution {
+        val id=UUID.randomUUID().toString()
+        return PhoneAgentExecution(root,"binding",3,ExternalAgentProposal(id,index,tool,args,"digest","binding",3),
+            ToolResult(id,true,page(destination).toString(),VerificationState.VERIFIED,summary))
+    }
+    private fun evidence(vararg calls:PhoneAgentExecution)=buildJsonObject {
+        listOf("pcCalls","unresolvedCalls","preparedCalls").forEach{put(it,JsonArray(emptyList()))}
+        put("phoneCalls",buildJsonArray {calls.forEach {add(buildJsonObject {
+            put("callId",it.proposal.callId);put("sequence",it.proposal.sequence);put("tool",it.proposal.tool);put("state","COMPLETED")
+        })}})
+    }
+    @Test fun onlyObservedDraftWithAllSettledReceiptsCanTakeAReply(){
+        val open=execution(1,PcBrowserToolCatalog.OPEN,"opened")
+        val next=execution(2,PcBrowserToolCatalog.ACTION,PC_FORM_DRAFT_OBSERVED)
+        val received=evidence(open,next)
+        assertEquals("sample",resumableFormId(received,listOf(open,next)))
+        assertNull(resumableFormId(received,listOf(open)))
+        val submit=execution(2,PcBrowserToolCatalog.ACTION,"clicked")
+        val other=execution(2,PcBrowserToolCatalog.READ,"read",url.replace("/sample/","/another/"))
+        for(unmatched in listOf(submit,other))assertNull(resumableFormId(evidence(open,unmatched),listOf(open,unmatched)))
+        assertNull(resumableFormId(received,listOf(open,execution(2,PcBrowserToolCatalog.ACTION,PC_FORM_DRAFT_OBSERVED))))
+        for(key in listOf("preparedCalls","unresolvedCalls","pcCalls"))
+            assertNull(resumableFormId(JsonObject(received+(key to received.getValue("phoneCalls"))),listOf(open,next)))
+    }
+    @Test fun nextReadbackIsBoundToRespondentOriginTargetAndNewSnapshot(){
+        val call=ToolCall("fixture",PcBrowserToolCatalog.ACTION,args)
+        assertTrue(pcFormDraftObserved(call,page()))
+        assertFalse(pcFormDraftObserved(call,page(url.replace("docs.google.com","docs.google.com.example"))))
+        assertFalse(pcFormDraftObserved(call,JsonObject(page()-"formDraftReadback")))
+        assertFalse(pcFormDraftObserved(call,JsonObject(page()+("snapshotId" to JsonPrimitive("before")))))
+        assertFalse(pcFormDraftObserved(call,JsonObject(page()+("performed" to buildJsonObject {put("action","click");put("ref","e3")}))))
+    }
+    @Test fun replyKeepsItsOwnRoomAndBrowserAcrossQueueRestore(){
+        val parent=QueuedChatRequest(root,"room","branch",null,"test",ExternalAgentSettings.MODEL_ID,false,emptyList(),"message",
+            capturedPcRevision=1L,allowExternalAgent=true,externalAgentRevision=3L)
+        val child=parent.copy(runId=UUID.randomUUID().toString(),userMessageId="reply",text="answer",
+            formReplyWorkRoot=root,formReplyId="sample")
+        assertEquals(pcBrowserWorkKey(parent),pcBrowserWorkKey(QueuedChatRequest.fromJson(child.toJson())))
+        assertNotEquals(pcBrowserWorkKey(parent),pcBrowserWorkKey(child.copy(branchId="other")))
+        assertEquals("waiting_reply",RunStatusLabels.phaseId("paused",FORM_OWNER_INPUT))
+        assertEquals("handed_off",RunStatusLabels.phaseId("paused","form_answer_received"))
+    }
+    @Test fun anExpiredSessionReopensOnlyItsVerifiedPublicEntry(){
+        val original=QueuedChatRequest(root,"room","branch",null,"test","auto",false,emptyList(),"message")
+        fun reopen(entry:String,state:VerificationState=VerificationState.VERIFIED):String? {
+            val step=HarnessStep(PcBrowserToolCatalog.OPEN,buildJsonObject {put("url",entry)},StepEvidence(PcBrowserToolCatalog.OPEN,state,"open"))
+            return formReopenUrl(original.copy(previousSteps=listOf(step)),"sample")
+        }
+        val entry=url.replace("formResponse","viewform")
+        assertEquals(entry,reopen(entry))
+        assertEquals("https://forms.gle/synthetic",reopen("https://forms.gle/synthetic"))
+        assertNull(reopen("$entry?edit2=fixture"))
+        assertNull(reopen(url))
+        assertNull(reopen(entry.replace("/sample/","/other/")))
+        assertNull(reopen(entry,VerificationState.UNVERIFIED))
+    }
+}

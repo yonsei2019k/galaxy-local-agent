@@ -117,8 +117,9 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         }
         fun pc(context:Context,work:suspend ()->com.user.localagent.integrations.AppWebAgent.WorkBinding?,
                 session:suspend ()->String?,recoverAuth:suspend ()->String?,recoverTarget:suspend ()->String?,
-                completedMediaWait:suspend ()->WaitCondition.MediaEnd?):BrowserAgentTools {
+                completedMediaWait:suspend ()->WaitCondition.MediaEnd?,formReopenTarget:suspend ()->String?={null}):BrowserAgentTools {
             var authenticatedPageRead=false
+            var formReadAttempted=false
             return BrowserAgentTools(PcBrowserToolCatalog,"PC 백그라운드 브라우저",{BrowserAgentSettings.pc(context).enabled()},completedMediaWait){operation,body->
                 val transport=PcTransport(context)
                 val config=transport.available(waitForRestart=true)?:throw PcBrowserNotConnected()
@@ -132,6 +133,11 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
                 }
                 var result=if(operation=="open")openPaired(body.getValue("url").jsonPrimitive.content,85_000)
                     else transport.jsonWithStatus(config,"/v1/browser/$operation",JsonObject(body+("work" to JsonPrimitive(workKey))),85_000).second
+                if(operation=="read"&&!formReadAttempted) {
+                    formReadAttempted=true
+                    if(result["error"]==JsonPrimitive("BROWSER_WORK_SESSION_GONE"))
+                        formReopenTarget()?.let {url->result=openPaired(url,28_000)}
+                }
                 val binding=work()
                 val expected=if(operation=="read"&&!authenticatedPageRead&&binding!=null)
                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main.immediate) {
@@ -388,6 +394,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         remember(result)
         return ToolResult(call.id,true,compact(result),VerificationState.VERIFIED,
             when {
+                pcFormDraftObserved(call,result) -> PC_FORM_DRAFT_OBSERVED
                 pcNavigationDestination(call,result)!=null -> PC_DESTINATION_OBSERVED
                 result["pageChanged"]==JsonPrimitive(false)->"$where 클릭 후 화면 전환 미확인"
                 result["performed"]==null->"$where 페이지를 실제로 읽음"
@@ -762,7 +769,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
 
     /** Bounded model view: page text plus one line per element. */
     private fun compact(result:JsonObject,browser:String=where):String=buildJsonObject{
-        listOf("verifiedCompletedCourseTitle","playbackEvidence","snapshotId","url","title","loginRequired","phoneBrowserVisible","truncated","note","evidence","performed","pageChanged","publicNavigationReadback","externalHandoffBlocked","handoffNote","pcHandoffUrl","blocked","message","navigationRuleStatus","navigation")
+        listOf("verifiedCompletedCourseTitle","playbackEvidence","snapshotId","url","title","loginRequired","phoneBrowserVisible","truncated","note","evidence","performed","pageChanged","publicNavigationReadback","respondentDraft","externalHandoffBlocked","handoffNote","pcHandoffUrl","blocked","message","navigationRuleStatus","navigation")
             .forEach{key->result[key]?.let{put(key,it)}}
         if(browser==where && rulePage(result) && result["elements"] is JsonArray){
             val eligible=ruleElements(result).take(120).count {
@@ -775,6 +782,9 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         put("elements",JsonArray(result["elements"]?.jsonArray.orEmpty().take(120).mapNotNull{item->runCatching{
             val e=item.jsonObject
             val flags=listOfNotNull(e["type"]?.jsonPrimitive?.content?.takeIf{it.isNotBlank()},
+                e.string("role").takeIf {it in setOf("radio","checkbox","listbox","combobox","option")},
+                e.string("groupLabel").take(120).takeIf{it.isNotBlank()}?.let{"question:$it"},
+                (e["checked"] as? JsonPrimitive)?.booleanOrNull?.let{if(it)"selected" else "not-selected"},
                 "same-session-pdf".takeIf{e["sessionPdf"]==JsonPrimitive(true)||e["sameSessionPdf"]==JsonPrimitive(true)},
                 "needs-owner-approval".takeIf{e["needsApproval"]?.jsonPrimitive?.booleanOrNull==true},
                 "owner-only-field".takeIf{e["sensitive"]?.jsonPrimitive?.booleanOrNull==true},
@@ -792,6 +802,26 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
 }
 
 internal const val PC_DESTINATION_OBSERVED = "PC에서 대상 페이지 도착 확인"
+internal const val PC_FORM_DRAFT_OBSERVED = "설문 작성 화면에서 변경 확인"
+
+internal fun respondentFormId(url:String?):String? {
+    val uri=url?.let {runCatching {URI(it)}.getOrNull()}?:return null
+    if(uri.scheme!="https"||uri.host!="docs.google.com"||uri.port !in setOf(-1,443)||uri.rawUserInfo!=null)return null
+    return Regex("/forms/(?:u/[0-9]+/)?d/e/([A-Za-z0-9_-]+)/+(?:viewform|formResponse)").matchEntire(uri.rawPath)?.groupValues?.get(1)
+}
+
+internal fun pcFormDraftObserved(call:ToolCall,page:JsonObject):Boolean {
+    if(call.name!=PcBrowserToolCatalog.ACTION||
+        page["respondentDraft"]!=JsonPrimitive(true)||page["loginRequired"]!=JsonPrimitive(false)||page.containsKey("error")||page["blocked"]==JsonPrimitive(true))return false
+    val performed=page["performed"] as? JsonObject?:return false
+    if(performed["action"]!=call.arguments["action"]||call.arguments["ref"]==null||performed["ref"]!=call.arguments["ref"]||
+        (page["snapshotId"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()||respondentFormId((page["url"] as? JsonPrimitive)?.contentOrNull)==null)return false
+    return when(page["formDraftReadback"]) {
+        JsonPrimitive("section"),JsonPrimitive("choice")->performed["action"]==JsonPrimitive("click")&&page["snapshotId"]!=call.arguments["snapshotId"]
+        JsonPrimitive("field")->performed["action"]==JsonPrimitive("type")&&performed["valueVerified"]==JsonPrimitive(true)
+        else->false
+    }
+}
 internal const val PC_STALE_ACTION_READBACK = "이전 버튼은 누르지 않음 · 현재 페이지 다시 확인"
 private val destinationIdFields=setOf("courseid","lessonid","productid","roomid","itemid","vendoritemid","bookingid")
 

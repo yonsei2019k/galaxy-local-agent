@@ -66,7 +66,7 @@ internal object RunStatusLabels {
     )
 
     private val replyCodes=setOf(com.user.localagent.core.NextActionQuestion.PAUSE_CODE,
-        com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,GOAL_OWNER_INPUT)
+        com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,GOAL_OWNER_INPUT,FORM_OWNER_INPUT)
     private val failedPauses=setOf("tool_call_truncated","reasoning_budget_exhausted","wait_deadline","wait_auth_expired")
 
     /** Reason labels for runs saved before the host stored a [RunNotice]. Unknown codes show the phase only. */
@@ -99,6 +99,7 @@ internal object RunStatusLabels {
         errorCode=="waiting_browser_auth"->"waiting_login"
         waitingForGoal(status,errorCode,context)->"waiting_time"
         errorCode=="browser_auth_resumed"->"handed_off"
+        errorCode=="form_answer_received"->"handed_off"
         errorCode=="wait_cancelled"->"cancelled"
         errorCode in failedPauses->"failed"
         else->"incomplete"

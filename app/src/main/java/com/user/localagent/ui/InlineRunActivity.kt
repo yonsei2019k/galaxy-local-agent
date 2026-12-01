@@ -63,6 +63,7 @@ data class UiRunActivity(
     val finishedAt:Long?=null,
     val canOpenOwnerLogin:Boolean=false,
     val goalOwnerReply:Boolean=false,
+    val formOwnerReply:Boolean=false,
     val executionReport:List<String> = emptyList(),
     val reportGroup:String?=null,
     /** Structured run status for the chat card (phase, label, reason, action); never prose. */

@@ -36,9 +36,17 @@ data class QueuedChatRequest(
     val goalOwnerReplyParentId:String?=null,
     val goalOwnerReplyParentDigest:String?=null,
     val goalWorkObservations:JsonArray=JsonArray(emptyList()),
+    val formReplyWorkRoot:String?=null,
+    val formReplyId:String?=null,
 ) {
     init {
         AgentWorkMode.parse(mode)
+        require((formReplyWorkRoot==null)==(formReplyId==null))
+        formReplyWorkRoot?.let {
+            require(Regex("[A-Za-z0-9_-]{1,256}").matches(formReplyId.orEmpty())&&java.util.UUID.fromString(it).toString()==it&&it!=runId&&allowExternalAgent&&allowTools&&
+                mode in setOf("act","debug")&&attachments.isEmpty()&&goal==null&&officeStage==null&&scheduledReadTool==null&&
+                browserWorkRootRunId==null&&browserAuthParentRunId==null&&continuation==null)
+        }
         goal?.let {it.validate();require(it.threadId==threadId&&it.projectId==projectId){"목표 스냅샷의 대화·프로젝트가 실행과 다릅니다."}}
         parentGoalStartRunId?.let {require(goal!=null&&mode in setOf("act","debug")&&it.isNotBlank()&&it.length<=100&&it!=runId&&it.none {c->c.code<32}){"목표 시작 요청의 원래 실행 연결이 올바르지 않습니다."}}
         pcDataBinding?.let {require(it.matches(Regex("[a-f0-9]{64}"))){"PC 자료 선택의 고정 버전이 올바르지 않습니다."}}
@@ -122,6 +130,7 @@ data class QueuedChatRequest(
         if(goalReadbackSeedCount!=0)put("goalReadbackSeedCount",goalReadbackSeedCount)
         if(goalWorkObservations.isNotEmpty())put("goalWorkObservations",goalWorkObservations)
         browserWorkRootRunId?.let {put("browserWorkRootRunId",it)}
+        formReplyWorkRoot?.let {put("formReplyWorkRoot",it);put("formReplyId",formReplyId)}
         goalOwnerReplyParentId?.let {put("goalOwnerReplyParentId",it);put("goalOwnerReplyParentDigest",goalOwnerReplyParentDigest)}
         put("previousSteps",buildJsonArray {previousSteps.forEach {step->add(buildJsonObject {put("tool",step.tool);put("arguments",step.arguments);put("state",step.evidence.state.name);put("summary",step.evidence.summary);put("effectNotApplied",step.evidence.effectNotApplied);step.evidence.continuationId?.let {put("continuationId",it)};step.evidence.observationDigest?.let {put("observationDigest",it)};step.evidence.progressDigest?.let {put("progressDigest",it)};step.evidence.auditId?.let {put("auditId",it)};step.evidence.outcomeProof?.let {put("outcomeProof",it)}})}})
         put("attachments",buildJsonArray {attachments.forEach {a->add(buildJsonObject {put("id",a.id);put("name",a.name);put("mimeType",a.mimeType);put("bytes",a.bytes)})}})
@@ -168,7 +177,9 @@ data class QueuedChatRequest(
                 o["browserWorkRootRunId"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
                 o["goalOwnerReplyParentId"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
                 o["goalOwnerReplyParentDigest"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
-                o["goalWorkObservations"]?.let(GoalWorkContext::parse)?:JsonArray(emptyList()))
+                o["goalWorkObservations"]?.let(GoalWorkContext::parse)?:JsonArray(emptyList()),
+                o["formReplyWorkRoot"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
+                o["formReplyId"]?.let {require(it is JsonPrimitive&&it.isString);it.content})
         }
     }
 }

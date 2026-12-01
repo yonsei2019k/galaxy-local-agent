@@ -819,6 +819,7 @@ class MainActivity : ComponentActivity() {
                                     else->activity.status
                                 }
                                 put("id",activity.runId);put("phase",phase)
+                                if(latestQuestion&&activity.formOwnerReply)put("goalOwnerReply",true)
                                 activity.progress?.let { put("progress", it) }
                                 liveWorkReport(activity.events)?.let { put("liveReport",it) }
                                 if(latestQuestion&&activity.replyChoices.isNotEmpty())
@@ -882,7 +883,7 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                             "answerGoalQuestion"->if(!attachmentPreparing.value&&app.chatAttachments.state.value.isEmpty()){
-                                chat.sendGoalOwnerAnswer(payload.getValue("runId").jsonPrimitive.content,
+                                chat.sendTaskAnswer(payload.getValue("runId").jsonPrimitive.content,
                                     payload.getValue("text").jsonPrimitive.content,composerThreadId,currentBranchId)
                             }
                             "chooseReply"->if(!attachmentPreparing.value&&app.chatAttachments.state.value.isEmpty()&&chat.draft.value.isBlank()){

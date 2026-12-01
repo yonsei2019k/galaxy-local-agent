@@ -150,7 +150,17 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
         ::pcBrowserSession,
         {restorablePcAuthSource()?.let {com.user.localagent.BrowserAuthContinuation.pcLoginOrigin(it.contextJson)}},
         {restorablePcAuthSource()?.let {com.user.localagent.BrowserAuthContinuation.pcTaskPage(it.contextJson)}},
-        ::completedMediaWait)}
+        ::completedMediaWait,::formReopenTarget)}
+    private suspend fun formReopenTarget():String? {
+        val current=connectionRunId?.let {repository.chat.run(it)}?:return null
+        val reply=com.user.localagent.QueuedChatRequest.fromJson(current.contextJson)
+        val formId=reply.formReplyId?:return null
+        val root=reply.formReplyWorkRoot?.let {repository.chat.run(it)}?:return null
+        if(!connectionIsRunLive()||root.threadId!=connectionThreadId||root.branchId!=current.branchId||
+            root.projectId!=current.projectId||root.errorCode!="form_answer_received"||
+            !repository.chat.hasCurrentRunBinding(root))return null
+        return com.user.localagent.formReopenUrl(com.user.localagent.QueuedChatRequest.fromJson(root.contextJson),formId)
+    }
     internal var deferBrowserLogin:()->Boolean={false}
     private val appBrowser by lazy {com.user.localagent.compute.BrowserAgentTools.app(context,::browserWorkBinding){deferBrowserLogin()}}
     private fun browserFor(name:String)=when(name){

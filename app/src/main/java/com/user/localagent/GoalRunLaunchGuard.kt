@@ -596,6 +596,6 @@ internal fun goalOwnerQuestionText(value:JsonElement?):String? =
 internal val goalAuthReadTools = setOf("read_app_browser_page","open_app_browser_page","read_pc_browser_page","open_pc_browser_page")
 
 internal fun pcBrowserWorkKey(request:QueuedChatRequest):String {
-    val scope=request.browserWorkRootRunId?:request.goalSegment?.rootRunId?:request.browserAuthParentRunId?:request.runId
+    val scope=request.formReplyWorkRoot?:request.browserWorkRootRunId?:request.goalSegment?.rootRunId?:request.browserAuthParentRunId?:request.runId
     return goalDigest(listOf(request.threadId,request.branchId,request.projectId.orEmpty(),scope).joinToString("\n"))
 }

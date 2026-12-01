@@ -684,13 +684,24 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         request.attachments.isEmpty()&&(request.goal==null||request.goalSegment!=null)&&request.officeStage==null&&
             request.scheduledReadTool==null&&request.browserAuthParentRunId==null&&request.continuation==null
 
-    internal fun sendGoalOwnerAnswer(runId:String,text:String,threadId:String,branchId:String) {
+    internal fun sendTaskAnswer(runId:String,text:String,threadId:String,branchId:String) {
         if(text.isBlank()||text.length>4000||selectedThreadId.value!=threadId||viewportBranchId!=branchId)return
         scope.launch {
             try {
                 generalQueueRestoration()?.await()
                 goalMutation.withLock {
                     val row=checkNotNull(app.repository.chat.run(runId))
+                    if(row.errorCode=="form_answer_received")return@launch
+                    if(row.errorCode==FORM_OWNER_INPUT) {
+                        check(!text.trimStart().startsWith("/")&&row.threadId==threadId&&row.branchId==branchId&&
+                            row.status=="paused"&&app.repository.chat.hasCurrentRunBinding(row))
+                        val original=QueuedChatRequest.fromJson(row.contextJson)
+                        check(supportsOwnerChoices(original))
+                        val replyId=UUID.nameUUIDFromBytes("respondent-reply:$runId".toByteArray(Charsets.UTF_8)).toString()
+                        submit(text,threadId,original.modelId,emptyList(),replyId,branchId,
+                            previousRunId=runId,singleAssistant=true,choiceSource=original,formQuestion=row)
+                        return@launch
+                    }
                     check(row.threadId==threadId&&row.branchId==branchId&&row.status=="paused"&&row.errorCode==GOAL_OWNER_INPUT)
                     val access=app.repository.chat.accessScope(threadId)
                     val goal=checkNotNull(goals.loadGuarded(access))
@@ -739,7 +750,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 return@launch
             }
             if(source?.errorCode==GOAL_OWNER_INPUT) {
-                sendGoalOwnerAnswer(runId,choice.label,threadId,branchId)
+                sendTaskAnswer(runId,choice.label,threadId,branchId)
                 return@launch
             }
             submit(choice.label,threadId,original.modelId,emptyList(),UUID.randomUUID().toString(),expectedBranchId=branchId,
@@ -748,7 +759,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     private fun submit(inputText:String,threadId:String,model:String,snapshot:List<com.user.localagent.workspace.ChatAttachment>,reservedRunId:String,expectedBranchId:String?=null,
-        previousRunId:String?=null,remoteAuthority:(()->Boolean)?=null,remoteThreadRevision:Long?=null,publicResearchOnly:Boolean=false,singleAssistant:Boolean=false,choiceSource:QueuedChatRequest?=null):Boolean {
+        previousRunId:String?=null,remoteAuthority:(()->Boolean)?=null,remoteThreadRevision:Long?=null,publicResearchOnly:Boolean=false,singleAssistant:Boolean=false,choiceSource:QueuedChatRequest?=null,
+        formQuestion:ChatRunRecord?=null):Boolean {
         val submission=com.user.localagent.core.ConversationSubmissionPolicy.parse(inputText)
         val routedInput=if(submission.explicitModeCommand!=null) {
             if(submission.commandOnly&&submission.explicitModeCommand!="/goal"&&snapshot.isEmpty()) {
@@ -801,12 +813,15 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 selection,if(ExternalAgentSettings.isCloud(selection))selection else automaticModel,text,imageOnly,
                 allowCloudPersonalData=mode!=AgentWorkMode.RESEARCH.wireName&&externalAuthority.allowsPersonalData)
             if(choiceSource!=null)check(resolvedModel==choiceSource.modelId){"OWNER_CHOICE_MODEL_CHANGED"}
+            if(formQuestion!=null)check(choiceSource!=null&&choiceSource.capturedPcRevision==pcTextAuthority.revision&&
+                choiceSource.workspaceBinding==binding&&choiceSource.projectId==thread.projectId)
             val run=app.repository.chat.enqueueUserRun(threadId,thread.activeBranchId,text,resolvedModel,thinking,runId=reservedRunId,
-                expectedPreviousRunId=previousRunId,remoteTestThreadRevision=remoteThreadRevision,ownerChoice=choiceSource!=null,
+                expectedPreviousRunId=previousRunId,remoteTestThreadRevision=remoteThreadRevision,ownerChoice=choiceSource!=null&&formQuestion==null,
+                expectedFormQuestion=formQuestion,
                 beforeCommit={
                     check(remoteAuthority?.invoke()!=false){"REMOTE_TEST_AUTHORITY_CHANGED"}
                     if(choiceSource!=null)check(selectionReady.value&&selectedThreadId.value==threadId&&
-                        viewportBranchId==thread.activeBranchId&&draft.value.isBlank()&&app.chatAttachments.state.value.isEmpty()){
+                        viewportBranchId==thread.activeBranchId&&(formQuestion!=null||draft.value.isBlank())&&app.chatAttachments.state.value.isEmpty()){
                         "OWNER_CHOICE_SCOPE_CHANGED"
                     }
                 }){user,run->
@@ -821,7 +836,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     pcDataBinding=choiceSource.pcDataBinding, kakaoReadBinding=choiceSource.kakaoReadBinding,
                     pcImageRecoveryAllowed=choiceSource.pcImageRecoveryAllowed,capturedPcRevision=choiceSource.capturedPcRevision,
                     capturedPcTextDefault=choiceSource.capturedPcTextDefault,
-                    cloudReadOnlyModes=choiceSource.cloudReadOnlyModes,screenVisualBinding=choiceSource.screenVisualBinding
+                    cloudReadOnlyModes=choiceSource.cloudReadOnlyModes,screenVisualBinding=choiceSource.screenVisualBinding,
+                    formReplyWorkRoot=formQuestion?.let {choiceSource.formReplyWorkRoot?:it.id},
+                    formReplyId=formQuestion?.let {Json.parseToJsonElement(it.contextJson).jsonObject.getValue("hostQuestionFormId").jsonPrimitive.content}
                 )).also {submitted=it}.toJson()
             }
             committed=true
@@ -2483,7 +2500,9 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     check(app.repository.chat.project(request.projectId)?.revision==storedContext.projectRevision)
             },onLaunchRequest=onLaunchRequest,
             officePersona=officePersona+" "+AssistantPolicy.PUBLIC_ASSISTANT_ANSWER+wrapUp+(if(request.goalSegment!=null)
-                " This run is one segment of a saved goal. Plan get_goal and read_goal_progress when needed. Continue from host-recorded results, verify the exact current target, and include verify_goal_criterion for a typed proof. Consider a different authorized read after a known no-effect failure. Do not repeat confirmed writes." else if(authRead==null&&request.allowTools&&request.officeStage==null&&request.mode in setOf("act","debug"))
+                " This run is one segment of a saved goal. Plan get_goal and read_goal_progress when needed. Continue from host-recorded results, verify the exact current target, and include verify_goal_criterion for a typed proof. Consider a different authorized read after a known no-effect failure. Do not repeat confirmed writes." else if(request.formReplyId!=null)
+                " This is the owner's reply to the preceding question about the open form. Start with read_pc_browser_page on the existing session. Follow the original request using the supplied answers. Check selected options by their question group, ask only for missing facts, and verify the site's submission receipt before reporting completion."
+                else if(authRead==null&&request.allowTools&&request.officeStage==null&&request.mode in setOf("act","debug"))
                 " When the user asks you to carry out a multi-step task that needs a wait or later resumption, use create_goal and start_goal before doing the business steps in this run. Create a new draft only if there is no saved goal. Preserve the original task, all constraints, and every required approval." else "")+if(authRead!=null)
                 " The owner completed login on the phone. Continue the original request. Include $authRead in the plan and execute it first on the authenticated browser. Do not replay previous effects."
                 else "")
@@ -2789,7 +2808,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             }
             val resultState=report.getValue("state").jsonPrimitive.content
             if(resultState=="needs_input"){
-                publishProviderQuestion(request,report,client) {
+                publishProviderQuestion(request,report,client,actual.values) {
                     check(authority().permits(capture))
                     controller.close();closed=true
                     persistNativeState(nativeJournal.sealCheckpoint())
@@ -2979,16 +2998,20 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     private suspend fun publishProviderQuestion(request:QueuedChatRequest,report:JsonObject,
-        client:PcExternalAgentClient,closeVerifiedSession:suspend ()->Unit) {
+        client:PcExternalAgentClient,actual:Collection<PhoneAgentExecution>,closeVerifiedSession:suspend ()->Unit) {
         if(pauseForScreenSetup(request))return
         val question=report.getValue("question").jsonPrimitive.content
         val readOnly=requestSteps.all{com.user.localagent.core.ToolReadPolicy.isReadOnly(it.tool)}
         val goalRespondable=request.goalSegment!=null&&requestSteps.none {
             goalUnverifiedEffect(it)||goalUncertainFailure(it)||com.user.localagent.core.PreparedHandoff.pendingEffect(it)
         }
-        val canAnswerInSameTest=(readOnly||goalRespondable)&&question.isNotBlank()&&runCatching {
+        var formId:String?=null
+        val canAnswerInSameTest=question.isNotBlank()&&runCatching {
             val evidence=client.taskEvidence()
-            listOf("pcCalls","unresolvedCalls","preparedCalls").all{evidence.getValue(it).jsonArray.isEmpty()}&&
+            if(request.goal==null&&supportsOwnerChoices(request)&&request.mode in setOf("act","debug")&&
+                requestSteps.size==actual.count {it.proposal.tool !in SkillToolCatalog.names})
+                formId=resumableFormId(evidence,actual)?.takeIf {request.formReplyId==null||request.formReplyId==it}
+            formId!=null||(readOnly||goalRespondable)&&listOf("pcCalls","unresolvedCalls","preparedCalls").all{evidence.getValue(it).jsonArray.isEmpty()}&&
                 evidence.getValue("phoneCalls").jsonArray.all{
                     val call=it.jsonObject
                     call.getValue("state").jsonPrimitive.content=="COMPLETED"&&
@@ -3002,10 +3025,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             return
         }
         closeVerifiedSession()
-        publishActionFinal(request,requestAuthorizedTools,"답 기다리는 중",true,
-            if(goalRespondable)GOAL_OWNER_INPUT else com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,
-            com.user.localagent.core.NextActionQuestion.readChoices(report["choices"]),
-            verbatim=question,action="reply")
+        publishActionFinal(request,requestAuthorizedTools,if(formId!=null)"설문에 필요한 답 기다리는 중" else "답 기다리는 중",true,
+            if(goalRespondable)GOAL_OWNER_INPUT else if(formId!=null)FORM_OWNER_INPUT else com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,
+            if(formId==null)com.user.localagent.core.NextActionQuestion.readChoices(report["choices"]) else emptyList(),
+            verbatim=question,action="reply",questionFormId=formId)
     }
 
     private suspend fun publishVerifiedCloudAnswer(
@@ -4305,12 +4328,13 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         return null
     }
     private suspend fun storeOwnerChoices(request:QueuedChatRequest,code:String,
-        choices:List<com.user.localagent.core.NextActionQuestion.Choice>,question:String?=null){
+        choices:List<com.user.localagent.core.NextActionQuestion.Choice>,question:String?=null,formId:String?=null){
         val metadata=buildJsonObject {
             if(choices.isNotEmpty()&&supportsOwnerChoices(request))
                 put(com.user.localagent.core.NextActionQuestion.CHOICES_KEY,JsonArray(choices.map {it.toJson()}))
             if(code==GOAL_OWNER_INPUT&&question!=null)
                 goalOwnerQuestionText(JsonPrimitive(question))?.let {put(GOAL_OWNER_QUESTION_TEXT,it)}
+            if(code==FORM_OWNER_INPUT)put("hostQuestionFormId",checkNotNull(formId))
         }
         val stored=if(metadata.isEmpty())null else app.repository.chat.run(request.runId)?.let {row->
             val old=Json.parseToJsonElement(row.contextJson).jsonObject
@@ -4397,7 +4421,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
      */
     private suspend fun publishActionFinal(request:QueuedChatRequest,required:Set<String>,reason:String,paused:Boolean,
         pauseCode:String="execution_not_verified",choices:List<com.user.localagent.core.NextActionQuestion.Choice> = emptyList(),
-        modelText:String?=null,verbatim:String?=null,action:String?=null,instruction:String?=null){
+        modelText:String?=null,verbatim:String?=null,action:String?=null,instruction:String?=null,questionFormId:String?=null){
         if(paused && (pauseCode=="execution_not_verified" || pauseCode.startsWith("partial_") ||
                 observedOutcomes.any { !it.result.success })) {
             FailureLog.taskStop(context,request.runId,"chat_paused",pauseCode,null,observedOutcomes)
@@ -4410,7 +4434,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         hostNotice(request,reason,action,instruction)
         if(paused){
             persistStepEvidence()
-            storeOwnerChoices(request,pauseCode,choices,verbatim)
+            storeOwnerChoices(request,pauseCode,choices,verbatim,questionFormId)
             status.value=RunStatusLabels.phases.getValue(RunStatusLabels.phaseId("paused",pauseCode))
         }
     }
@@ -5451,6 +5475,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
 
     private suspend fun enforceGoalToolFence(request:QueuedChatRequest,call:ToolCall) {
+        request.formReplyId?.let {expected->
+            if(call.name!=com.user.localagent.core.PcBrowserToolCatalog.READ&&observedOutcomes.none {
+                    it.call.name==com.user.localagent.core.PcBrowserToolCatalog.READ&&it.result.success&&
+                        it.result.verification==VerificationState.VERIFIED&&runCatching {
+                            val page=Json.parseToJsonElement(it.result.content).jsonObject
+                            page["respondentDraft"]==JsonPrimitive(true)&&page["loginRequired"]==JsonPrimitive(false)&&
+                                com.user.localagent.compute.respondentFormId((page["url"] as? JsonPrimitive)?.contentOrNull)==expected
+                        }.getOrDefault(false)
+                })error("답을 입력할 원래 설문을 먼저 확인해야 해요.")
+        }
         val authRead=pendingBrowserAuthRead(request)
         if(authRead!=null) {
             check(call.name==authRead){"로그인 뒤 같은 브라우저에서 현재 페이지를 먼저 확인해야 해요."}

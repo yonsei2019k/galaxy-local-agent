@@ -560,7 +560,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
     /** User text and its restartable queue envelope commit together before submission is acknowledged. */
     suspend fun enqueueUserRun(threadId:String,branchId:String,text:String,modelId:String,thinking:Boolean,runId:String=UUID.randomUUID().toString(),
         expectedPreviousRunId:String?=null,remoteTestThreadRevision:Long?=null,ownerChoice:Boolean=false,beforeCommit:()->Unit={},
-        expectedGoalQuestion:ChatRunRecord?=null,
+        expectedGoalQuestion:ChatRunRecord?=null,expectedFormQuestion:ChatRunRecord?=null,
         contextFactory:(MessageRecord,ChatRunRecord)->String):ChatRunRecord=database.withTransaction {
         if(remoteTestThreadRevision!=null){
             val thread=activeBranch(threadId,branchId)
@@ -576,6 +576,14 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
                 source.errorCode==com.user.localagent.GOAL_OWNER_INPUT&&source.threadId==threadId&&
                 source.branchId==branchId&&source.modelId==modelId)
             checkBinding(source)
+        }
+        if(expectedFormQuestion!=null){
+            val source=checkNotNull(dao.run(expectedFormQuestion.id))
+            check(expectedPreviousRunId==source.id&&!ownerChoice&&expectedGoalQuestion==null&&source==expectedFormQuestion&&
+                source.status=="paused"&&source.errorCode==com.user.localagent.FORM_OWNER_INPUT&&source.threadId==threadId&&
+                source.branchId==branchId&&source.modelId==modelId)
+            checkBinding(source)
+            dao.run(source.copy(errorCode="form_answer_received",updatedAt=now()))
         }
         if(ownerChoice){
             val source=dao.run(checkNotNull(expectedPreviousRunId))

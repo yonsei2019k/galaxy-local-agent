@@ -191,7 +191,7 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
         if(run.id in unavailable)events+=UiRunActivityEvent("unavailable:${run.id}",UiWorkEventKind.CONTEXT,"일부 기록을 못 불러옴",evidence=UiWorkEvidence.UNVERIFIED)
         val total=maxOf(totals[run.id]?:0,records.size.toLong())
         val waitingForReply=run.status=="paused"&&run.errorCode in setOf(
-            com.user.localagent.core.NextActionQuestion.PAUSE_CODE,com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,GOAL_OWNER_INPUT)
+            com.user.localagent.core.NextActionQuestion.PAUSE_CODE,com.user.localagent.core.NextActionQuestion.CLOUD_PAUSE_CODE,GOAL_OWNER_INPUT,FORM_OWNER_INPUT)
         val choices=if(waitingForReply)runCatching {
             val metadata=Json.parseToJsonElement(run.contextJson).jsonObject
             com.user.localagent.core.NextActionQuestion.readChoices(metadata[com.user.localagent.core.NextActionQuestion.CHOICES_KEY])
@@ -199,7 +199,7 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
         val context=contexts.getValue(run.id)
         val history=ChatExecutionReport.read(context)
         val segment=context["goalSegment"] as? JsonObject
-        val reportGroup=context["browserWorkRootRunId"]?.jsonPrimitive?.contentOrNull
+        val reportGroup=context["formReplyWorkRoot"]?.jsonPrimitive?.contentOrNull?:context["browserWorkRootRunId"]?.jsonPrimitive?.contentOrNull
             ?:segment?.get("rootRunId")?.jsonPrimitive?.contentOrNull
             ?:context["browserAuthParentRunId"]?.jsonPrimitive?.contentOrNull?:run.id
         val mode=runCatching{val value=Json.parseToJsonElement(run.contextJson).jsonObject["mode"]?.jsonPrimitive?.content?:"act";AgentWorkMode.parse(value).wireName}.getOrDefault("act")
@@ -220,6 +220,7 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
             waitingForReply=waitingForReply,replyChoices=choices,waitingForGoal=card.phase=="waiting_time",
             goalWaitDetail=runCatching { Json.parseToJsonElement(run.contextJson).jsonObject["hostGoalWaitDetail"]?.jsonPrimitive?.content.orEmpty() }.getOrDefault(""),
             userMessageId=run.userMessageId,finishedAt=run.finishedAt,goalOwnerReply=waitingForReply&&run.errorCode==GOAL_OWNER_INPUT,
+            formOwnerReply=waitingForReply&&run.errorCode==FORM_OWNER_INPUT,
             executionReport=report,reportGroup=reportGroup,
             executionReportEndsWithStatus=report.isNotEmpty()&&report.last()==ChatExecutionReport.state(run.status,run.errorCode,context,card),
             receipt=ActionReceiptCard.read(context),
