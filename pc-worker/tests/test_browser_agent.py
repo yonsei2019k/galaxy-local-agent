@@ -6,6 +6,67 @@ import browser_agent as b
 
 
 class WorkSessions(unittest.TestCase):
+    def test_unrelated_work_continues_while_another_profile_is_closing(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        for expire in (False, True):
+            with self.subTest(expire=expire), ThreadPoolExecutor(3) as executor:
+                now = [0]
+                sessions = b.BrowserWorkSessions(factory=Mock, limit=2, idle_seconds=10, clock=lambda: now[0])
+                a, active = '1' * 64, '2' * 64
+                started, finish = Event(), Event()
+                def close():
+                    started.set()
+                    finish.wait(5)
+                def read(work, create=False):
+                    with sessions.borrow('owner', work, create=create) as page:
+                        return page
+                read(a, True).dispose.side_effect = close
+                now[0] = 9
+                other = read(active, True)
+                now[0] = 11
+                closing = executor.submit(read, '3' * 64, True) if expire else executor.submit(sessions.release, 'owner', a)
+                try:
+                    self.assertTrue(started.wait(2))
+                    self.assertIs(other, executor.submit(read, active).result(timeout=1))
+                finally:
+                    finish.set()
+                closing.result(timeout=2)
+                with self.assertRaisesRegex(b.BrowserError, 'BROWSER_WORK_SESSION_GONE'):
+                    read(a)
+
+    def test_retiring_profile_keeps_its_slot_until_cleanup_even_if_cleanup_fails(self):
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError
+        from threading import Event
+
+        factory = Mock(side_effect=[Mock(), Mock()])
+        pool = b.BrowserWorkSessions(factory=factory, limit=1)
+        with pool.borrow('owner', '1' * 64, create=True) as original:
+            entered, finish = Event(), Event()
+            def fail_close():
+                entered.set()
+                finish.wait(5)
+                raise OSError('cleanup error')
+            original.dispose.side_effect = fail_close
+        def open_other():
+            with pool.borrow('owner', '2' * 64, create=True) as other:
+                return other
+        with ThreadPoolExecutor(2) as executor:
+            closing = executor.submit(pool.release, 'owner', '1' * 64)
+            try:
+                self.assertTrue(entered.wait(2))
+                next_work = executor.submit(open_other)
+                with self.assertRaises(TimeoutError):
+                    next_work.result(timeout=0.1)
+                self.assertEqual(1, factory.call_count)
+            finally:
+                finish.set()
+            with self.assertRaises(OSError):
+                closing.result(timeout=2)
+            self.assertIsNot(original, next_work.result(timeout=2))
+        pool.dispose()
+
     def test_element_identity_and_context_are_part_of_the_snapshot(self):
         url = 'https://fixture.example/'
         item = {'ref': 'e1', 'tag': 'button', 'label': 'Details',

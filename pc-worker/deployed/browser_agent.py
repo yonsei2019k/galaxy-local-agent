@@ -461,7 +461,7 @@ SNAPSHOT_JS = r"""(() => {
   const controlsIncomplete = nodes.length > 4096 || ordered.length > MAX_ELEMENTS;
   const hasNestedContent = !!document.querySelector('iframe,frame') ||
     Array.prototype.slice.call(document.querySelectorAll('*'), 0, 4096).some(node => !!node.shadowRoot);
-  return {url: location.href, title: document.title.slice(0, 200), text, elements: out,
+  return {url: location.href, documentEpoch: registry.epoch, title: document.title.slice(0, 200), text, elements: out,
           ...(form && formHistory ? {respondentForm: formMatch[1], formHistory} : {}),
           ...(sectionText ? {approvalText: bodyText.slice(0, MAX_TEXT)} : {}),
     navigation: {canScrollUp: !!scroll && scroll.scrollTop > 2,
@@ -1084,6 +1084,40 @@ class BrowserAgent:
         self.timed_out_navigation = None
         return True
 
+    def _rendered_snapshot(self):
+        first = self.page.evaluate(SNAPSHOT_JS, timeout=20)
+        if not isinstance(first, dict):
+            raise BrowserError('PAGE_UNREADABLE', 502)
+        epoch = first.get('documentEpoch')
+        status = first.get('httpStatus')
+        if (first.get('credentialView') or first.get('elements') or first.get('text', '').strip()
+                or type(status) is int and 400 <= status < 600
+                or not isinstance(epoch, str) or not epoch or not url_allowed(first.get('url', ''))):
+            return first
+        # DOM readiness alone does not mean that a client-rendered form or result has appeared.
+        # Bind every observation to this document. Never replay the action that led here.
+        observe = """(async (expectedUrl, epoch) => {
+            const doc = document, key = Symbol.for('ziphap.browser.element-identities');
+            for (const delay of [120, 280, 550, 950]) {
+                await new Promise(resolve => setTimeout(resolve, delay));
+                if (document !== doc || location.href !== expectedUrl || doc[key]?.epoch !== epoch) return null;
+                const current = """ + SNAPSHOT_JS + """;
+                if (current.credentialView || current.elements.length || current.text.trim() || current.httpStatus >= 400)
+                    return current;
+            }
+            return null;
+        })"""
+        try:
+            current = self.page.evaluate(f'{observe}({json.dumps(first["url"])},{json.dumps(epoch)})', timeout=3)
+        except TimeoutError:
+            return first
+        except BrowserError as error:
+            if error.code == 'DEVTOOLS_TIMEOUT' or error.code.startswith(('DEVTOOLS_EXECUTION_CONTEXT_WAS_DESTROYED',
+                                                                         'DEVTOOLS_INSPECTED_TARGET_NAVIGATED')):
+                return first
+            raise
+        return current if isinstance(current, dict) else first
+
     def _read(self):
         if self.open_error is not None and not self._late_open_committed():
             return {'error': self.open_error, 'dataOnly': True}
@@ -1096,8 +1130,7 @@ class BrowserAgent:
                 self.snapshot = None
                 self.owner_login_return_url = HALLYM_CLASSROOM
                 return {'loginRequired': True, 'dataOnly': True, 'loginOrigin': HALLYM_ORIGIN}
-        value = self.page.evaluate(SNAPSHOT_JS, timeout=20)
-        if not isinstance(value, dict): raise BrowserError('PAGE_UNREADABLE', 502)
+        value = self._rendered_snapshot()
         if not url_allowed(value.get('url', '')):
             self.snapshot = None
             return {'url': '', 'blocked': True, 'message': '이 페이지는 브라우저 에이전트가 읽지 않습니다.'}
@@ -1633,29 +1666,46 @@ class BrowserWorkSessions:
         self.clock = clock
         self.limit = limit
         self.idle_seconds = idle_seconds
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
         self.sessions = {}
+        self.closing = set()
+
+    def _finish_close(self, key, browser):
+        try:
+            browser.dispose()
+        finally:
+            with self.lock:
+                self.closing.remove(key)
+                self.lock.notify_all()
 
     @contextmanager
     def borrow(self, owner, work, *, create):
         if not isinstance(work, str) or not re.fullmatch(r'[a-f0-9]{64}', work):
             raise BrowserError('BROWSER_WORK_SHAPE')
         key = (owner, work)
-        with self.lock:
-            now = self.clock()
-            for stale, (browser, users, used) in list(self.sessions.items()):
-                if not users and now - used >= self.idle_seconds:
-                    del self.sessions[stale]
-                    browser.dispose()
-            current = self.sessions.get(key)
-            if current is None:
-                if not create:
-                    raise BrowserError('BROWSER_WORK_SESSION_GONE', 409)
-                if len(self.sessions) >= self.limit:
-                    raise BrowserError('BROWSER_WORK_CAPACITY', 429)
-                current = (self.factory(), 0, now)
-            browser, users, _ = current
-            self.sessions[key] = (browser, users + 1, now)
+        while True:
+            with self.lock:
+                self.lock.wait_for(lambda: key not in self.closing)
+                now = self.clock()
+                stale = next((k for k, (_, users, used) in self.sessions.items()
+                              if not users and now - used >= self.idle_seconds), None)
+                if stale is None:
+                    current = self.sessions.get(key)
+                    if current is None:
+                        if not create:
+                            raise BrowserError('BROWSER_WORK_SESSION_GONE', 409)
+                        if len(self.sessions) >= self.limit:
+                            raise BrowserError('BROWSER_WORK_CAPACITY', 429)
+                        if len(self.sessions) + len(self.closing) >= self.limit:
+                            self.lock.wait()
+                            continue
+                        current = (self.factory(), 0, now)
+                    browser, users, _ = current
+                    self.sessions[key] = (browser, users + 1, now)
+                    break
+                retired, _, _ = self.sessions.pop(stale)
+                self.closing.add(stale)
+            self._finish_close(stale, retired)
         try:
             yield browser
         finally:
@@ -1667,6 +1717,7 @@ class BrowserWorkSessions:
     def release(self, owner, work):
         key = (owner, work)
         with self.lock:
+            self.lock.wait_for(lambda: key not in self.closing)
             session = self.sessions.get(key)
             if session is None:
                 return {'closed': True}
@@ -1674,11 +1725,13 @@ class BrowserWorkSessions:
             if users:
                 raise BrowserError('BROWSER_WORK_BUSY', 409)
             del self.sessions[key]
-            browser.dispose()
-            return {'closed': True}
+            self.closing.add(key)
+        self._finish_close(key, browser)
+        return {'closed': True}
 
     def dispose(self):
         with self.lock:
+            self.lock.wait_for(lambda: not self.closing)
             for browser, _, _ in self.sessions.values():
                 browser.dispose()
             self.sessions.clear()

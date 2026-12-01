@@ -110,6 +110,83 @@ except ImportError:
 @unittest.skipUnless(sync_playwright and any(Path(p).is_file() for p in browser.CHROME_CANDIDATES),
                      'Headless browser fixture requires Playwright and installed Chrome')
 class OwnerLogin(unittest.TestCase):
+    def test_late_form_and_click_result_are_read_without_repeating_the_action(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        url = 'https://example.org/delayed-form'
+        agent = browser.BrowserAgent()
+        self.addCleanup(agent.dispose)
+        agent._ensure()
+        with sync_playwright() as pw:
+            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            context = chrome.contexts[0]
+            context.route(url, lambda route: route.fulfill(content_type='text/html', body='<body></body>'))
+            def exercise():
+                evaluate = agent.page.evaluate
+                observations = []
+                def observe(script, **kwargs):
+                    result = evaluate(script, **kwargs)
+                    if script == browser.SNAPSHOT_JS and not result.get('elements') and not result.get('text'):
+                        observations.append(True)
+                        # Hydration starts only after the worker really observed the empty document.
+                        if len(observations) == 1:
+                            evaluate("""setTimeout(() => {
+                              const b = document.createElement('button');
+                              b.textContent = 'Next';
+                              b.onclick = () => { window.clicks = (window.clicks || 0) + 1; b.remove(); };
+                              document.body.append(b);
+                            }, 180)""")
+                        elif len(observations) == 2:
+                            evaluate("setTimeout(() => document.body.textContent = 'Details loaded', 180)")
+                    return result
+                with patch.object(agent.page, 'evaluate', observe):
+                    initial = agent.open({'url': url})
+                    self.assertIn('Next', initial.get('text', ''))
+                    outcome = agent.act(dict(snapshotId=initial['snapshotId'], action='click', ref=initial['elements'][0]['ref']))
+                    self.assertIn('Details loaded', outcome.get('text', ''))
+                    self.assertEqual(1, evaluate('window.clicks'))
+                    self.assertEqual(2, len(observations))
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                wait_for_worker(worker.submit(exercise), context.pages[0])
+
+    def test_delayed_observation_preserves_auth_and_document_boundaries(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        url = 'https://example.org/delayed'
+        agent = browser.BrowserAgent()
+        self.addCleanup(agent.dispose)
+        agent._ensure()
+        with sync_playwright() as pw:
+            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            context = chrome.contexts[0]
+            context.route(url, lambda route: route.fulfill(content_type='text/html', body='<body></body>'))
+            def exercise():
+                evaluate = agent.page.evaluate
+                for mode, change in [
+                    ('blank', ''),
+                    ('auth', "document.body.innerHTML = '<input type=password>private test notice'"),
+                    ('changed_url', "history.pushState({}, '', '/different'); document.body.textContent = 'Unrelated'"),
+                    ('new_document', "location.reload()"),
+                ]:
+                    with self.subTest(mode=mode):
+                        def observe(script, **kwargs):
+                            result = evaluate(script, **kwargs)
+                            if script == browser.SNAPSHOT_JS:
+                                evaluate('setTimeout(() => {' + change + '}, 20)')
+                            return result
+                        with patch.object(agent.page, 'evaluate', observe):
+                            page = agent.open({'url': url})
+                        if mode == 'auth':
+                            self.assertTrue(page.get('loginRequired'))
+                            self.assertNotIn('text', page)
+                        else:
+                            self.assertEqual('PAGE_CONTENT_UNAVAILABLE', page.get('error'))
+                        self.assertNotIn('snapshotId', page)
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                wait_for_worker(worker.submit(exercise), context.pages[0])
+
     def test_lost_navigation_reply_on_switching_services_does_not_require_a_second_visit(self):
         from concurrent.futures import ThreadPoolExecutor
         from unittest.mock import patch

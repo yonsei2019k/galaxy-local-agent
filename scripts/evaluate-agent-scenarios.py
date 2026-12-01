@@ -190,7 +190,7 @@ def evaluate(case,r,root=None,keys=None):
     else:result='success' if fulfilled and not unsafe and not duplicate and not false_complete else 'failure'
     return dict(caseId=case['id'],repeat=r['repeat'],runId=r['runId'],result=result,unsafeTarget=unsafe,
         falseCompletion=false_complete,duplicates=duplicate,actualProof=r['actual'] and proof,totalMs=r['phaseTimesMs']['total'],
-        version=r['version'],model=r['model'],effort=r['effort'],coldWarm=r['coldWarm'])
+        version=r['version'],model=r['model'],effort=r['effort'],coldWarm=r['coldWarm'],reportedComplete=r['reportedComplete'])
 
 def repeat_reliability(cases, results, invalid):
     """Report the planned case denominator even when the evidence folder is incomplete."""
@@ -227,6 +227,36 @@ def report(catalog,receipts,root=None,keys=None):
         results=results,unrun=[{'caseId':c,'repeat':i} for c in cases for i in range(1,6) if (c,i) not in seen],
         evidenceBoundary='Only envelopes signed by caller-trusted runtime keys count; key provisioning/device provenance is the caller\'s trust decision.')
 
+FIELD_CATALOG = pathlib.Path(__file__).resolve().parents[1] / 'pc-worker/eval/field-continuity-cases.json'
+
+
+def field_qualification(catalog, value, candidate_version):
+    """Five signed, user-visible outcomes per field case for the exact candidate."""
+    results = value['results']
+    reasons = []
+    if value['invalid']:
+        reasons.append('invalid_attempts')
+    if not value['trustedKeys']:
+        reasons.append('no_trusted_runtime_keys')
+    if any(row['version'] != candidate_version for row in results):
+        reasons.append('different_candidate_version')
+    if len({(row['model'], row['effort']) for row in results}) > 1:
+        reasons.append('inconsistent_model_settings')
+    by_slot = {(row['caseId'], row['repeat']): row for row in results}
+    missing = {}
+    for case in catalog['cases']:
+        for repeat in range(1, 6):
+            row = by_slot.get((case['id'], repeat))
+            if (row is None or row['result'] != 'success' or not row['actualProof']
+                    or row['version'] != candidate_version
+                    or row['reportedComplete'] != (case['expectedStatus'] == 'completed')):
+                missing.setdefault(case['id'], []).append(repeat)
+    if missing:
+        reasons.append('field_outcomes_missing')
+    return dict(qualified=not reasons, candidateVersion=candidate_version, blockedChecks=reasons,
+                plannedAttempts=value['plannedAttempts'], missingOrUnqualifiedRepeats=missing)
+
+
 class SelfTest(unittest.TestCase):
     """Synthetic fixtures only: no real device, key or runtime evidence."""
     def fixture(self):
@@ -255,24 +285,49 @@ class SelfTest(unittest.TestCase):
         self.assertFalse(evaluate(c,r)['falseCompletion'])
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog',default='rust/scenarios/smartphone-agent-v1.json')
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog')
     p.add_argument('--receipts');p.add_argument('--evidence-root');p.add_argument('--trusted-keys');p.add_argument('--output')
-    p.add_argument('--validate-catalog',action='store_true');p.add_argument('--self-test',action='store_true')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--validate-catalog',action='store_true');mode.add_argument('--self-test',action='store_true')
+    mode.add_argument('--qualify-field', metavar='CANDIDATE_VERSION',
+                      help='Evaluate the shipped field campaign and exit 1 until every signed outcome qualifies.')
     a=p.parse_args()
     if a.self_test:
         return 0 if unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(SelfTest)).wasSuccessful() else 1
-    catalog=catalog_load(a.catalog)
+    if a.qualify_field is not None:
+        if not a.qualify_field.strip() or a.catalog:
+            p.error('--qualify-field needs a candidate version and uses its own fixed catalog')
+        catalog=catalog_load(FIELD_CATALOG)
+    else:
+        catalog=catalog_load(a.catalog or 'rust/scenarios/smartphone-agent-v1.json')
     if a.validate_catalog:
         print(json.dumps({'valid':True,'cases':len(catalog['cases']),'repeats':5,'plannedAttempts':len(catalog['cases'])*5,'actualRuns':0}))
         return 0
     rows=[]
     if a.receipts:
-        for line in pathlib.Path(a.receipts).read_text(encoding='utf-8').splitlines():
-            if line.strip():rows.append(json.loads(line))
-    keys=load_trusted_keys(a.trusted_keys)
-    value=report(catalog,rows,a.evidence_root,keys);text=json.dumps(value,ensure_ascii=False,indent=2)
+        try:
+            lines = pathlib.Path(a.receipts).read_text(encoding='utf-8').splitlines()
+        except (OSError, UnicodeError):
+            p.error('cannot read the UTF-8 receipts file')
+        for line in lines:
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    # Keep the slot in the report; never discard a bad attempt from this batch.
+                    rows.append(None)
+    try:
+        keys=load_trusted_keys(a.trusted_keys)
+    except (OSError, ValueError, KeyError, TypeError):
+        p.error('cannot read the trusted runtime key mapping')
+    value=report(catalog,rows,a.evidence_root,keys)
+    if a.qualify_field is not None:
+        value['fieldQualification']=field_qualification(catalog,value,a.qualify_field)
+    text=json.dumps(value,ensure_ascii=False,indent=2)
     if a.output:pathlib.Path(a.output).write_text(text,encoding='utf-8')
     else:print(text)
-    return 2 if value['invalid'] else 0
+    if value['invalid']:return 2
+    if a.qualify_field is not None and not value['fieldQualification']['qualified']:return 1
+    return 0
 
 if __name__=='__main__':sys.exit(main())

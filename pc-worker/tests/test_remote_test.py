@@ -16,6 +16,36 @@ class Clock:
 
 
 class RemoteTestQueueTests(unittest.TestCase):
+    def test_pickup_deadline_expires_only_unclaimed_work_and_releases_its_followup_slot(self):
+        clock = Clock()
+        queue = remote.RemoteTestQueue(clock=self.clock, monotonic=clock)
+        parent = queue.enqueue({'text': 'first'})['requestId']
+        queue.claim()
+        queue.report(parent, {'state': 'completed', 'canFollowUp': True})
+        follow = {'text': 'continue', 'afterRequestId': parent, 'claimWithinSeconds': 30}
+        late = queue.enqueue(follow)['requestId']
+        self.clock.now -= 300
+        clock.now += 30
+        self.assertIsNone(queue.claim()['request'])
+        self.assertEqual('expired_unclaimed', queue.status(late)['state'])
+        with self.assertRaisesRegex(remote.RemoteTestError, 'NOT_CLAIMED'):
+            queue.report(late, {'state': 'completed'})
+        current = queue.enqueue(follow)['requestId']
+        self.assertEqual(current, queue.claim()['request']['requestId'])
+        clock.now += 60
+        self.assertEqual('claimed', queue.status(current)['state'])
+        queue.report(current, {'state': 'completed'})
+        with self.assertRaisesRegex(remote.RemoteTestError, 'FOLLOW_UP_UNAVAILABLE'):
+            queue.enqueue(follow)
+
+    def test_pickup_window_is_typed_and_optional(self):
+        for value in (False, 0, 2.5, None, remote.CLAIM_TTL_S + 1):
+            with self.assertRaisesRegex(remote.RemoteTestError, 'CLAIM_WINDOW'):
+                self.queue.enqueue({'text': 'test', 'claimWithinSeconds': value})
+        legacy = self.queue.enqueue({'text': 'test'})['requestId']
+        self.clock.now += 300
+        self.assertEqual(legacy, self.queue.claim()['request']['requestId'])
+
     def test_public_research_scope_is_typed_and_a_successor_cannot_widen_it(self):
         queue = remote.RemoteTestQueue(Clock())
         with self.assertRaises(remote.RemoteTestError):

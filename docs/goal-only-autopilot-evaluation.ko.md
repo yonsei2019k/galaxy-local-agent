@@ -20,6 +20,18 @@
 
 증거에 각 관찰이 포함돼야 한다. 시험 양식에서 접수를 재현한 결과, 예약을 등록한 기록, 서명 없는 요약은 실제 사용자 업무 성공 건수에 포함하지 않는다. 한 과제의 다섯 회차 모두 같은 버전·모델·추론 설정에서 통과했을 때 반복 통과 한 건으로 집계한다. 섞이거나 부족한 회차는 분모에 남긴다.
 
+### 시범 배포 후보 확인
+
+운영 PC에서 `python pc-worker/eval/public_service_smoke.py`를 실행하면 별도 브라우저로 코레일, SRT, 정부24, 코레일 순서로 이동한다. 각 페이지를 연 직후와 다시 읽은 뒤에 주소와 필요한 버튼을 확인한다. 조회에 쓴 임시 세션을 닫아야 통과한다. 출력에는 서비스 이름, 단계, 소요 시간, 빠진 항목이 남는다. 예약·발급은 별도 현장 과제에서 확인한다.
+
+현장 시험 담당자는 저장소 밖에 보관한 신뢰 키 목록과 실행 기록을 사용한다.
+
+```sh
+python scripts/evaluate-agent-scenarios.py --qualify-field CANDIDATE_VERSION --receipts runs.jsonl --evidence-root evidence --trusted-keys trusted-runtime-keys.json --output field-report.json
+```
+
+세 과제 각각 다섯 회의 실제 결과와 사용자에게 전달된 완료 보고를 확인한다. 버전은 지정한 후보와 일치해야 하고 모델·추론 설정은 전체 회차에서 같아야 한다. 종료 코드 0은 이 세 과제의 통과, 1은 증거 부족 또는 기준 미달, 2는 잘못된 입력을 뜻한다. 전체 출시 판정에는 별도로 [최초 설치 및 시범 운영 기준](commercial-readiness-2026-11-14.ko.md)이 적용된다.
+
 ### 적용한 공개 연구
 
 - 환경에 남은 결과와 에이전트의 보고를 대조하고 첫 시도와 연속 통과를 함께 측정한다. [Anthropic의 에이전트 평가](https://www.anthropic.com/research/demystifying-evals-for-ai-agents), [τ-bench](https://github.com/sierra-research/tau-bench)
