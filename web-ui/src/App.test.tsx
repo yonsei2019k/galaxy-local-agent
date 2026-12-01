@@ -537,7 +537,7 @@ describe('native conversation', () => {
     expect(characters[0].getAttribute('role')).toBe('img')
     expect(characters[0].getAttribute('width')).toBe('120')
     expect(host.querySelector('.welcome h1')?.textContent).toBe('무엇을 해 둘까요?')
-    expect(hero.querySelector('p')?.textContent).toBe('말만 하면 끝까지 챙길게요')
+    expect(hero.querySelector('p')).toBeNull()
     expect(input().placeholder).toBe('메시지 보내기')
     // Header (S1): menu, the small 집순이 over its name, and the round conversation button keep their names.
     expect(host.querySelector('.topbar--center .topbar-who .character-button svg.character')?.getAttribute('width')).toBe('36')

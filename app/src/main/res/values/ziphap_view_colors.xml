@@ -1,14 +1,14 @@
 <!-- Generated from design/tokens.json by scripts/gen-design-tokens.py. Do not edit. -->
 <resources>
-    <color name="zip_token_bg">#F3F4F8</color>
+    <color name="zip_token_bg">#F7F6F3</color>
     <color name="zip_token_surface">#FFFFFF</color>
-    <color name="zip_token_surface_sunken">#F1F3F7</color>
-    <color name="zip_token_divider">#EEF0F4</color>
-    <color name="zip_token_text">#171B33</color>
-    <color name="zip_token_text_sub">#5B6178</color>
-    <color name="zip_token_text_faint">#676D85</color>
-    <color name="zip_token_muted">#5E6480</color>
-    <color name="zip_token_line">#E3E6EF</color>
+    <color name="zip_token_surface_sunken">#F1F0EC</color>
+    <color name="zip_token_divider">#EAE8E2</color>
+    <color name="zip_token_text">#222327</color>
+    <color name="zip_token_text_sub">#53565E</color>
+    <color name="zip_token_text_faint">#64656C</color>
+    <color name="zip_token_muted">#595B62</color>
+    <color name="zip_token_line">#DEDCD5</color>
     <color name="zip_token_cobalt">#3355F0</color>
     <color name="zip_token_cobalt_text">#2E4BE0</color>
     <color name="zip_token_cobalt_soft">#E6EBFF</color>
@@ -24,11 +24,11 @@
     <color name="zip_token_lilac">#7C4DEB</color>
     <color name="zip_token_lilac_text">#6D3FE0</color>
     <color name="zip_token_lilac_soft">#F0E9FF</color>
-    <color name="zip_token_ink">#141318</color>
-    <color name="zip_token_ink_hover">#2C2B33</color>
+    <color name="zip_token_ink">#252529</color>
+    <color name="zip_token_ink_hover">#38383D</color>
     <color name="zip_token_on_ink">#FFFFFF</color>
-    <color name="zip_token_soft">#EFEFF3</color>
-    <color name="zip_token_soft_strong">#E4E4EA</color>
+    <color name="zip_token_soft">#F0EFEB</color>
+    <color name="zip_token_soft_strong">#E5E3DE</color>
     <color name="zip_token_wall_top">#FBE9DC</color>
     <color name="zip_token_wall_bottom">#F6D9C6</color>
     <color name="zip_token_floor">#EAC3A6</color>

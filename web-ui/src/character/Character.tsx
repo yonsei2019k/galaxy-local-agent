@@ -36,6 +36,7 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
   const soft = filtered ? url('soft') : undefined
   const glow = mixHex(c.fill, '#FFFFFF', 0.5)
   const shade = mixHex(c.fill, c.dark, 0.6)
+  const edge = mixHex(c.dark, '#372D45', 0.22)
   const inner = mixHex(c.light, '#FFFFFF', 0.25)
   const face = choice.color === 'snow' || choice.color === 'grey' ? '#FFF8EF' : '#FFF1E4'
   return (
@@ -43,12 +44,25 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
       viewBox="0 0 200 210" width={size} height={size} data-animated={!reduced} data-paused={!visible}
       data-filtered={filtered} data-situation={situation} data-once={look ? look.once : undefined} data-variant={choice.variant} focusable="false" {...a11y}>
       <defs>
-        <radialGradient id={id('hood')} cx="34%" cy="26%" r="82%">
-          <stop offset="0" stopColor={glow} /><stop offset=".46" stopColor={c.fill} /><stop offset="1" stopColor={shade} />
+        <radialGradient id={id('hood')} cx="34%" cy="25%" r="88%">
+          <stop stopColor={inner} /><stop offset=".26" stopColor={glow} /><stop offset=".52" stopColor={c.fill} />
+          <stop offset=".82" stopColor={shade} /><stop offset=".94" stopColor={edge} /><stop offset="1" stopColor={c.dark} />
         </radialGradient>
-        <radialGradient id={id('face')} cx="42%" cy="36%" r="72%">
-          <stop offset="0" stopColor="#FFFDFB" /><stop offset=".7" stopColor={face} /><stop offset="1" stopColor={shade} stopOpacity=".55" />
+        <radialGradient id={id('face')} cx="40%" cy="34%" r="72%">
+          <stop stopColor="#FFFDFB" /><stop offset=".68" stopColor={face} /><stop offset="1" stopColor={mixHex(face, c.dark, .28)} />
         </radialGradient>
+        <linearGradient id={id('seam')} x1="35%" y1="0%" x2="65%" y2="100%">
+          <stop stopColor={c.dark} /><stop offset=".42" stopColor={shade} />
+          <stop offset=".85" stopColor={c.light} /><stop offset="1" stopColor={inner} />
+        </linearGradient>
+        <linearGradient id={id('reflection')} x1="0%" y1="0%" x2="92%" y2="80%">
+          <stop stopColor="#FFFFFF" stopOpacity=".87" /><stop offset=".54" stopColor="#FFFFFF" stopOpacity=".50" />
+          <stop offset="1" stopColor="#FFFFFF" stopOpacity=".06" />
+        </linearGradient>
+        <linearGradient id={id('eye')} x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop stopColor="#4C3C49" /><stop offset=".45" stopColor={INK} />
+          <stop offset=".78" stopColor="#201A24" /><stop offset="1" stopColor="#66505B" />
+        </linearGradient>
         <linearGradient id={id('ao')} x1="0" y1="0" x2="0" y2="1">
           <stop offset=".55" stopColor="#000000" stopOpacity="0" /><stop offset="1" stopColor="#000000" stopOpacity=".22" />
         </linearGradient>
@@ -56,13 +70,15 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
           <stop offset="0" stopColor="#2A1D14" stopOpacity=".26" /><stop offset="1" stopColor="#2A1D14" stopOpacity="0" />
         </radialGradient>
         <linearGradient id={id('prop')} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#FFFFFF" /><stop offset="1" stopColor="#DCE0EA" />
+          <stop stopColor="#FFFFFF" /><stop offset=".16" stopColor="#F7F8FA" />
+          <stop offset=".77" stopColor="#E5E6E9" /><stop offset=".95" stopColor="#CED0D6" /><stop offset="1" stopColor="#EDEEF1" />
         </linearGradient>
         {filtered && <filter id={id('soft')} x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="3.2" /></filter>}
       </defs>
       <ellipse data-layer="ground-shadow" cx="100" cy="196" rx="66" ry="10" fill={url('ground')} />
       <g data-layer="pose">
       <g data-layer="figure">
+      <g data-layer="turn">
       <g data-layer="ears">
       <g key={wiggle} className={wiggle > 0 ? 'character-ears--wiggle' : undefined}>
       {choice.variant === 'bear' && <g data-layer="ears-bear">
@@ -78,41 +94,47 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
         <path d="M146 52 L143 28 L124 44Z" fill={inner} opacity=".7" />
       </g>}
       {choice.variant === 'bunny' && <g data-layer="ears-bunny">
-        <ellipse cx="72" cy="34" rx="15" ry="40" transform="rotate(-12 72 34)" fill={url('hood')} />
-        <ellipse cx="128" cy="34" rx="15" ry="40" transform="rotate(12 128 34)" fill={url('hood')} />
-        <ellipse cx="72" cy="36" rx="7" ry="28" transform="rotate(-12 72 36)" fill={inner} opacity=".7" />
-        <ellipse cx="128" cy="36" rx="7" ry="28" transform="rotate(12 128 36)" fill={inner} opacity=".7" />
+        <ellipse cx="72" cy="37" rx="15" ry="34" transform="rotate(-12 72 37)" fill={url('hood')} />
+        <ellipse cx="128" cy="37" rx="15" ry="34" transform="rotate(12 128 37)" fill={url('hood')} />
+        <ellipse cx="72" cy="38" rx="7" ry="24" transform="rotate(-12 72 38)" fill={inner} opacity=".7" />
+        <ellipse cx="128" cy="38" rx="7" ry="24" transform="rotate(12 128 38)" fill={inner} opacity=".7" />
       </g>}
       </g>
       </g>
       <g data-layer="body">
         <path d={HOOD} fill={url('hood')} />
         <path data-layer="hood-shade" d={HOOD} fill={url('ao')} />
-        <ellipse data-layer="hood-rim" cx="100" cy="116" rx="55" ry="47" fill={shade} opacity={filtered ? '.45' : '.3'} filter={soft} />
+        <path d="M168 91 C180 139 155 174 123 181 C149 166 162 152 168 122 C170 111 170 99 168 91Z" fill={c.light} opacity=".36" filter={soft} />
+      </g>
+      <g data-layer="face-plane">
+        <ellipse data-layer="hood-rim" cx="100" cy="115" rx="53" ry="44" fill={url('seam')} />
         <ellipse data-layer="face" cx="100" cy="114" rx="50" ry="42" fill={url('face')} />
         <ellipse cx="64" cy="130" rx="9" ry="5" fill={CHEEK} opacity=".42" filter={soft} />
         <ellipse cx="136" cy="130" rx="9" ry="5" fill={CHEEK} opacity=".42" filter={soft} />
-      </g>
       <g data-layer="expr" data-expr={exprKey}>
         <path d={e.brow} fill="none" stroke={INK} strokeWidth="3.5" strokeLinecap="round" />
         <g data-layer="gaze">
         <g data-layer="eyes">
           <path d={e.eyeStroke} fill="none" stroke={INK} strokeWidth="5" strokeLinecap="round" />
-          <path d={e.eyeFill} fill={INK} />
+          <path d={e.eyeFill} fill={url('eye')} />
           <path d={e.shine} fill="#FFFFFF" />
         </g>
         </g>
         <path d={e.mouthStroke} fill="none" stroke={INK} strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round" />
         <path d={e.mouthFill} fill={e.mouthColor} />
       </g>
-      <g data-layer="drawstrings">
-        <path d="M90 158 L88 176 M110 158 L112 176" stroke={shade} strokeWidth="4" strokeLinecap="round" />
-        <circle cx="88" cy="178" r="4.2" fill={glow} />
-        <circle cx="112" cy="178" r="4.2" fill={glow} />
       </g>
-      <g data-layer="gloss">
-        {filtered && <ellipse cx="62" cy="60" rx="20" ry="10" transform="rotate(-32 62 60)" fill="#FFFFFF" opacity=".5" filter={soft} />}
-        <ellipse cx="58" cy="58" rx="6" ry="3" transform="rotate(-32 58 58)" fill="#FFFFFF" opacity=".85" />
+      <g data-layer="drawstrings">
+        <path d="M91 160 Q92 167 88 177 M109 160 Q109 168 113 176" fill="none" stroke={shade} strokeWidth="4.5" strokeLinecap="round" />
+        <path d="M90 160 Q91 167 87 176 M108 160 Q108 168 112 175" fill="none" stroke={c.light} strokeWidth="2.6" strokeLinecap="round" />
+        <circle cx="87" cy="178" r="4.2" fill={url('hood')} />
+        <circle cx="112" cy="177" r="4.2" fill={url('hood')} />
+      </g>
+      <g data-layer="gloss" fill={url('reflection')}>
+        {filtered && <path d="M37 83 C43 59 71 39 100 40 C82 44 74 52 66 59 C52 70 44 75 37 83Z" filter={soft} opacity=".90" />}
+        <path d="M45 73 C49 63 61 53 71 49 C75 48 76 50 73 53 C66 59 59 64 53 71 C47 78 43 79 45 73Z" />
+        {filtered && <path d="M79 48 Q83 43 90 43 Q92 44 89 46 Q83 50 79 49Z" />}
+      </g>
       </g>
       </g>
       </g>

@@ -57,7 +57,7 @@ describe('CloudImages', () => {
     })
     expect(props.onPromptChange).toHaveBeenCalledWith('새 프롬프트')
     expect(textarea.maxLength).toBe(2000)
-    expect(host.querySelector('label[for="cloud-images-prompt"]')?.textContent).toBe('프롬프트')
+    expect(host.querySelector('label[for="cloud-images-prompt"]')?.textContent).toBe('만들고 싶은 이미지')
   })
 
   it('disables generate when unavailable and shows the reason', () => {

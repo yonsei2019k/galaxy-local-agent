@@ -3,8 +3,10 @@ package com.user.localagent.connections
 import android.annotation.SuppressLint
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.os.PersistableBundle
 import android.net.Uri
+import com.user.localagent.ui.setPlatformPage
 import android.os.Bundle
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -30,7 +32,15 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import com.user.localagent.core.connections.CoupangReviewEvidence as Evidence
 import org.json.JSONObject
-import kotlin.math.roundToInt
+
+/** The sibling WebView always keeps at least half the safe viewport when the keyboard opens. */
+internal class ReviewControlsViewport(context: Context) : ScrollView(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val boundedHeight = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED) heightMeasureSpec
+            else MeasureSpec.makeMeasureSpec(MeasureSpec.getSize(heightMeasureSpec) / 2, MeasureSpec.AT_MOST)
+        super.onMeasure(widthMeasureSpec, boundedHeight)
+    }
+}
 
 /** The owner's Coupang session and observed product records stay in the app on this phone. */
 class CoupangReviewActivity : ComponentActivity() {
@@ -65,13 +75,14 @@ class CoupangReviewActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val padding = (10 * resources.displayMetrics.density).roundToInt()
-            setPadding(padding, padding, padding, padding)
         }
-        setContentView(root)
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val controlsViewport = ReviewControlsViewport(this).apply { addView(controls) }
+        root.addView(controlsViewport, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        setPlatformPage(root)
         fun text(value: String) = TextView(this).apply {
             this.text = value
-            root.addView(this)
+            controls.addView(this)
         }
 
         text("쿠팡 구매후기").apply {
@@ -79,15 +90,15 @@ class CoupangReviewActivity : ComponentActivity() {
             typeface = resources.getFont(com.user.localagent.runtime.R.font.jua_regular)
         }
         text("집합 앱 안에서 직접 로그인하세요. 조회한 상품 정보는 이 화면에만 표시됩니다.")
-        val navigation = LinearLayout(this).also(root::addView)
+        val navigation = LinearLayout(this).also(controls::addView)
         button(navigation, "주문목록") { open(Evidence.ORDERS) }
         button(navigation, "미작성 후기") { open(Evidence.REVIEWABLE) }
         button(navigation, "뒤로") { scan?.cancel(); if (web.canGoBack()) web.goBack() }
 
-        val actions = LinearLayout(this).also(root::addView)
+        val actions = LinearLayout(this).also(controls::addView)
         button(actions, "현재 목록 확인") { capture() }
         button(actions, "대조 결과") { showResults() }
-        val scanActions = LinearLayout(this).also(root::addView)
+        val scanActions = LinearLayout(this).also(controls::addView)
         button(scanActions, "목록 이어서 확인") { startScan() }
         button(scanActions, "확인 중지") {
             scan?.cancel()
@@ -346,10 +357,15 @@ class CoupangReviewActivity : ComponentActivity() {
     }
 
     private fun button(parent: LinearLayout, title: String, click: () -> Unit) {
-        parent.addView(Button(this).apply {
+        val button = Button(this).apply {
             text = title
             setOnClickListener { click() }
-        })
+        }
+        if (parent.orientation == LinearLayout.HORIZONTAL) {
+            parent.addView(button, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        } else {
+            parent.addView(button)
+        }
     }
 
     override fun onStop() {

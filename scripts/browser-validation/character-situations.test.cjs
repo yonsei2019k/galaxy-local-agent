@@ -48,6 +48,27 @@ test('every situation is drawn with its own marker', async () => {
   assert.deepEqual(found, SITUATIONS);
 });
 
+test('a turn moves the face and studio reflection in opposite directions', async () => {
+  const idle = page.locator('svg.character[data-situation="idle"]');
+  const pose = await idle.evaluate(svg => {
+    for (const animation of svg.getAnimations({ subtree: true })) {
+      if (!['character-turn', 'character-parallax', 'character-glaze'].includes(animation.animationName)) continue;
+      animation.pause();
+      animation.currentTime = Number(animation.effect.getComputedTiming().duration) * .82;
+    }
+    const layer = name => {
+      const transform = getComputedStyle(svg.querySelector(`[data-layer="${name}"]`)).transform;
+      return new DOMMatrixReadOnly(transform === 'none' ? undefined : transform);
+    };
+    return { turnIs3D: !layer('turn').is2D, face: layer('face-plane').m41, reflection: layer('gloss').m41 };
+  });
+  if (reducedMotion === 'reduce') {
+    assert.deepEqual(pose, { turnIs3D: false, face: 0, reflection: 0 });
+  } else {
+    assert.ok(pose.turnIs3D && pose.face < 0 && pose.reflection > 0, JSON.stringify(pose));
+  }
+});
+
 for (const situation of SITUATIONS) {
   test(`situation ${situation} motion`, async () => {
     const animations = initial[situation];

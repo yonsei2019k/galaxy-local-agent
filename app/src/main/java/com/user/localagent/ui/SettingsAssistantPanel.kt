@@ -9,12 +9,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.LocalContext
 import android.graphics.BitmapRegionDecoder
 import android.graphics.Rect
@@ -55,30 +50,27 @@ internal fun SettingsAssistantPanel(
                             contentColor = ZipHapColors.TextPrimary) {
                             Text(reply.text, Modifier.padding(horizontal = 16.dp, vertical = 11.dp), style = MaterialTheme.typography.bodyMedium)
                         }
-                    } else {
-                        ZipHapCard {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (index == 0) SettingsPortrait(character,
-                                    onClick = shortcuts?.let { { it.run(AssistantShortcut.CHANGE_CHARACTER) } })
-                                Text(reply.text, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                            }
-                        }
-                        // The way to the one character picker (in the chat), as a plain row under the first card.
-                        if (index == 0 && shortcuts != null) ZipCard(
-                            Modifier.fillMaxWidth().padding(top = 8.dp),
+                    } else if (index == 0) {
+                        val edit = AssistantShortcut.CHANGE_CHARACTER
+                        ZipCard(
+                            modifier = Modifier.fillMaxWidth().testTag("assistant-change-character"),
+                            onClick = shortcuts?.let { actions -> { actions.run(edit) } },
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = AssistantShortcut.CHANGE_CHARACTER.label) {
-                                    shortcuts.run(AssistantShortcut.CHANGE_CHARACTER)
-                                }.testTag("assistant-change-character")
-                                    .heightIn(min = ZipRowStyle.MinHeight).padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                ZipIllustration(R.drawable.zi_clay_me, null, Modifier.size(ZipRowStyle.IconSize))
-                                Text(AssistantShortcut.CHANGE_CHARACTER.label, Modifier.weight(1f), style = zipRowTitleStyle())
-                                ZipIcon(R.drawable.zi_chevron_right, null, tint = ZipHapColors.TextSecondary, size = 18.dp)
+                            Row(Modifier.fillMaxWidth().padding(ZipHapTokens.Space4),
+                                horizontalArrangement = Arrangement.spacedBy(ZipHapTokens.Space3),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                SettingsPortrait(character)
+                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ZipHapTokens.Space2)) {
+                                    Text(reply.text, style = MaterialTheme.typography.bodyMedium)
+                                    if (shortcuts != null) Text(edit.label, color = ZipHapTokens.CobaltText,
+                                        style = MaterialTheme.typography.labelLarge)
+                                }
+                                if (shortcuts != null) ZipIcon(R.drawable.zi_chevron_right, null,
+                                    tint = ZipHapColors.TextSecondary, size = 18.dp)
                             }
                         }
+                    } else {
+                        ZipHapCard { Text(reply.text, style = MaterialTheme.typography.bodyMedium) }
                     }
                     reply.link?.let { link -> ZipPillButton(link.label, { open(link) }, Modifier.padding(top = 4.dp)) }
                     reply.chatDraft?.let { request ->
@@ -142,7 +134,7 @@ internal fun SettingsAssistantPanel(
 }
 
 @Composable
-private fun SettingsPortrait(character: CharacterPreference, onClick: (() -> Unit)? = null) {
+private fun SettingsPortrait(character: CharacterPreference) {
     val resources = LocalContext.current.resources
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, resources, character) {
         value = null
@@ -164,12 +156,7 @@ private fun SettingsPortrait(character: CharacterPreference, onClick: (() -> Uni
             }
         }
     }
-    Box(
-        Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(ZipHapColors.Soft)
-            .then(if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClickLabel = AssistantShortcut.CHANGE_CHARACTER.label, onClick = onClick)
-                .semantics { contentDescription = AssistantShortcut.CHANGE_CHARACTER.label }),
-        contentAlignment = Alignment.Center,
-    ) {
-        bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.size(36.dp)) }
+    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+        bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
     }
 }

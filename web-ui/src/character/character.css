@@ -3,7 +3,7 @@
 .character-button:hover { background: var(--color-surface-sunken); }
 .character-button:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
 
-.character-preview { display: grid; place-items: center; padding: var(--space-3) 0; border: 0; border-radius: var(--radius-card); background: var(--color-surface-sunken); cursor: pointer; }
+.character-preview { display: grid; place-items: center; padding: var(--space-3) 0; border: 1px solid var(--color-divider); border-radius: var(--radius-card); background: radial-gradient(ellipse at 40% 24%, var(--color-surface) 5%, var(--color-bg) 60%, var(--color-surface-sunken) 100%); cursor: pointer; }
 .character-preview:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
 .choice-row { display: flex; gap: var(--space-2); }
 .choice-row--wrap { flex-wrap: wrap; }
@@ -13,3 +13,49 @@
 .choice:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
 /* The swatch ring shows the palette's own dark shade (inline borderColor): it is color data, not a divider. */
 .swatch { width: 18px; height: 18px; border: 2px solid; border-radius: var(--radius-pill); }
+
+/* The face sits forward in the hood. Its projected motion is largest when
+   turning towards a speaker; the studio reflection drifts the other way. */
+@media (prefers-reduced-motion: no-preference) {
+  .character--full-motion[data-animated="true"] [data-layer="turn"] {
+    transform-box: fill-box;
+    transform-origin: 50% 66%;
+  }
+  :is(.character--sit-idle, .character-preview > .character)[data-animated="true"].character--full-motion {
+    --turn-time: 9s;
+    --turn-loop: infinite;
+  }
+  .character--sit-greeting[data-animated="true"].character--full-motion {
+    --turn-time: 1.2s;
+    --turn-loop: 1;
+  }
+  :is(.character--sit-idle, .character--sit-greeting, .character-preview > .character)[data-animated="true"].character--full-motion [data-layer="turn"] {
+    animation: character-turn var(--turn-time) ease-in-out var(--turn-loop);
+  }
+  :is(.character--sit-idle, .character--sit-greeting, .character-preview > .character)[data-animated="true"].character--full-motion [data-layer="face-plane"] {
+    animation: character-parallax var(--turn-time) ease-in-out var(--turn-loop);
+  }
+  :is(.character--sit-idle, .character--sit-greeting, .character-preview > .character)[data-animated="true"].character--full-motion [data-layer="gloss"] {
+    animation: character-glaze var(--turn-time) ease-in-out var(--turn-loop);
+  }
+  .character--sit-listening[data-animated="true"].character--full-motion [data-layer="turn"] {
+    animation: character-listen .45s var(--ease-out) forwards;
+  }
+  .character--sit-listening[data-animated="true"].character--full-motion [data-layer="face-plane"] {
+    animation: character-listen-face .45s var(--ease-out) forwards;
+  }
+}
+@keyframes character-turn {
+  0%, 66%, 100% { transform: perspective(320px) rotateY(0deg); }
+  82% { transform: perspective(320px) rotateY(-10deg); }
+}
+@keyframes character-parallax {
+  0%, 66%, 100% { transform: translateX(0); }
+  82% { transform: translateX(-3.5px); }
+}
+@keyframes character-glaze {
+  0%, 66%, 100% { transform: translate(0, 0); }
+  82% { transform: translate(3px, -1px); }
+}
+@keyframes character-listen { to { transform: perspective(320px) rotateY(8deg) rotateX(-5deg); } }
+@keyframes character-listen-face { to { transform: translate(2.5px, 1px); } }

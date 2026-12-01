@@ -24,9 +24,11 @@ export function QuickJobs({ disabled, onChoose }: {
 }) {
   return <section className="quick-jobs" aria-label="집순이가 자주 맡는 알바">
     <h2>집순이가 자주 맡는 알바</h2>
-    {jobs.map(({ label, request, icon }) =>
-      <button className="suggestion-chip" type="button" key={label} disabled={disabled} onClick={() => onChoose(request)}>
-        <Icon name={icon} />{label}
-      </button>)}
+    <div className="suggestion-list">
+      {jobs.map(({ label, request, icon }) =>
+        <button className="suggestion-chip" type="button" key={label} disabled={disabled} onClick={() => onChoose(request)}>
+          <Icon name={icon} />{label}
+        </button>)}
+    </div>
   </section>
 }
