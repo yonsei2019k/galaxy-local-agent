@@ -309,7 +309,7 @@ internal fun goalSegmentDecision(parent:ChatRunRecord,goal:GoalDefinition,scopeK
         criterion.status==GoalCriterionStatus.VERIFIED&&request.goal.criteria.none {it.id==criterion.id&&it.status==GoalCriterionStatus.VERIFIED}
     } || request.previousSteps.drop(request.goalReadbackSeedCount).mapNotNull(::goalMilestoneKey).any {it !in observedMilestones && !archive.contains(it)}
     val renew=limit in setOf(GoalAutopilotPauseReason.SEGMENT_BUDGET,GoalAutopilotPauseReason.TOOL_BUDGET,GoalAutopilotPauseReason.TIME_BUDGET) &&
-        (earnedPhase || retryableWithoutEffect) && recovery==null && nowMs>=budget.startedAtMs
+        (earnedPhase || retryableWithoutEffect && parent.errorCode!=SETTLED_PROVIDER_RATE_LIMIT) && recovery==null && nowMs>=budget.startedAtMs
     if(limit!=null&&!renew)return if(complete)GoalSegmentDecision.Complete else pause(limit)
     val nextStart=if(renew)maxOf(budget.startedAtMs,parent.finishedAt?:parent.updatedAt) else budget.startedAtMs
     if(renew&&nextStart>nowMs)return pause(GoalAutopilotPauseReason.INVALID_CHECKPOINT)
@@ -347,10 +347,7 @@ internal fun goalTransientFailure(parent:ChatRunRecord):Boolean {
             val request=QueuedChatRequest.fromJson(parent.contextJson)
             val segment=request.goalSegment?:return false
             val context=Json.parseToJsonElement(parent.contextJson).jsonObject
-            val journal=context["sharedEngineState"] as? JsonObject?:return false
-            parent.status in setOf("paused","failed") && request.allowExternalAgent && request.externalAgentRevision!=null &&
-                request.capturedPcRevision!=null && com.user.localagent.externalagent.ExternalAgentSettings.isCloud(request.modelId) &&
-                request.previousSteps.isEmpty() && "externalAgentPlan" !in context && journal["calls"]==JsonArray(emptyList()) &&
+            parent.status in setOf("paused","failed") && goalCloudBeforeDispatch(request,context) &&
                 !goalRunEffectsUnresolved(parent,segment.scopeKey)
         }.getOrDefault(false)
     if(code=="partial_recoverable_provider"||code==SETTLED_PROVIDER_RATE_LIMIT||code in retryableCloudProviderStops||code.matches(cloudConnectionFailure)) {
@@ -382,11 +379,21 @@ internal fun goalTransientRetryDelayMs(attempt:Int, reason:String?=null):Long = 
     else->3_600_000L
 }
 
+/** Additional pre-dispatch evidence. The caller also verifies the scope-bound, settled journal. */
+private fun goalCloudBeforeDispatch(request:QueuedChatRequest,context:JsonObject):Boolean {
+    val journal=context["sharedEngineState"] as? JsonObject?:return false
+    return request.allowExternalAgent && request.externalAgentRevision!=null && request.capturedPcRevision!=null &&
+        com.user.localagent.externalagent.ExternalAgentSettings.isCloud(request.modelId) &&
+        request.previousSteps.isEmpty() && "externalAgentPlan" !in context && journal["calls"]==JsonArray(emptyList())
+}
+
 /** Repeated waits need a host-proven preflight failure or a planning failure before any tool dispatch. */
 private fun goalSafeExtendedRetry(parent:ChatRunRecord,request:QueuedChatRequest):Boolean {
     // Only the new, pre-send health check distinguishes an outage from a rejected registration.
     if(parent.errorCode==CloudStartupFailure.REGISTER_OFFLINE)return true // goalTransientFailure verified the empty journal
     if(parent.status!="paused")return false
+    if(parent.errorCode==SETTLED_PROVIDER_RATE_LIMIT)
+        return goalCloudBeforeDispatch(request,Json.parseToJsonElement(parent.contextJson).jsonObject)
     val fresh=request.previousSteps.drop(request.goalReadbackSeedCount)
     if(parent.errorCode in setOf("planning_pc_busy","planning_pc_unavailable","tool_call_truncated")||
         parent.errorCode?.matches(planningTimeoutCode)==true)return fresh.isEmpty()

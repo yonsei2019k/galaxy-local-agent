@@ -2,6 +2,8 @@
 
 ## Autonomous goal recovery
 
+- A settled model quota stop may schedule another wait after the first two retries only when the original cloud grant is present and the native journal shows zero calls before any plan or observed step. A wait alone cannot renew the segment, tool or active-time budget. Existing cancellation, scope and wait deadlines apply.
+
 - First launch commits the original caller receipt (when tool-launched), queued child and linked active goal in one Room transaction. Startup pauses legacy active goals with no linked run.
 - A failed PC health probe before registration may wait for the original paired PC only with an empty, settled journal and current authority. An ambiguous registration response cannot authorize a replay. Repeated identical successful reads consume the no-progress budget.
 - The foreground service retains live queued, running and approval rows across the cleanup timer. A stopped WorkManager observer can reattach to the same scheduled occurrence. Recovery checks the captured scope and saved output before publishing it or continuing text. Owner cancellation still closes the occurrence.
