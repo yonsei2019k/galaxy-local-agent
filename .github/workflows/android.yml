@@ -92,6 +92,7 @@ jobs:
           python -m unittest discover -s pc-worker/tests -p 'test_public_read_recovery.py'
           python -m unittest discover -s pc-worker/tests -p 'test_agent_bridge.py' -k AgentBridgePlanTests
           python -m unittest discover -s pc-worker/tests -p 'test_remote_test.py'
+          python -m unittest discover -s pc-worker/mcp -p 'test_local_llm_mcp.py'
           ZIPHAP_COLLAB_BIN="$GITHUB_WORKSPACE/rust/target/debug/ziphap-collab" python -m unittest discover -s pc-worker/tests -p 'test_collab_bridge.py'
           python -m unittest discover -s pc-worker/eval -p 'test_*.py'
           python -m unittest discover -s scripts/tests -p 'test_agent_scenario_attestation.py'
