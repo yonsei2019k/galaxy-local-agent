@@ -9,6 +9,8 @@ class ProviderProgressTest {
     @Test fun validMetadataHasHostLabelAndLegacyAbsenceIsAllowed(){
         val parsed=ProviderProgress.parse(value())!!
         assertEquals("도구 응답 확인 중",parsed.label);assertEquals("read_screen",parsed.toolName)
+        val limited=JsonObject((value()-"toolName")+mapOf("stage" to JsonPrimitive("rate_limited"),"calls" to JsonPrimitive(0)))
+        assertEquals("요청이 몰려 AI 서비스 응답을 기다리는 중",ProviderProgress.parse(limited)?.label)
         assertNull(ProviderProgress.parse(null));assertNull(ProviderProgress.parse(JsonNull))
     }
     @Test fun unknownStagesTextAndOutOfBoundsMetadataNeverBecomeDisplayProgress(){

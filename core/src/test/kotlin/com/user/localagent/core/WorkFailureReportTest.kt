@@ -6,6 +6,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WorkFailureReportTest {
+    @Test fun modelRateLimitIsExplainedAndAnUnknownEffectStillTakesPrecedence() {
+        assertTrue(WorkFailureReport.describe(WorkFailureReport.PROVIDER_RATE_LIMITED, emptyList()).contains("AI 서비스가 요청을 잠시 제한"))
+        assertTrue(WorkFailureReport.describe(WorkFailureReport.PROVIDER_RATE_LIMITED, emptyList(), true).contains("마지막 동작이 실제로 반영"))
+    }
     @Test fun providerPollingTimeoutNamesTheMissingResponseWithoutClaimingAConnectionLoss() {
         val text = WorkFailureReport.describe("PC_BRIDGE_TIMEOUT_GET_PROVIDER", emptyList())
         assertTrue(text.contains("PC에서 작업 결과"))

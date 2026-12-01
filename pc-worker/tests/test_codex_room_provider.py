@@ -10,7 +10,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from codex_agent_provider import ProviderError
-from codex_room_provider import room_home, run_room
+from codex_room_provider import AppServer, room_home, run_room
+from collections import deque
 
 
 APP_SERVER = r'''
@@ -56,6 +57,30 @@ for line in sys.stdin:
 
 
 class CodexRoomProviderTests(unittest.TestCase):
+    def test_quota_retry_reports_a_wait_and_preserves_cancellation(self):
+        for stop, expected in (("PROVIDER_TIMEOUT", "PROVIDER_RATE_LIMITED"), ("PROVIDER_CANCELLED", "PROVIDER_CANCELLED")):
+            warning = {"method":"error","params":{"threadId":"room","turnId":"t","willRetry":True,
+                                                   "error":{"codexErrorInfo":"rateLimitExceeded"}}}
+            def receive():
+                raise ProviderError(stop)
+            seen = []
+            with self.assertRaisesRegex(ProviderError, expected):
+                AppServer.turn_result(SimpleNamespace(events=deque([warning]),receive=receive), "room", "t", 0,
+                                      lambda stage, calls: seen.append((stage, calls)))
+            self.assertEqual([("rate_limited", 0)], seen)
+
+    def test_rate_limit_requires_a_matching_turn_and_a_typed_provider_error(self):
+        for terminal,expected in (({"codexErrorInfo":"rateLimitExceeded"}, "PROVIDER_RATE_LIMITED"),
+                                  ({"codexErrorInfo":{"httpConnectionFailed":{"httpStatusCode":429}}}, "PROVIDER_RATE_LIMITED"),
+                                  ({"message":"429 Too Many Requests"}, "PROVIDER_RUN_FAILED")):
+            events = deque([
+                {"method":"error","params":{"threadId":"old","turnId":"t","willRetry":False,
+                                          "error":{"codexErrorInfo":"usageLimitExceeded"}}},
+                {"method":"turn/completed","params":{"threadId":"room","turn":{"id":"t","status":"failed","error":terminal}}},
+            ])
+            with self.assertRaisesRegex(ProviderError, expected):
+                AppServer.turn_result(SimpleNamespace(events=events), "room", "t", 0, lambda *args: None)
+
     def setUp(self):
         root = self.enterContext(tempfile.TemporaryDirectory())
         self.home = Path(root) / "private-room-home"

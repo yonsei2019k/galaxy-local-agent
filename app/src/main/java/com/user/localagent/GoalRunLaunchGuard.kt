@@ -329,6 +329,7 @@ internal fun goalToolRoom(segment:GoalSegmentBinding,steps:Int):Int =
 
 /** Fixed codes the host itself writes for a connection/PC-availability failure. Never model text or a provider message. */
 private val transientFailureCodes=setOf("SocketTimeoutException","ConnectException","PcUnavailable","PcBusy","PcAgentProviderBusy")
+internal const val SETTLED_PROVIDER_RATE_LIMIT = "provider_rate_limit_checkpoint"
 internal val retryableCloudProviderStops=setOf("PROVIDER_DEADLINE","PROVIDER_BUSY","PROVIDER_RUN_FAILED","PROVIDER_TIMEOUT")
 private val cloudConnectionFailure=Regex("cloud_(register|prepare|launch|first_response)_(ConnectException|SocketTimeoutException)")
 internal const val GOAL_BROWSER_READ_RETRY="goal_browser_read_retry"
@@ -352,7 +353,7 @@ internal fun goalTransientFailure(parent:ChatRunRecord):Boolean {
                 request.previousSteps.isEmpty() && "externalAgentPlan" !in context && journal["calls"]==JsonArray(emptyList()) &&
                 !goalRunEffectsUnresolved(parent,segment.scopeKey)
         }.getOrDefault(false)
-    if(code=="partial_recoverable_provider"||code in retryableCloudProviderStops||code.matches(cloudConnectionFailure)) {
+    if(code=="partial_recoverable_provider"||code==SETTLED_PROVIDER_RATE_LIMIT||code in retryableCloudProviderStops||code.matches(cloudConnectionFailure)) {
         val request=runCatching {QueuedChatRequest.fromJson(parent.contextJson)}.getOrNull()?:return false
         val segment=request.goalSegment?:return false
         return parent.status in setOf("paused","failed")&&!goalRunEffectsUnresolved(parent,segment.scopeKey)
@@ -374,9 +375,10 @@ internal fun goalTransientFailure(parent:ChatRunRecord):Boolean {
         else->false
     }
 }
-internal fun goalTransientRetryDelayMs(attempt:Int):Long = when(attempt) {
-    1->30_000L
-    2->60_000L
+internal fun goalTransientRetryDelayMs(attempt:Int, reason:String?=null):Long = when {
+    reason==SETTLED_PROVIDER_RATE_LIMIT && attempt<=2 -> 300_000L
+    attempt==1->30_000L
+    attempt==2->60_000L
     else->3_600_000L
 }
 

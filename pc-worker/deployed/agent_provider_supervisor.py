@@ -148,7 +148,7 @@ class AgentProviderSupervisor:
 
     def _progress(self, child, value):
         if type(value) is not dict or value.get("stage") not in {
-                "starting", "planning", "tool_running", "tool_returned", "verifying", "answering"}:
+                "starting", "planning", "rate_limited", "tool_running", "tool_returned", "verifying", "answering"}:
             return
         calls = value.get("calls", 0)
         tool = value.get("toolName")

@@ -104,6 +104,11 @@ class GoalTransientRetryTest {
         val parent=ChatRunRecord(id=original.runId,threadId=original.threadId,branchId=original.branchId,projectId=original.projectId,
             userMessageId=original.userMessageId,modelId=original.modelId,thinking=false,status="paused",contextJson=context(checkpoint),errorCode=offline,
             startedAt=started,finishedAt=started+100,updatedAt=started+100)
+        val throttled=parent.copy(errorCode=SETTLED_PROVIDER_RATE_LIMIT)
+        assertEquals(300_000L,goalTransientRetryDelayMs(1,throttled.errorCode))
+        assertTrue(goalTransientFailure(throttled))
+        assertFalse(goalTransientFailure(throttled.copy(contextJson=original.toJson())))
+        assertFalse(goalTransientFailure(throttled.copy(contextJson=context(JsonObject(checkpoint+("uncertain" to JsonPrimitive(true)))))))
         assertTrue(goalTransientFailure(parent))
         val next=goalSegmentDecision(parent,goal,"scope",started+100,false) as GoalSegmentDecision.Continue
         assertEquals(0,next.binding.noProgressSegments)
