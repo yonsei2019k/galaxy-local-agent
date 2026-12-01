@@ -49,6 +49,10 @@ internal object BrowserLoginRoutes {
         val url=https(raw)?:return null
         if("https://"+url.host.lowercase()!=origin)return null
         val path=url.rawPath.ifEmpty { "/" }
+        if (origin == "https://hallym.acastar.co.kr" && url.rawQuery == null && url.rawFragment == null) {
+            if (path in setOf("/", "/Member/Login/")) return "$origin/companys/hallym/"
+            if (path == "/My/") return "$origin/My/Study/"
+        }
         if(origin=="https://hallymedu.co.kr"&&url.rawQuery==null&&url.rawFragment==null&&
             path.lowercase() in setOf("/new_home/my/","/new_home/my/my/"))return "$origin/new_home/my/my/"
         return taskPageWithQuery(origin+path,url.rawQuery)

@@ -1,11 +1,25 @@
 package com.user.localagent.integrations
 
 import java.net.URI
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BrowserLoginRoutesTest {
+    @Test fun acastarReturnsToTheTenantHomeWhilePreservingCourseLinks() {
+        val site = "https://hallym.acastar.co.kr"
+        val home = "$site/companys/hallym/"
+        for (entry in listOf(site, "$site/", "$site/Member/Login/", home))
+            assertEquals(home, BrowserLoginRoutes.pairedTaskPage(entry, site))
+        val course = "$site/MyStudy/?course=27"
+        assertEquals("$site/My/Study/", BrowserLoginRoutes.pairedTaskPage("$site/My/", site))
+        assertEquals(course, BrowserLoginRoutes.pairedTaskPage(course, site))
+        assertEquals("$site/?course=27", BrowserLoginRoutes.pairedTaskPage("$site/?course=27", site))
+        assertNull(BrowserLoginRoutes.pairedTaskPage("https://acastar.co.kr/", site))
+    }
+
     @Test fun liveChallengeIsBoundToOriginalPublicSiteOrItsKnownLoginRoute() {
         val merchant=URI("https://booking.naver.com")
         assertTrue(BrowserLoginRoutes.allowsLiveChallenge(merchant,"https://booking.naver.com/auth/step"))

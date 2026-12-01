@@ -110,6 +110,63 @@ except ImportError:
 @unittest.skipUnless(sync_playwright and any(Path(p).is_file() for p in browser.CHROME_CANDIDATES),
                      'Headless browser fixture requires Playwright and installed Chrome')
 class OwnerLogin(unittest.TestCase):
+    def test_acastar_frameset_login_returns_to_courses_and_never_repeats_the_post(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from urllib.parse import parse_qs
+
+        origin = browser.ACASTAR_ORIGIN
+        form = ('<form id="form" name="form" method="post" action="/Member/Login/process.asp">'
+                '<input type="text" name="id" id="id_req"><input type="password" name="passwd" id="right_passwd_req">'
+                '<input type="button" onclick="login()"></form>')
+        shell = '<frameset rows="*,0"><frame src="/companys/hallym/"></frameset>'
+        courses = '<a href="/Member/Logout/">로그아웃</a><a href="/course/1">내 강의실</a>'
+        posts = []
+        agent = browser.BrowserAgent()
+        try:
+            agent._ensure()
+            with sync_playwright() as pw:
+                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+                context = chrome.contexts[0]
+                def serve(route):
+                    req = route.request
+                    if req.method == 'POST':
+                        self.assertEqual(req.url, browser.ACASTAR_POST)
+                        posts.append(parse_qs(req.post_data))
+                        route.fulfill(status=303, headers={'Location': origin + '/'}, body='')
+                    elif req.url == browser.ACASTAR_STUDY and not posts:
+                        route.fulfill(content_type='text/html; charset=utf-8', body=
+                                      '<script>alert("로그인 정보가 없습니다.\\n다시 로그인 해주세요.");top.location="/";</script>')
+                    else:
+                        body = shell if req.url == origin + '/' else courses if posts else form
+                        route.fulfill(content_type='text/html; charset=utf-8', body=body)
+                context.route('**/*', serve)
+
+                def run():
+                    self.assertEqual(agent.open({'url': origin}), {
+                        'loginRequired': True, 'dataOnly': True, 'loginOrigin': origin})
+                    challenge = agent.owner_login_form({'origin': origin})['challenge']
+                    args = {'challenge': challenge, 'account': 'fixture-id', 'password': 'fixture-password'}
+                    agent.page.evaluate("document.querySelector('form').action = '/different/'")
+                    with self.assertRaisesRegex(browser.BrowserError, 'OWNER_LOGIN_FORM_CHANGED'):
+                        agent.owner_login_submit(args)
+                    self.assertFalse(posts)
+                    self.assertEqual(agent.open({'url': browser.ACASTAR_STUDY})['loginOrigin'], origin)
+                    args['challenge'] = agent.owner_login_form({'origin': origin})['challenge']
+                    self.assertTrue(agent.owner_login_submit(args)['signedIn'])
+                    self.assertTrue(agent.owner_login_status({'challenge': args['challenge']})['signedIn'])
+                    self.assertTrue(agent.owner_login_observe({'origin': origin})['signedIn'])
+                    observed = agent.read({})
+                    self.assertEqual(observed['url'], browser.ACASTAR_STUDY)
+                    self.assertIn('내 강의실', observed['text'])
+                    with self.assertRaisesRegex(browser.BrowserError, 'OWNER_LOGIN_EXPIRED'):
+                        agent.owner_login_submit(args)
+
+                with ThreadPoolExecutor(max_workers=1) as executor:
+                    wait_for_worker(executor.submit(run), context.pages[0])
+                self.assertEqual(posts, [{'id': ['fixture-id'], 'passwd': ['fixture-password']}])
+        finally:
+            agent.dispose()
+
     def test_image_link_follows_its_same_origin_popup(self):
         from concurrent.futures import ThreadPoolExecutor
         origin = 'https://example.org'

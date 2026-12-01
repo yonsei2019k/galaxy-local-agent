@@ -171,6 +171,10 @@ HALLYM_ORIGIN = 'https://hallymedu.co.kr'
 HALLYM_CLASSROOM = HALLYM_ORIGIN + '/new_home/my/my/'
 HALLYM_LOGIN = HALLYM_ORIGIN + '/new_home/My/login/'
 HALLYM_POST = HALLYM_LOGIN + 'process.asp'
+ACASTAR_ORIGIN = 'https://hallym.acastar.co.kr'
+ACASTAR_HOME = ACASTAR_ORIGIN + '/companys/hallym/'
+ACASTAR_POST = ACASTAR_ORIGIN + '/Member/Login/process.asp'
+ACASTAR_STUDY = ACASTAR_ORIGIN + '/My/Study/'
 
 
 def browser_origin(url):
@@ -263,6 +267,8 @@ class _Page:
         self.owner_login_dialogs = None
         self.hallym_classroom_frame = None
         self.hallym_login_required = False
+        self.acastar_study_frame = None
+        self.acastar_login_required = False
 
     def call(self, method, params=None, timeout=30):
         self.next_id += 1; ident = self.next_id
@@ -278,14 +284,20 @@ class _Page:
                              event.get('url', '').lower() == HALLYM_CLASSROOM.lower() and
                              event.get('message', '').strip() == '로그인 정보가 없습니다.\n다시 로그인 해주세요!')
                 response_url = event.get('url', '').partition('?')[0]
+                study_login = (getattr(self, 'acastar_study_frame', None) is not None and
+                               event.get('frameId') == self.acastar_study_frame and event.get('url') == ACASTAR_STUDY and
+                               event.get('message', '').strip() == '로그인 정보가 없습니다.\n다시 로그인 해주세요.')
                 active_origin = getattr(self, 'owner_login_origin', KAIRB_ORIGIN)
                 login_response = self.owner_login_dialogs is not None and (
                     active_origin == HALLYM_ORIGIN and response_url == HALLYM_POST or
+                    active_origin == ACASTAR_ORIGIN and response_url == ACASTAR_POST or
                     active_origin == KAIRB_ORIGIN and response_url in (
                         'https://www.kairb.org/member/login_reg.php', 'https://www.kairb.org/member/'))
-                if event.get('type') == 'alert' and (classroom or login_response):
+                if event.get('type') == 'alert' and (classroom or study_login or login_response):
                     if classroom:
                         self.hallym_login_required = True
+                    if study_login:
+                        self.acastar_login_required = True
                     if login_response:
                         self.owner_login_dialogs += 1
                         self.owner_login_notice = login_notice(event.get('message'))
@@ -311,6 +323,7 @@ SNAPSHOT_JS = r"""(() => {
   if (/(?:[?&#])(?:access_token|id_token|refresh_token|samlresponse|authorization_code)=/i.test(location.search+location.hash) ||
       /(?:[?&#])code=/i.test(location.search+location.hash) && /(?:[?&#])state=/i.test(location.search+location.hash) ||
       location.origin === 'https://hallymedu.co.kr' && location.pathname.toLowerCase() === '/new_home/my/login/process.asp' ||
+      location.origin === 'https://hallym.acastar.co.kr' && location.pathname.toLowerCase() === '/member/login/process.asp' ||
       /\/(?:login|signin|sign-in|verify|authenticate)\/?$/i.test(location.pathname) ||
       [...document.querySelectorAll('input')].some(e =>
         e.type === 'password' || /one-time-code|current-password|new-password/i.test(e.autocomplete) ||
@@ -516,7 +529,14 @@ OWNER_POST_FORM = r"""(args => {
         page.username || page.password) return false;
     const visible = e => e.getClientRects().length && getComputedStyle(e).visibility === 'visible' &&
         !e.matches(':disabled') && !e.readOnly && !e.closest('[inert],[hidden],[aria-hidden=true]');
-    const passwords = [...document.querySelectorAll('input[type=password]')];
+    const acastar = origin === 'https://hallym.acastar.co.kr';
+    const tenantHome = acastar && page.href === origin + '/companys/hallym/';
+    const memberLogin = acastar && page.href === origin + '/Member/Login/';
+    if (acastar && !tenantHome && !memberLogin) return false;
+    // The member page also has a separate sidebar login. Bind only the published main form there.
+    const passwordScope = memberLogin ? document.querySelectorAll('form#form1') : [document];
+    if (passwordScope.length !== 1) return false;
+    const passwords = [...passwordScope[0].querySelectorAll('input[type=password]')];
     if (passwords.length !== 1 || !visible(passwords[0])) return false;
     const pw = passwords[0], form = pw.form;
     if (!form || !pw.name || form.method !== 'post' || form.target && form.target !== '_self' ||
@@ -529,7 +549,7 @@ OWNER_POST_FORM = r"""(args => {
         /(?:new-password|cc-[a-z]+|one-time-code)/i.test(e.autocomplete || ''))) return false;
     const ids = fields.filter(e => e instanceof HTMLInputElement && ['text','email','tel'].includes(e.type) &&
         e.name && visible(e));
-    const submits = fields.filter(e => e.type === 'submit' && visible(e));
+    const submits = fields.filter(e => (e.type === 'submit' || tenantHome && e.type === 'button') && visible(e));
     if (ids.length !== 1 || submits.length !== 1) return false;
     const id = ids[0], submit = submits[0];
     if (pw.name === id.name) return false;
@@ -541,6 +561,15 @@ OWNER_POST_FORM = r"""(args => {
     if (pinned) {
         if (location.href !== origin + '/new_home/My/login/' || action.href !== origin + '/new_home/My/login/process.asp' ||
             form.getAttribute('id') !== 'form1' || id.name !== 'id' || id.id !== 'id_req' || pw.name !== 'passwd' || pw.id !== 'passwd_req') return false;
+    } else if (acastar) {
+        const formId = tenantHome ? 'form' : 'form1';
+        if (action.href !== origin + '/Member/Login/process.asp' || form.getAttribute('id') !== formId || form.name !== formId ||
+            form.hasAttribute('onsubmit') || id.name !== 'id' || id.id !== 'id_req' || id.type !== 'text' ||
+            pw.name !== 'passwd' || pw.id !== (tenantHome ? 'right_passwd_req' : 'passwd_req') ||
+            fields.length !== 3 || !(submit instanceof HTMLInputElement) ||
+            (tenantHome ? submit.type !== 'button' || submit.name || submit.getAttribute('onclick') !== 'login()'
+                        : submit.type !== 'submit' || submit.name !== 'Submit' || submit.value !== '로그인' ||
+                          submit.getAttribute('onclick') !== 'return fun_regi_check(window.form1)')) return false;
     } else {
         const label = (submit.getAttribute('aria-label') || submit.innerText || submit.value || '').trim();
         const loginEndpoint = /(?:^|[/_.-])(?:login|log[-_]in|sign[-_]?in|sessions?|authenticate|authentication)(?:$|[/_.-])/i.test(action.pathname);
@@ -774,10 +803,23 @@ class BrowserAgent:
                 self.page.owner_login_dialogs = None
 
     def _owner_post_result(self, origin):
+        if origin == ACASTAR_ORIGIN:
+            self._open_acastar_frame()
         evidence = OWNER_POST_STAGE + '(' + json.dumps(origin) + ')'
         stage = self.page.evaluate(evidence, timeout=4)
         if stage == 'unconfirmed':
             stage = getattr(self.page, 'owner_login_notice', 'unconfirmed')
+        if origin == ACASTAR_ORIGIN and stage == 'signed_in' and self.owner_login_return_url == ACASTAR_STUDY:
+            if self.page.evaluate('location.href', timeout=4) != ACASTAR_STUDY:
+                self.page.acastar_login_required = False
+                navigation = self.page.call('Page.navigate', {'url': ACASTAR_STUDY}, timeout=5)
+                if navigation.get('errorText'):
+                    raise BrowserError('OWNER_LOGIN_READBACK_FAILED', 409)
+                self._settle(timeout=5)
+            if self.page.acastar_login_required or self.page.evaluate('location.href', timeout=4) != ACASTAR_STUDY:
+                stage = 'unconfirmed'
+            else:
+                stage = self.page.evaluate(evidence, timeout=4)
         if origin == HALLYM_ORIGIN and stage in ('unconfirmed', 'signed_in'):
             url = self.page.evaluate('location.href', timeout=4)
             if url in (HALLYM_ORIGIN + '/', HALLYM_ORIGIN + '/new_home/', HALLYM_POST):
@@ -850,8 +892,12 @@ class BrowserAgent:
                         signed_in = (self.page.evaluate(KAIRB_SIGNED_IN, timeout=4) is True or
                                      self.page.evaluate(KAIRB_ON_COURSES, timeout=4) is True)
                     else:
+                        if origin == ACASTAR_ORIGIN:
+                            self._open_acastar_frame()
                         stage = self.page.evaluate(OWNER_POST_STAGE + '(' + json.dumps(origin) + ')', timeout=4)
                         signed_in = stage == 'signed_in' and not getattr(self.page, 'hallym_login_required', False)
+                        if signed_in and origin == ACASTAR_ORIGIN and self.owner_login_return_url == ACASTAR_STUDY:
+                            signed_in = self.page.evaluate('location.href', timeout=4) == ACASTAR_STUDY
             except (BrowserError, ConnectionResetError, BrokenPipeError) as error:
                 if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_CLOSED':
                     raise
@@ -959,9 +1005,33 @@ class BrowserAgent:
         opener.close()
         self.snapshot = None
 
+    def _open_acastar_frame(self):
+        # A fixed, read-only tenant landing page, including when login redirects back to the frameset.
+        # Check both the declared source and the live document. Never promote an arbitrary frame URL.
+        if self.work_origin != ACASTAR_ORIGIN:
+            return
+        shell = self.page.evaluate("""(() => {
+            if (location.href !== 'https://hallym.acastar.co.kr/' || document.body?.tagName !== 'FRAMESET') return false;
+            const frames = document.querySelectorAll('frame,iframe');
+            if (frames.length !== 1) return false;
+            const f = frames[0], home = location.origin + '/companys/hallym/';
+            return f.tagName === 'FRAME' && f.src === home && f.contentDocument?.URL === home &&
+                f.getBoundingClientRect().width > 1 && f.getBoundingClientRect().height > 1;
+        })()""", timeout=5)
+        if shell is True:
+            self.snapshot = self.pending = None
+            navigation = self.page.call('Page.navigate', {'url': ACASTAR_HOME}, timeout=5)
+            if navigation.get('errorText'):
+                raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
+            self._settle(timeout=5)
+
     def _read(self):
         if self.open_error is not None:
             return {'error': self.open_error, 'dataOnly': True}
+        self._open_acastar_frame()
+        if self.work_origin == ACASTAR_ORIGIN and self.page.acastar_login_required:
+            self.owner_login_return_url = ACASTAR_STUDY
+            self.page.acastar_login_required = False
         if getattr(self.page, 'hallym_login_required', False) and self.work_origin == HALLYM_ORIGIN:
             if self.page.evaluate('location.origin', timeout=4) == HALLYM_ORIGIN:
                 self.snapshot = None
@@ -1113,6 +1183,9 @@ class BrowserAgent:
             target = request['url']
             self.page.hallym_login_required = False
             self.page.hallym_classroom_frame = None
+            self.page.acastar_login_required = False
+            self.page.acastar_study_frame = (self.page.call('Page.getFrameTree')['frameTree']['frame']['id']
+                                            if self.work_origin == ACASTAR_ORIGIN else None)
             if self.work_origin == HALLYM_ORIGIN:
                 self._watch_classroom()
                 if requested.path.lower() in ('/new_home/my/', '/new_home/my/my/') and not requested.query and not requested.fragment:
