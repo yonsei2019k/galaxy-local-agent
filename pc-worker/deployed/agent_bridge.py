@@ -816,7 +816,7 @@ class AgentBridge:
                 or len(session.calls) >= session.max_calls or session.rejected_calls >= MAX_REJECTED_CALLS):
             return None
         required = set(plan["requiredTools"])
-        if not PC_BROWSER_TOOLS <= required or not required <= PC_BROWSER_TOOLS | PUBLIC_WEB_READS:
+        if not {PC_BROWSER_OPEN, PC_BROWSER_READ} <= required or not required <= PC_BROWSER_TOOLS | PUBLIC_WEB_READS:
             return None
         calls = list(session.calls.values())
         if {call.tool for call in calls} - {PC_BROWSER_READ} != required - {PC_BROWSER_READ}:
@@ -826,17 +826,19 @@ class AgentBridge:
                or call.result["effectNotApplied"] for call in calls):
             return None
         browser_calls = [call for call in calls if call.tool in PC_BROWSER_TOOLS]
-        if browser_calls[-1].tool != PC_BROWSER_ACTION:
+        last_step = PC_BROWSER_ACTION if PC_BROWSER_ACTION in required else PC_BROWSER_OPEN
+        if browser_calls[-1].tool != last_step:
             return None
         try:
-            action_pages = [parse_wire(call.result["content"]) for call in browser_calls
-                            if call.tool == PC_BROWSER_ACTION]
+            pages = [parse_wire(call.result["content"]) for call in browser_calls if call.tool == last_step]
         except BridgeError:
             return None
-        if any(type(page) is not dict or page.get("loginRequired") is not False
-               or not page.get("snapshotId") or not page.get("performed") for page in action_pages):
+        if any(type(page) is not dict or page.get("loginRequired") is not False or page.get("blocked")
+               or page.get("externalHandoffBlocked") or page.get("pcHandoffUrl") or page.get("error")
+               or type(page.get("snapshotId")) is not str or not page["snapshotId"].strip() for page in pages):
             return None
-        if all(page.get("publicNavigationReadback") is True for page in action_pages):
+        if last_step == PC_BROWSER_ACTION and (any(not page.get("performed") for page in pages)
+                or all(page.get("publicNavigationReadback") is True for page in pages)):
             return None
         context = {"planAccepted": True, "acceptedTools": [PC_BROWSER_READ], "finishBrowserReadback": True,
                    "remainingReads": [PC_BROWSER_READ], "failedReads": [], "observedReads": []}

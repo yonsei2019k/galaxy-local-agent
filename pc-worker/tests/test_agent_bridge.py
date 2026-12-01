@@ -756,6 +756,39 @@ class AgentBridgePlanTests(unittest.TestCase):
                 self.assertIsNone(self.broker.read_recovery_context(
                     self.owner, self.sid, self.phone, finish_public_gap=True))
 
+    def test_pc_open_only_plan_can_finish_one_missing_read_on_the_same_page(self):
+        opn, read = "open_pc_browser_page", "read_pc_browser_page"
+        self.grant["pcWorkspaceProfile"] = "phone-only"
+        self.grant["phoneTools"] = [clock_tool() | {"name": name} for name in (opn, read)]
+        for page, can_read in [
+                ({"snapshotId": "opened", "loginRequired": False}, True),
+                ({"snapshotId": "auth", "loginRequired": True}, False),
+                ({"snapshotId": "blocked", "loginRequired": False, "blocked": True}, False),
+                ({"snapshotId": "handoff", "loginRequired": False, "externalHandoffBlocked": True}, False),
+                ({"snapshotId": "bad", "loginRequired": False, "error": "PAGE_CHANGED"}, False),
+                ({"loginRequired": False}, False)]:
+            with self.subTest(page=page):
+                self.owner = self.grant["parentRunId"] = uid()
+                self._register()
+                self.accept(self.plan([opn, read]))
+                call, proposed = self.propose(opn)
+                self.assertEqual(202, proposed[0])
+                _, ack = self.claim(call)
+                self.post_result(call, ack, verified(json.dumps(page)))
+                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
+                if not can_read:
+                    self.assertIsNone(context)
+                    continue
+                self.assertIsNotNone(context)
+                self.assertEqual([read], context["acceptedTools"])
+                self.assertEqual(403, self.propose(opn)[1][0])
+                call, proposed = self.propose(read)
+                self.assertEqual(202, proposed[0])
+                _, ack = self.claim(call)
+                self.post_result(call, ack, verified('{"snapshotId":"done","loginRequired":false}'))
+                self.assertEqual(403, self.propose(read)[1][0])
+                self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
+
     def test_partial_browser_recovery_defers_auth_and_uncertain_results(self):
         for failure in (
                 {"success": False, "verification": "FAILED", "effectNotApplied": True,

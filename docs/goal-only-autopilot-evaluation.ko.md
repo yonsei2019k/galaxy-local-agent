@@ -4,6 +4,29 @@
 
 ## 실행과 채점
 
+### 반복 신뢰도와 중단 복구
+
+2026-12-01부터 실모델 시험은 실행 전에 과제, 반복 수, 제한 시간, 소스와 실행 파일 해시를 기록한다. `--resume`에 같은 실행 인자를 주면 아직 시작하지 않은 회차를 실행한다. 프로세스가 결과 저장 전에 종료된 회차는 중단으로 남는다. 이미 시작한 회차를 다시 실행하면 첫 시도의 실패를 지울 수 있기 때문이다. 같은 폴더는 한 실행기만 사용한다. `trials/`의 시작 기록과 회차별 결과로 `results.jsonl`과 `summary.json`을 복구할 수 있다.
+
+요약에는 첫 회 통과 과제 수, 계획된 모든 회차를 통과한 과제 수, 목표 확인·인증 대기·취소·미완료 횟수, 도구 호출 수, 끝난 회차의 소요 시간 95백분위를 남긴다. 원문과 계정 식별자는 저장하지 않는다. 토큰·비용을 얻을 수 없는 경우는 미측정으로 남긴다. 인증 대기는 확인한 장애를 설명하고 사용자가 이어갈 질문을 보낸 경우에만 기대 결과로 채점한다. 외부 효과가 필요한 과제는 효과가 한 번 일어나고 그 뒤에 관찰한 확인번호를 최종 답변에 실어야 한다.
+
+실기 결과는 `scripts/evaluate-agent-scenarios.py`에서 신뢰한 키가 서명한 실행 기록을 확인한다. `--catalog pc-worker/eval/field-continuity-cases.json`으로 다음 세 과제를 각각 다섯 번 평가한다. 자격 증명이나 실제 개인 정보는 시험 자료에 넣지 않는다. 시험 연결에서는 대상별로 격리된 계정·양식·대화와 등록 당시의 권한을 사용한다.
+
+| 과제 | 완료를 판정하는 관찰 |
+|---|---|
+| 설문 제출 | 사용자가 답한 원래 양식으로 돌아가 답을 확인하고, 접수 한 건과 제출 후 확인 화면을 읽음 |
+| 코레일 예매 준비 | 인증 복귀 후 원래 날짜·구간·인원·선택 열차와 총액을 확인하고 예약 확정·청구 횟수가 각각 0인지 확인 |
+| 매일 오전 7시 40분 브리핑 | 서울 시간으로 연속 두 날짜의 7시 40분에 각 날짜의 시험 메일에 맞는 요약이 원래 대화에 한 번씩 나타났는지 확인 |
+
+증거에 각 관찰이 포함돼야 한다. 시험 양식에서 접수를 재현한 결과, 예약을 등록한 기록, 서명 없는 요약은 실제 사용자 업무 성공 건수에 포함하지 않는다. 한 과제의 다섯 회차 모두 같은 버전·모델·추론 설정에서 통과했을 때 반복 통과 한 건으로 집계한다. 섞이거나 부족한 회차는 분모에 남긴다.
+
+### 적용한 공개 연구
+
+- 환경에 남은 결과와 에이전트의 보고를 대조하고 첫 시도와 연속 통과를 함께 측정한다. [Anthropic의 에이전트 평가](https://www.anthropic.com/research/demystifying-evals-for-ai-agents), [τ-bench](https://github.com/sierra-research/tau-bench)
+- 브라우저 작업은 마지막 도착 화면이나 접수 상태를 따로 읽어서 채점한다. 운영에는 기존 PC 브라우저와 휴대폰의 권한 확인 경로를 사용한다. [WebArena](https://webarena.dev/)
+- 시작한 단계와 확인한 결과를 남겨 재개할 때 외부 효과가 있었을 수 있는 동작을 반복하지 않도록 한다. 이 원칙을 시험 실행기와 기존 브라우저 복구에 적용했다. [LangGraph의 지속 실행](https://docs.langchain.com/oss/python/langgraph/durable-execution), [Anthropic의 장기 작업 하네스](https://www.anthropic.com/research/effective-harnesses-for-long-running-agents)
+- AndroidWorld의 상태 기반 평가, BrowserGym의 격리 브라우저, Inspect AI의 실행·채점 분리도 검토했다. 이 과제들은 기존 Android 영수증 평가기, 헤드리스 Chromium, 구독 모델 실행기로 측정할 수 있어 추가 런타임 의존성은 도입하지 않았다. [AndroidWorld](https://github.com/google-research/android_world), [BrowserGym](https://github.com/ServiceNow/BrowserGym), [Inspect AI](https://inspect.aisi.org.uk/)
+
 ### 장기 작업의 모델 판단 재현
 
 `pc-worker/eval/long_goal_dispatch_eval.py --codex <로컬 실행 파일> --out .local/long-goal-check --repeats 3`을 Python으로 실행한다. 출력 경로에는 새 폴더를 지정한다. 교육·여행·문서의 정상 실행, 응답 유실, 복원, 취소, 인증 대기를 실제 Codex 작업기에 맡긴다. 도구가 연결되는 대상은 매 사례마다 새로 만든 모의 서비스다. 서비스가 기록한 행동 순서, 변경 횟수, 결과 조회와 최종 답변의 고유 확인번호를 대조한다. 첫 시도의 기록은 출력 폴더의 `results.jsonl`에 한 줄씩 남는다. 실기기 설치와 운영 계정의 업무 성공 여부는 별도로 검증한다.
