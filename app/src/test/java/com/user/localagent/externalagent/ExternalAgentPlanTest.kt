@@ -137,13 +137,36 @@ class ExternalAgentPlanTest {
             heartbeatMs=1,onPlan={b.persisted=true;true})
         controller.start();b.offer(plan(c))
         assertEquals(ExternalAgentController.Pump.PLAN_ACCEPTED,controller.pumpOnce())
-        b.onPoll={state=state.copy(cancelled=true)}
+        val readStarted=CompletableDeferred<Unit>()
+        b.onPoll={if(readStarted.isCompleted)state=state.copy(cancelled=true)}
         val read=ToolCall(callId,"read_pc_browser_page",buildJsonObject {})
         val error=runCatching {withTimeout(60_000) {controller.readAfterOwnerAuth(read) {
-            try {awaitCancellation()} finally {cancelled=true}
+            try {
+                readStarted.complete(Unit)
+                awaitCancellation()
+            } finally {cancelled=true}
         }}}.exceptionOrNull()
         assertEquals("BRIDGE_AUTHORITY_CHANGED",error?.message)
         assertTrue(cancelled);assertEquals(0,b.claims)
+    }
+    @Test fun postLoginReadRevokedBeforeStartingNeverRuns()=runBlocking {
+        val c=capture(extraTools=setOf("read_pc_browser_page"))
+        val b=Broker(c)
+        var state=live(c)
+        var readStarted=false
+        val controller=ExternalAgentController(c,b,{state},{error("unexpected provider call")},{},
+            onPlan={b.persisted=true;true})
+        controller.start();b.offer(plan(c))
+        assertEquals(ExternalAgentController.Pump.PLAN_ACCEPTED,controller.pumpOnce())
+        state=state.copy(cancelled=true)
+        val read=ToolCall(callId,"read_pc_browser_page",buildJsonObject {})
+        val rejection=runCatching {controller.readAfterOwnerAuth(read) {
+            readStarted=true
+            error("revoked read ran")
+        }}.exceptionOrNull()
+        assertEquals("BRIDGE_AUTHORITY_CHANGED",rejection?.message)
+        assertFalse(readStarted)
+        assertEquals(0,b.claims)
     }
     @Test fun hostRejectionAndUnsolicitedAcceptedPlanNeverGrantEffectAuthority()=runBlocking {
         for(spoofed in listOf(false,true)){
