@@ -717,9 +717,9 @@
       "title": "장기 업무 상세 보고",
       "description": "업무 중에 확인 결과와 다음 행동을 알리고, 최종 결과를 근거와 산출물별로 정리합니다.",
       "category": "planning",
-      "version": "2",
+      "version": "3",
       "asset": "skills/task-reporting/SKILL.md",
-      "sha256": "46a2942c579fb1af3ab732eaeb22e3eb4ab69a57c30546d6445cfff58f4491c9",
+      "sha256": "335c7bb8475357b6fe354984f55353bffd48df95c6b52f75da7566f3d97e4d3b",
       "tools": [
         "get_goal",
         "read_goal_progress",

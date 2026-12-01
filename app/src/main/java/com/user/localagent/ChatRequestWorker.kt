@@ -18,6 +18,7 @@ data class ActiveChatExecution(
     val status: String,
     val waitingForApproval: Boolean,
     val userMessageId: String? = null,
+    val branchId: String? = null,
 )
 
 data class AuxiliaryChatExecution(val operationId:String,val threadId:String)

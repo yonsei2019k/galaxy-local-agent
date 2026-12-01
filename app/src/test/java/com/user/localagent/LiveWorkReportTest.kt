@@ -11,6 +11,56 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LiveWorkReportTest {
+    @Test fun longPublicAnswerPreviewAndReaderPagesRoundTripWithoutSplittingEmojiOrExposingMarkers() {
+        val prefix="휴대폰 도구로 확인하지 않고 클라우드 모델이 생성한 답변입니다. 기기 자료나 현재 시각을 조회한 근거는 없습니다."
+        val original="a".repeat(CHAT_PREVIEW_LENGTH-1)+"🙂"+"🙂".repeat(4000)+"\n끝"
+        val marked=prefix+"\n"+original+GoalPdfEmail.MARKER+"[[file:test.pdf]]"
+        val body=publicChatBody(marked,true,listOf("test.pdf"))
+        assertEquals(original,body)
+        assertEquals(prefix,publicChatBody(prefix,false,emptyList()))
+        val preview=chatPreview(body)
+        assertEquals(CHAT_PREVIEW_LENGTH-1,preview.length)
+        assertFalse(preview.last().isHighSurrogate())
+        val pages=fullChatPageOffsets(body).zipWithNext{start,end->body.substring(start,end)}
+        assertEquals(body,pages.joinToString(""))
+        assertTrue(pages.all{it.length in 1..4000&&!it.first().isLowSurrogate()&&!it.last().isHighSurrogate()})
+    }
+
+    @Test fun expandedHistoryUsesPublicEvidenceAndTheActualResultTime() {
+        val events=listOf(
+            UiRunActivityEvent("opening",UiWorkEventKind.PLAN,"할 일",ownerPlan=true,reportDetail="문서를 확인할게요."),
+            UiRunActivityEvent("tick",UiWorkEventKind.CONTEXT,"engine tick"),
+            UiRunActivityEvent("answer",UiWorkEventKind.ANSWER,"답 저장함"),
+            UiRunActivityEvent("receipt",UiWorkEventKind.VERIFICATION,"duplicate receipt"),
+            UiRunActivityEvent("tool",UiWorkEventKind.TOOL,"문서 읽기",at=10L,evidence=UiWorkEvidence.VERIFIED,resultAt=14L),
+            UiRunActivityEvent("consent",UiWorkEventKind.CONTEXT,"허락 기다리는 중",evidence=UiWorkEvidence.PENDING,approval=true))
+        val activity=com.user.localagent.ui.UiRunActivity("run","room","message","completed",events=events,
+            hasOlder=true,publicGoal="기록 확인")
+        val report=buildJsonObject {putWorkHistory(activity)}
+        assertEquals(listOf("opening","tool","consent"),report.getValue("evidence").jsonArray.map {it.jsonObject.getValue("id").jsonPrimitive.content})
+        assertEquals(14L,report.getValue("evidence").jsonArray[1].jsonObject.getValue("at").jsonPrimitive.long)
+        assertEquals("running",report.getValue("evidence").jsonArray.last().jsonObject.getValue("state").jsonPrimitive.content)
+        assertEquals("기록 확인",report.getValue("liveReport").jsonObject.getValue("goal").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(true),report["historyHasEarlier"])
+        assertNull(report["goalVerified"])
+        assertEquals(JsonPrimitive(true),buildJsonObject {putWorkHistory(activity.copy(goalVerified=true))}["goalVerified"])
+    }
+
+    @Test fun compactSnapshotKeepsTheOpeningAndRecentResultsAndCanRevealAllLoadedSteps() {
+        val plans=(1..10).map {UiRunActivityEvent("plan$it",UiWorkEventKind.PLAN,"계획",ownerPlan=true,reportDetail="계획 $it")}
+        val actions=(1..30).map {UiRunActivityEvent("result$it",UiWorkEventKind.TOOL,"읽기",at=it.toLong(),evidence=UiWorkEvidence.VERIFIED)}
+        val run=com.user.localagent.ui.UiRunActivity("r","t","m","completed",events=plans+actions)
+        val compact=buildJsonObject{putWorkHistory(run)}
+        fun ids(report:JsonObject)=report.getValue("evidence").jsonArray.map{it.jsonObject.getValue("id").jsonPrimitive.content}
+        assertEquals(plans.take(8).map{it.id}+actions.takeLast(12).map{it.id},ids(compact))
+        assertTrue(hasMorePublicSteps(run))
+        assertTrue(compact.getValue("historyHasEarlier").jsonPrimitive.boolean)
+        val expanded=buildJsonObject{putWorkHistory(run,true)}
+        assertEquals((plans+actions).map{it.id},ids(expanded))
+        assertNull(expanded["historyHasEarlier"])
+        assertTrue(buildJsonObject{putWorkHistory(run.copy(hasOlder=true),true)}.getValue("historyHasEarlier").jsonPrimitive.boolean)
+    }
+
     @Test fun browserReportNeverPromotesAnUncertainActionOrCopiesPageText() {
         val missing=ToolResult("call",false,"""{"error":"HTTP_404"}""",VerificationState.FAILED,effectNotApplied=true)
         assertEquals("페이지 없음 (404)",browserWorkReport(PcBrowserToolCatalog.OPEN,missing))

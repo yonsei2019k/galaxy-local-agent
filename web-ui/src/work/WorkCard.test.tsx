@@ -104,6 +104,28 @@ describe('WorkCard', () => {
 })
 
 describe('WorkSheet', () => {
+  it('groups saved milestones by local date and expands only the reply recorded for this run', () => {
+    const stamp = (day: number, minute: number) => new Date(2026, 11, day, 10, minute).getTime()
+    const times = [stamp(1, 1), stamp(1, 45), stamp(2, 1)]
+    const run = task({ phase: 'incomplete', detail: '마지막 확인이 남아 있어요.', assistantMessageId: 'a',
+      liveReport: { plan: ['안내문 확인'], updates: times.map((at, index) =>
+        ({ id: 'e' + index, label: '안내문 ' + index, detail: '', state: 'verified', at })) } })
+    const answer = { id: 'a', role: 'assistant' as const, text: '가'.repeat(239) + '🙂' + '마지막 두 곳은 확인하지 못했어요.' }
+    const render = (id: string) => act(() => root.render(<WorkSheet task={run} answer={{ ...answer, id }} enabled onClose={() => {}} onStopGoalWait={() => {}} />))
+    render('wrong')
+    expect(host.querySelector('.report-saved-answer')).toBeNull()
+    render('a')
+    expect(host.querySelectorAll('.report-timeline .report-day')).toHaveLength(2)
+    const clocks = [...host.querySelectorAll('.report-timeline .live-work-update time')]
+    expect(clocks.map(time => time.textContent)).toEqual(['10:01', '10:45', '10:01'])
+    expect(clocks.map(time => time.getAttribute('datetime'))).toEqual(times.map(at => new Date(at).toISOString()))
+    const result = host.querySelector<HTMLElement>('[aria-label="작업 결과"]')!
+    expect(result.textContent).toContain('작업 미완료')
+    expect(result.textContent).toContain(run.detail)
+    expect(result.querySelector('.report-saved-answer p')?.textContent).toBe('가'.repeat(239) + '🙂…')
+    act(() => result.querySelector<HTMLButtonElement>('button')!.click())
+    expect(result.querySelector('.report-saved-answer p')?.textContent).toBe(answer.text)
+  })
   it('renders verified timestamps in order and freezes a finished duration', () => {
     const t=task({ phase: 'completed', startedAt: 1_000, finishedAt: 62_000, evidence: [
       { id: 'verified', label: '진도 100% 확인', detail: '사이트에 기록됐어요', at: 60_000 },
@@ -177,8 +199,7 @@ describe('Conversation work cards', () => {
     const card = host.querySelector('.message--user + #work-r1.work-card') as HTMLButtonElement
     expect(card).not.toBeNull()
     act(() => card.click())
-    expect(host.querySelector('.work-history-list')).not.toBeNull()
-    act(() => host.querySelector<HTMLButtonElement>('.work-history-row')!.click())
+    expect(host.querySelector('.work-history-list')).toBeNull()
     expect([...host.querySelectorAll('.work-sheet .work-steps li')].map(item => item.textContent))
       .toEqual(['웹에서 찾아봤어요', '웹페이지를 읽었어요'])
     expect(host.querySelector('.work-sheet')?.hasAttribute('open')).toBe(true)
@@ -197,7 +218,6 @@ describe('Conversation work cards', () => {
     expect(card.textContent).toContain('한림에듀')
     expect(card.textContent).toContain('재개 대기')
     act(() => card.click())
-    act(() => host.querySelector<HTMLButtonElement>('.work-history-row')!.click())
     expect([...host.querySelectorAll('.work-sheet .work-steps li')].map(item => item.textContent))
       .toEqual(['접속 중', '웹페이지 읽기 오류', '강의실 확인 중'])
     act(() => ([...host.querySelectorAll('.work-sheet button')].find(item => item.textContent === '예약 중지') as HTMLButtonElement).click())
@@ -218,7 +238,6 @@ describe('Conversation work cards', () => {
     expect(card?.textContent).toContain('결과 확인 실패')
     expect(card?.textContent).not.toContain(website.status)
     act(() => card!.click())
-    act(() => host.querySelector<HTMLButtonElement>('.work-history-row')!.click())
     expect(host.querySelector('.work-sheet')?.textContent).toContain('작업 미완료')
     expect(host.querySelector('.work-sheet')?.textContent).not.toContain('지금 이어가기')
     const live = host.querySelector('.conversation-wrap > [role="status"]')
@@ -249,7 +268,6 @@ describe('Conversation work cards', () => {
     const withTask = { ...base, messages: [{ id: 'u1', role: 'user' as const, text: '내일' }], tasks: [waiting] }
     renderConversation(withTask)
     act(() => (host.querySelector('#work-g1') as HTMLButtonElement).click())
-    act(() => host.querySelector<HTMLButtonElement>('.work-history-row')!.click())
     expect(host.querySelector('.work-sheet')?.hasAttribute('open')).toBe(true)
     expect([...host.querySelectorAll('.work-sheet button')].some(item => item.textContent === '예약 중지')).toBe(true)
     renderConversation({ ...withTask, tasks: [] })

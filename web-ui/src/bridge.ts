@@ -21,6 +21,7 @@ export interface ConversationMessage {
   id: string
   role: 'user' | 'assistant' | 'system' | 'tool'
   text: string
+  textHasMore?: boolean
   pdfEmail?: { to:string; subject:string; body:string; files:string[] }
   fileFormats?: string[]
   executionReport?: string[]
@@ -66,11 +67,14 @@ interface Thread {
   working?: boolean
 }
 
-interface Evidence {
+const WORK_EVENT_KINDS = ['plan', 'action', 'result', 'file', 'approval'] as const
+export interface Evidence {
   id: string
   label: string
   detail: string
   at?: number
+  kind?: typeof WORK_EVENT_KINDS[number]
+  state?: typeof WORK_REPORT_STATES[number]
 }
 
 export interface ReplyChoice {
@@ -94,16 +98,21 @@ export interface RunProgress {
 
 export const WORK_REPORT_STATES = ['running', 'verified', 'prepared', 'failed', 'unverified'] as const
 export interface LiveWorkReport {
+  goal?: string
   plan: string[]
   updates: {
     id: string
     label: string
     detail: string
     state: typeof WORK_REPORT_STATES[number]
+    at?: number
   }[]
 }
 
 export interface Task {
+  goalVerified?: true
+  historyHasEarlier?: boolean
+  historyLoading?: boolean
   progress?: RunProgress
   liveReport?: LiveWorkReport
   id: string
@@ -144,6 +153,8 @@ export interface BookingPayment {
 export type BookingPaymentAction = 'openBookingPayment' | 'checkBookingPayment' | 'checkBookingHistory'
 
 export interface Snapshot {
+  hasEarlierMessages?: boolean
+  hasNewerMessages?: boolean
   threadId: string
   branchId: string
   ready: boolean
@@ -225,6 +236,8 @@ export const MAX_COLLAB_TEXT = 8_000
 export type Panel = 'chat' | 'contacts' | 'settings' | 'images' | 'tools' | 'projects' | 'history' | 'historySearch' | 'collab' | 'capabilities' | 'connections' | 'privacy' | 'services' | 'email' | 'maps'
 
 type Intent =
+  | { action: 'pageEarlier' | 'pageNewer' | 'pageLatest'; payload?: Record<string, never> }
+  | { action: 'loadEarlierWork'; payload: { runId: string } }
   | { action: 'chooseReply'; payload: { runId: string; index: number } }
   | { action: 'answerGoalQuestion'; payload: { runId: string; text: string } }
   | { action: BookingPaymentAction; payload: { id: string } }
@@ -233,7 +246,7 @@ type Intent =
   | { action: 'draft'; payload: { text: string } }
   | { action: 'reopenOwnerLogin'; payload: { runId: string } }
   | { action: 'stopGoalWait' | 'resumeGoalWait'; payload: { runId: string } }
-  | { action: 'copy' | 'messageFiles' | 'openPdfEmail' | 'messageMenu' | 'toggleAnswerSpeech'; payload: { messageId: string } }
+  | { action: 'copy' | 'readFullMessage' | 'messageFiles' | 'openPdfEmail' | 'messageMenu' | 'toggleAnswerSpeech'; payload: { messageId: string } }
   | { action: 'stayPhoto'; payload: { messageId: string; index: number; kind?: 'map' } }
   | { action: 'send'; payload: { text: string; submitToken: string } }
   | { action: 'stop'; payload: RunTarget }
@@ -281,6 +294,7 @@ function resultPreview(value: unknown): value is ResultPreview {
 
 function message(value: unknown): value is ConversationMessage {
   return record(value) && strings(value, 'id', 'text') &&
+    (value.textHasMore === undefined || typeof value.textHasMore === 'boolean') &&
     (value.role === 'user' || value.role === 'assistant' || value.role === 'system' || value.role === 'tool') &&
     (value.sentAt === undefined || (epoch(value.sentAt) && value.sentAt <= 8.64e15)) &&
     (value.executionReportActive === undefined || (value.role === 'assistant' &&
@@ -360,6 +374,8 @@ function taskTime(value: unknown): value is number {
 
 function evidence(value: unknown): value is Evidence {
   return record(value) && strings(value, 'id', 'label', 'detail') &&
+    (value.kind === undefined || WORK_EVENT_KINDS.some(kind => kind === value.kind)) &&
+    (value.state === undefined || WORK_REPORT_STATES.some(state => state === value.state)) &&
     (value.at === undefined || taskTime(value.at))
 }
 
@@ -370,15 +386,20 @@ function replyChoice(value: unknown): value is ReplyChoice {
 
 function liveReport(value: unknown): value is LiveWorkReport {
   const text = (item: unknown): item is string => typeof item === 'string' && item.length <= 240
-  return record(value) && list(value.plan, text) && value.plan.length <= 8 &&
+  return record(value) && (value.goal === undefined || text(value.goal)) && list(value.plan, text) && value.plan.length <= 8 &&
     list(value.updates, (item: unknown): item is LiveWorkReport['updates'][number] => record(item) &&
       typeof item.id === 'string' && item.id.length <= 260 &&
-      text(item.label) && text(item.detail) && WORK_REPORT_STATES.some(state => state === item.state)) &&
+      text(item.label) && text(item.detail) && WORK_REPORT_STATES.some(state => state === item.state) &&
+      (item.at === undefined || taskTime(item.at))) &&
     value.updates.length <= 6
 }
 
 function task(value: unknown): value is Task {
   return record(value) && strings(value, 'id', 'phase', 'label', 'detail') &&
+    // The DB completion proof can arrive one frame before the run leaves the live queue.
+    (value.goalVerified === undefined || value.goalVerified === true) &&
+    (value.historyHasEarlier === undefined || typeof value.historyHasEarlier === 'boolean') &&
+    (value.historyLoading === undefined || typeof value.historyLoading === 'boolean') &&
     typeof value.canCancel === 'boolean' && (value.messageId === undefined || typeof value.messageId === 'string') &&
     (value.assistantMessageId === undefined || typeof value.assistantMessageId === 'string') &&
     (value.canReopenLogin === undefined || typeof value.canReopenLogin === 'boolean') &&
@@ -433,6 +454,8 @@ export function readSnapshot(value: unknown): Snapshot | null {
   if (!record(value) || !strings(value, 'threadId', 'branchId', 'draft', 'status', 'modelId', 'modelLabel')) return null
   if (typeof value.ready !== 'boolean' || typeof value.busy !== 'boolean') return null
   if (value.ready && (!value.threadId || !value.branchId)) return null
+  if (value.hasEarlierMessages !== undefined && typeof value.hasEarlierMessages !== 'boolean') return null
+  if (value.hasNewerMessages !== undefined && typeof value.hasNewerMessages !== 'boolean') return null
   if (!list(value.messages, message) || !list(value.threads, thread) || !list(value.tasks, task) || !list(value.models, model)) return null
   const threads = value.threads
   if (threads.some(item => item.selected && item.id !== value.threadId)) return null
@@ -521,6 +544,10 @@ export function hasNativeBridge() {
 /** A message hands control to Android. Android owns scope, authorization and the actual result. */
 export function postIntent(scope: Snapshot | null, intent: Intent): boolean {
   if (intent.action !== 'ready' && !scope?.ready) return false
+  if (intent.action === 'pageEarlier' && !scope?.hasEarlierMessages) return false
+  if ((intent.action === 'pageNewer' || intent.action === 'pageLatest') && !scope?.hasNewerMessages) return false
+  if (intent.action === 'loadEarlierWork' && !scope?.tasks.some(task => task.id === intent.payload.runId &&
+    task.historyHasEarlier && !task.historyLoading)) return false
   if (intent.action === 'openBookingPayment' || intent.action === 'checkBookingPayment' || intent.action === 'checkBookingHistory') {
     const card = scope?.bookingPayment
     if (!validBookingPayment(card) || card.id !== intent.payload.id ||
@@ -546,6 +573,8 @@ export function postIntent(scope: Snapshot | null, intent: Intent): boolean {
   if ((intent.action === 'dismissOfficeGuide' || intent.action === 'requestOfficeCalendar') && !scope?.officeSelected) return false
   if (intent.action === 'copy' && !scope?.messages.some(message => message.id === intent.payload.messageId &&
     (message.role === 'user' || message.role === 'assistant') && message.text.trim())) return false
+  if (intent.action === 'readFullMessage' && !scope?.messages.some(message => message.id === intent.payload.messageId &&
+    (message.role === 'user' || message.role === 'assistant') && message.textHasMore)) return false
   if ((intent.action === 'stayPhoto' || intent.action === 'toggleAnswerSpeech') && !scope?.messages.some(message => message.role === 'assistant' && message.id === intent.payload.messageId)) return false
   if (intent.action === 'stop' || intent.action === 'steer') {
     const target = runTarget(scope)

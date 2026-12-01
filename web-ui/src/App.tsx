@@ -184,7 +184,10 @@ export default function App() {
           onHistoryChange={open => setWorkHistoryScope(open ? conversationKey : null)}
           onCopy={messageId => request({ action: 'copy', payload: { messageId } })}
           onPdfEmail={messageId => request({ action: 'openPdfEmail', payload: { messageId } })}
+          onPage={direction => request({ action: ({ earlier: 'pageEarlier', newer: 'pageNewer', latest: 'pageLatest' } as const)[direction] })}
+          onEarlierWork={runId => request({ action: 'loadEarlierWork', payload: { runId } })}
           onFiles={messageId => request({ action: 'messageFiles', payload: { messageId } })}
+          onReadFullMessage={messageId => request({ action: 'readFullMessage', payload: { messageId } })}
           onStayPhoto={(messageId, index, kind) => request({ action: 'stayPhoto', payload: { messageId, index, ...(kind ? {kind} : {}) } })}
           onStopGoalWait={runId => request({ action: 'stopGoalWait', payload: { runId } })}
           onResumeGoalWait={runId => request({ action: 'resumeGoalWait', payload: { runId } })}

@@ -49,7 +49,7 @@ data class UiRunFileChange(
 data class UiRunActivityEvent(
     val id:String,val kind:UiWorkEventKind,val label:String,val detail:String="",val at:Long=0,
     val evidence:UiWorkEvidence=UiWorkEvidence.NONE,val fileChanges:List<UiRunFileChange> = emptyList(),
-    val ownerPlan:Boolean=false,val reportDetail:String="",
+    val ownerPlan:Boolean=false,val reportDetail:String="",val approval:Boolean=false,val resultAt:Long?=null,
 )
 data class UiRunActivity(
     val runId:String,val threadId:String,val assistantMessageId:String,val status:String,
@@ -64,6 +64,7 @@ data class UiRunActivity(
     val canOpenOwnerLogin:Boolean=false,
     val goalOwnerReply:Boolean=false,
     val formOwnerReply:Boolean=false,
+    val publicGoal:String?=null,val goalVerified:Boolean=false,
     val executionReport:List<String> = emptyList(),
     val reportGroup:String?=null,
     /** Structured run status for the chat card (phase, label, reason, action); never prose. */

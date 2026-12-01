@@ -125,6 +125,7 @@ class ChatConverters {
     @Query("SELECT * FROM tool_runs WHERE name='work_trace_v1' AND summary!='' AND threadId=:threadId AND runId=:runId AND (:beforeAt IS NULL OR at<:beforeAt OR (at=:beforeAt AND id<:beforeId)) ORDER BY at DESC,id DESC LIMIT :limit") suspend fun workTracePage(threadId:String,runId:String,beforeAt:Long?,beforeId:String?,limit:Int):List<ToolRunRecord>
     @Query("SELECT COUNT(*) FROM tool_runs WHERE name='work_trace_v1' AND summary!='' AND threadId=:threadId AND runId=:runId") suspend fun workTraceCount(threadId:String,runId:String):Long
     @Query("SELECT * FROM tool_runs WHERE name='work_trace_v1' AND summary!='' AND threadId=:threadId AND runId=:runId ORDER BY at DESC,id DESC LIMIT :limit") fun observeWorkTraceRows(threadId:String,runId:String,limit:Int):Flow<List<ToolRunRecord>>
+    @Query("SELECT * FROM tool_runs WHERE name='work_trace_v1' AND summary!='' AND threadId=:threadId AND runId=:runId ORDER BY at,id LIMIT :limit") fun observeFirstWorkTraceRows(threadId:String,runId:String,limit:Int):Flow<List<ToolRunRecord>>
     @Query("SELECT COUNT(*) FROM tool_runs WHERE name='work_trace_v1' AND summary!='' AND threadId=:threadId AND runId=:runId") fun observeWorkTraceCount(threadId:String,runId:String):Flow<Long>
     @Query("SELECT * FROM chat_runs WHERE status IN ('running','waiting_approval')") suspend fun interrupted():List<ChatRunRecord>
     @Query("SELECT * FROM chat_segments WHERE id=:id") suspend fun segment(id:String):GenerationSegmentRecord?
@@ -132,9 +133,9 @@ class ChatConverters {
     @Query("SELECT s.* FROM chat_segments s JOIN messages m ON m.id=s.messageId WHERE m.threadId=:threadId") fun observeSegments(threadId:String):Flow<List<GenerationSegmentRecord>>
     @Query("SELECT c.* FROM message_chunks c JOIN messages m ON m.id=c.messageId WHERE m.threadId=:threadId ORDER BY c.segmentId,c.sequence") fun observeChunks(threadId:String):Flow<List<MessageChunkRecord>>
     @Query("SELECT m.* FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId ORDER BY b.position") fun messages(threadId:String,branchId:String):Flow<List<MessageRecord>>
-    @Query("SELECT m.* FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId AND b.messageId IN (SELECT m2.id FROM messages m2 JOIN chat_branch_messages b2 ON b2.messageId=m2.id WHERE b2.branchId=:branchId AND m2.threadId=:threadId ORDER BY b2.position DESC LIMIT :limit) ORDER BY b.position") fun pagedMessages(threadId:String,branchId:String,limit:Int):Flow<List<MessageRecord>>
-    @Query("SELECT c.* FROM message_chunks c WHERE c.messageId IN (SELECT m.id FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId ORDER BY b.position DESC LIMIT :limit) ORDER BY c.segmentId,c.sequence") fun pagedChunks(threadId:String,branchId:String,limit:Int):Flow<List<MessageChunkRecord>>
-    @Query("SELECT s.* FROM chat_segments s WHERE s.messageId IN (SELECT m.id FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId ORDER BY b.position DESC LIMIT :limit)") fun pagedSegments(threadId:String,branchId:String,limit:Int):Flow<List<GenerationSegmentRecord>>
+    @Query("SELECT m.* FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId AND b.messageId IN (SELECT m2.id FROM messages m2 JOIN chat_branch_messages b2 ON b2.messageId=m2.id WHERE b2.branchId=:branchId AND m2.threadId=:threadId AND (:beforeMessageId IS NULL OR b2.position < (SELECT position FROM chat_branch_messages WHERE branchId=:branchId AND messageId=:beforeMessageId)) ORDER BY b2.position DESC LIMIT :limit) ORDER BY b.position") fun pagedMessages(threadId:String,branchId:String,limit:Int,beforeMessageId:String?=null):Flow<List<MessageRecord>>
+    @Query("SELECT c.* FROM message_chunks c WHERE c.messageId IN (SELECT m.id FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId AND (:beforeMessageId IS NULL OR b.position < (SELECT position FROM chat_branch_messages WHERE branchId=:branchId AND messageId=:beforeMessageId)) ORDER BY b.position DESC LIMIT :limit) ORDER BY c.segmentId,c.sequence") fun pagedChunks(threadId:String,branchId:String,limit:Int,beforeMessageId:String?=null):Flow<List<MessageChunkRecord>>
+    @Query("SELECT s.* FROM chat_segments s WHERE s.messageId IN (SELECT m.id FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId AND (:beforeMessageId IS NULL OR b.position < (SELECT position FROM chat_branch_messages WHERE branchId=:branchId AND messageId=:beforeMessageId)) ORDER BY b.position DESC LIMIT :limit)") fun pagedSegments(threadId:String,branchId:String,limit:Int,beforeMessageId:String?=null):Flow<List<GenerationSegmentRecord>>
     @Query("SELECT COUNT(*) FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId") fun historyCount(threadId:String,branchId:String):Flow<Int>
     @Query("SELECT COUNT(*) FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId AND b.position>=:position") suspend fun historyCountFromAnchor(threadId:String,branchId:String,position:Long):Int
     @Query("SELECT m.* FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id WHERE b.branchId=:branchId AND m.threadId=:threadId AND (:before IS NULL OR b.position<:before) ORDER BY b.position DESC LIMIT :limit") suspend fun messagePage(threadId:String,branchId:String,before:Long?,limit:Int):List<MessageRecord>
@@ -152,6 +153,10 @@ class ChatConverters {
         ORDER BY b.position DESC LIMIT :limit
     """)
     suspend fun messagesBeforeUserAnchor(threadId: String, branchId: String, anchorMessageId: String, limit: Int): List<MessageRecord>
+    @Query("""SELECT EXISTS(SELECT 1 FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id
+        JOIN chat_threads t ON t.id=m.threadId AND t.activeBranchId=b.branchId
+        WHERE t.id=:threadId AND t.deletedAt IS NULL AND b.branchId=:branchId AND m.id=:messageId)""")
+    fun activeMessageMembership(threadId:String,branchId:String,messageId:String):Flow<Boolean>
     @Query("SELECT position FROM chat_branch_messages WHERE branchId=:branchId AND messageId=:messageId") suspend fun position(branchId:String,messageId:String):Long?
     @Query("UPDATE chat_branch_messages SET position=-position WHERE branchId=:branchId AND position>:after") suspend fun shiftPositionsTemporary(branchId:String,after:Long)
     @Query("UPDATE chat_branch_messages SET position=-position+1 WHERE branchId=:branchId AND position<0") suspend fun restoreShiftedPositions(branchId:String)
@@ -290,15 +295,16 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         messages.map {m->m.copy(text=assemble(m.text,grouped[m.id].orEmpty(),ordered[m.id].orEmpty()))}
     }
     suspend fun project(id:String)=dao.project(id)
-    /** Latest window only; old branches and off-window chunks never enter this UI flow. */
-    fun pagedMessages(threadId:String,branchId:String,limit:Int=60):Flow<List<MessageRecord>> {
+    /** Both message bodies and streaming chunks are bounded by the same branch-local cursor. */
+    fun pagedMessages(threadId:String,branchId:String,limit:Int=60,beforeMessageId:String?=null):Flow<List<MessageRecord>> {
         require(limit>0)
-        return combine(dao.pagedMessages(threadId,branchId,limit),dao.pagedChunks(threadId,branchId,limit),dao.pagedSegments(threadId,branchId,limit)){messages,chunks,segments->
+        return combine(dao.pagedMessages(threadId,branchId,limit,beforeMessageId),dao.pagedChunks(threadId,branchId,limit,beforeMessageId),dao.pagedSegments(threadId,branchId,limit,beforeMessageId)){messages,chunks,segments->
             val grouped=chunks.groupBy{it.messageId};val ordered=segments.groupBy{it.messageId}
             messages.map{message->message.copy(text=assemble(message.text,grouped[message.id].orEmpty(),ordered[message.id].orEmpty()))}
         }.flowOn(Dispatchers.Default)
     }
     fun historyCount(threadId:String,branchId:String):Flow<Int> = dao.historyCount(threadId,branchId)
+    fun activeMessageMembership(threadId:String,branchId:String,messageId:String)=dao.activeMessageMembership(threadId,branchId,messageId)
     suspend fun historyLimitForAnchor(threadId:String,branchId:String,messageId:String?,pageSize:Int=60):Int {
         require(pageSize>0);activeThread(threadId);activeBranch(threadId,branchId)
         val position=messageId?.let{dao.position(branchId,it)}?:return pageSize

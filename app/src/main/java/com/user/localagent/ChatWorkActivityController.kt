@@ -71,7 +71,7 @@ class ChatWorkActivityController(private val repository:LocalRepository,private 
                 canonical=verified;runs=initialRuns;publish()
                 val runIds=verified.keys.toList()
                 if(runIds.isEmpty())return@launch
-                val batchFlows=runIds.chunked(32).map{repository.workTrace.observeWindows(threadId,it)}
+                val batchFlows=runIds.chunked(32).map{repository.workTrace.observeWindows(threadId,it,includeOpening=true)}
                 val allWindows=combine(batchFlows){batches->batches.flatMap{it}}
                 combine(repository.workTrace.observeRunRows(threadId,runIds),allWindows){rows,trace->rows to trace}
                     .collect{(rows,trace)->
@@ -221,6 +221,11 @@ internal fun mapWorkActivities(threadId:String,targets:List<WorkActivityTarget>,
             goalWaitDetail=runCatching { Json.parseToJsonElement(run.contextJson).jsonObject["hostGoalWaitDetail"]?.jsonPrimitive?.content.orEmpty() }.getOrDefault(""),
             userMessageId=run.userMessageId,finishedAt=run.finishedAt,goalOwnerReply=waitingForReply&&run.errorCode==GOAL_OWNER_INPUT,
             formOwnerReply=waitingForReply&&run.errorCode==FORM_OWNER_INPUT,
+            publicGoal=(context["goal"] as? JsonObject)?.takeIf {
+                it["threadId"]==JsonPrimitive(run.threadId) && (it["projectId"]?:JsonNull)==(run.projectId?.let(::JsonPrimitive)?:JsonNull)
+            }?.get("outcome")?.let {it as? JsonPrimitive}?.takeIf{it.isString}?.content
+                ?.let(WorkTraceCodec::redactPublicExplanation)?.let{visibleActivityText(it,240)}?.takeIf(String::isNotBlank),
+            goalVerified=run.status=="completed"&&run.errorCode=="goal_verified_complete",
             executionReport=report,reportGroup=reportGroup,
             executionReportEndsWithStatus=report.isNotEmpty()&&report.last()==ChatExecutionReport.state(run.status,run.errorCode,context,card),
             receipt=ActionReceiptCard.read(context),
@@ -275,5 +280,6 @@ private fun activityEvent(record:WorkTraceRecord,run:ChatRunRecord,start:WorkTra
     val id=if(event.kind==WorkTraceKind.TOOL)"tool:${record.binding.runId}:${event.invocationId}"else record.id
     return UiRunActivityEvent(id,kind,label,detail,start?.atEpochMillis?:record.atEpochMillis,evidence,files,
         ownerPlan=event.code==WorkTraceCode.PLAN_READY&&event.summarySource==WorkSummarySource.MODEL_PLAN,
-        reportDetail=event.publicSummary.orEmpty())
+        reportDetail=event.publicSummary.orEmpty(),approval=event.kind==WorkTraceKind.APPROVAL,
+        resultAt=record.atEpochMillis.takeIf {event.code==WorkTraceCode.TOOL_RESULT})
 }

@@ -28,10 +28,11 @@ export function workHistory(snapshot: Snapshot | null) {
     ...(website ? [website] : []),
     ...snapshot.tasks.filter(task => task.id !== website?.id),
   ].filter(task => task.phase !== 'clarification_record')
-  const active = all.filter(task => isWorkingTaskPhase(task.phase))
+  const pending = (task: Task) => isWorkingTaskPhase(task.phase) || heldPhases.has(task.phase)
+  const active = all.filter(pending)
   const primary = active.findIndex(task => task.id === snapshot.activeRunId)
   if (primary > 0) active.unshift(...active.splice(primary, 1))
-  const recent = all.filter(task => !isWorkingTaskPhase(task.phase)).reverse()
+  const recent = all.filter(task => !pending(task)).reverse()
     .sort((a, b) => (b.finishedAt ?? b.startedAt ?? 0) - (a.finishedAt ?? a.startedAt ?? 0))
   return { active, recent }
 }

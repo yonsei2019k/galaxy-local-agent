@@ -43,6 +43,7 @@ internal interface WorkTraceStorage {
     suspend fun count(threadId:String,runId:String):Long
     suspend fun insert(record:ToolRunRecord)
     fun observe(threadId:String,runId:String,limit:Int):Flow<List<ToolRunRecord>>
+    fun observeFirst(threadId:String,runId:String,limit:Int):Flow<List<ToolRunRecord>>
     fun observeCount(threadId:String,runId:String):Flow<Long>
     fun observeRuns(threadId:String,runIds:List<String>):Flow<List<ChatRunRecord>>
 }
@@ -112,11 +113,13 @@ class WorkTraceStore internal constructor(private val storage:WorkTraceStorage) 
         check(storage.row(audit.id)==audit&&storage.row(receiptId)==receiptRow){"실행 감사·영수증 저장을 다시 확인하지 못했습니다."}
         WorkOutcomeReceipt(audit,receiptId)
     }
-    fun observeWindows(threadId:String,runIds:List<String>,limit:Int=MAX_EVENTS):Flow<List<WorkTraceWindow>> {
+    fun observeWindows(threadId:String,runIds:List<String>,limit:Int=MAX_EVENTS,includeOpening:Boolean=false):Flow<List<WorkTraceWindow>> {
         require(runIds.size<=32&&runIds.distinct().size==runIds.size&&limit in 1..MAX_EVENTS)
         if(runIds.isEmpty())return flowOf(emptyList())
-        return combine(runIds.map{runId->combine(storage.observe(threadId,runId,limit),storage.observeCount(threadId,runId)){rows,total->
-            val events=rows.filter{it.name==ROW_NAME&&it.threadId==threadId&&it.runId==runId&&it.summary.isNotBlank()}
+        return combine(runIds.map{runId->
+            val opening=if(includeOpening)storage.observeFirst(threadId,runId,32) else flowOf(emptyList())
+            combine(opening,storage.observe(threadId,runId,limit),storage.observeCount(threadId,runId)){first,last,total->
+            val events=(first+last).distinctBy{it.id}.filter{it.name==ROW_NAME&&it.threadId==threadId&&it.runId==runId&&it.summary.isNotBlank()}
                 .mapNotNull{runCatching{WorkTraceCodec.decode(it)}.getOrNull()}.sortedBy{it.sequence}
             WorkTraceWindow(runId,events,total)
         }}){it.toList()}

@@ -67,20 +67,24 @@ describe('live work in the conversation', () => {
 
     snapshot(running({ messages: [user], tasks: [{ ...task, liveReport: { plan, updates: [missing, recovered] } }] }))
     report = host.querySelector('#work-run-a')
-    expect([...report!.querySelectorAll('li')].map(row => row.textContent)).toEqual([
-      '막힌 지점웹페이지 열기페이지 없음 (404)', '확인함웹페이지 열기공식 문서 · docs.python.org',
-    ])
+    expect([...report!.querySelectorAll('li')].map(row => row.textContent)).toEqual(['확인함웹페이지 열기공식 문서 · docs.python.org'])
     const finished = { ...base, messages: [user, { id: 'answer-a', role: 'assistant', text: '세 가지를 확인했어요.' } as const],
       tasks: [{ ...task, phase: 'completed', liveReport: { plan, updates: [missing, recovered] } }] }
     snapshot(finished)
     expect(host.querySelector('#work-run-a')?.nextElementSibling?.textContent).toContain('세 가지를 확인했어요.')
     click('상세 기록')
     expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
+    expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(plan[0])
+    expect([...host.querySelectorAll('dialog [aria-label="시간순 작업 기록"] li')].map(row => row.textContent)).toEqual([
+      '막힌 지점웹페이지 열기페이지 없음 (404)', '확인함웹페이지 열기공식 문서 · docs.python.org',
+    ])
     snapshot({ ...base, threadId: 'thread-b', branchId: 'branch-b',
       threads: base.threads.map(room => ({ ...room, selected: room.id === 'thread-b' })) })
     expect(host.querySelector('#work-run-a')).toBeNull()
     snapshot(finished)
-    expect(host.querySelector('#work-run-a')?.textContent).toContain('페이지 없음 (404)')
+    expect(host.querySelector('#work-run-a')?.textContent).not.toContain('페이지 없음 (404)')
+    click('상세 기록')
+    expect(host.querySelector('dialog[open]')?.textContent).toContain('페이지 없음 (404)')
   })
 
   it('rejects an unrecognized report state and overlong text at the bridge', () => {
@@ -88,6 +92,81 @@ describe('live work in the conversation', () => {
     expect(readSnapshot(makeSnapshot({ plan, updates: [missing] }))).not.toBeNull()
     expect(readSnapshot(makeSnapshot({ plan, updates: [{ ...missing, state: 'complete' }] }))).toBeNull()
     expect(readSnapshot(makeSnapshot({ plan: ['a'.repeat(241)], updates: [] }))).toBeNull()
+  })
+
+  it('keeps an off-page request attached to its actual answer and pages its saved milestones', () => {
+    mount()
+    const a = { id: 'work-answer', role: 'assistant', text: '세 곳을 확인했어요.' } as const
+    const chat = { id: 'ordinary', role: 'user', text: '안녕' } as const
+    const reply = { id: 'reply', role: 'assistant', text: '반가워요.' } as const
+    const progress = { ...task, assistantMessageId: a.id, phase: 'completed', detail: '', historyHasEarlier: true,
+      liveReport: { goal: '공식 문서 확인', plan, updates: [{ ...recovered, at: 1_800_000_035_000 }] } }
+    const snapshotPage = { ...base, hasEarlierMessages: true, hasNewerMessages: true, messages: [a, chat, reply],
+      tasks: [progress, { id: 'plain', phase: 'completed', label: chat.text, detail: '', canCancel: false, messageId: chat.id, assistantMessageId: reply.id }] }
+    snapshot(snapshotPage)
+    const card = host.querySelector('#work-run-a')!
+    expect(card.nextElementSibling?.getAttribute('data-message-id')).toBe(a.id)
+    expect(host.querySelector('#work-plain')).toBeNull()
+    expect(host.querySelectorAll('.messages .message--assistant')).toHaveLength(2)
+    expect(card.querySelector('time')?.getAttribute('datetime')).toBe(new Date(1_800_000_035_000).toISOString())
+    click('상세 기록')
+    click('앞선 작업 기록 보기')
+    expect(requests().at(-1)).toMatchObject({ action: 'loadEarlierWork', payload: { runId: task.id } })
+    snapshot({ ...snapshotPage, tasks: [{ ...progress, historyHasEarlier: false, evidence: [
+      { id: missing.id, kind: 'action', state: 'failed', label: missing.label, detail: missing.detail, at: 1_800_000_025_000 },
+      { id: recovered.id, kind: 'action', state: 'verified', label: recovered.label, detail: recovered.detail, at: 1_800_000_035_000 },
+    ] }] })
+    const sheet = host.querySelector('dialog[open]')!
+    expect([...sheet.querySelectorAll('.report-timeline strong')].map(el => el.textContent)).toEqual([missing.label, recovered.label])
+    expect(sheet.textContent?.split(recovered.detail)).toHaveLength(2)
+    expect(sheet.querySelector('[aria-label="작업 결과"]')?.textContent).toContain(a.text)
+    expect(card.textContent).not.toContain(a.text)
+    expect(sheet.textContent).not.toContain('앞선 작업 기록 보기')
+    act(() => sheet.querySelector<HTMLButtonElement>('.sheet-close')!.click())
+    click('이전 대화 보기')
+    expect(requests().at(-1)?.action).toBe('pageEarlier')
+    snapshot({ ...snapshotPage, messages: [user, a, chat, reply], hasEarlierMessages: false })
+    expect(host.querySelector('#work-run-a')?.previousElementSibling?.getAttribute('data-message-id')).toBe(user.id)
+    click('다음 대화 보기')
+    expect(requests().at(-1)?.action).toBe('pageNewer')
+  })
+
+  it('opens the saved original for either long chat message or the same answer in run history', () => {
+    mount()
+    const prompt = { ...user, textHasMore: true }
+    const long = { role: 'assistant' as const, id: 'long-answer', text: '기록 앞부분', textHasMore: true }
+    snapshot({ ...base, messages: [prompt, long, { role: 'user', id: 'short', text: '안녕' }],
+      tasks: [{ ...task, phase: 'completed', detail: '', assistantMessageId: long.id, liveReport: { plan, updates: [recovered] } }] })
+    const links = [...host.querySelectorAll<HTMLButtonElement>('.messages .full-message-link')]
+    expect(links).toHaveLength(2)
+    for (const [index, id] of [prompt.id, long.id].entries()) {
+      act(() => links[index].click())
+      expect(requests().at(-1)).toMatchObject({ action: 'readFullMessage', payload: { messageId: id } })
+    }
+    click('상세 기록')
+    const result = host.querySelector('[aria-label="작업 결과"]')!
+    expect(result.textContent).toContain('기록 앞부분…')
+    expect(result.textContent).not.toContain('답변 전체 보기')
+    act(() => result.querySelector<HTMLButtonElement>('.full-message-link')!.click())
+    expect(requests().at(-1)).toMatchObject({ action: 'readFullMessage', payload: { messageId: long.id } })
+  })
+
+  it('retains navigation on an empty historical window and keeps unrelated live work off it', () => {
+    mount()
+    const live = { ...task, liveReport: { plan, updates: [recovered] } }
+    const old = { ...base, officeSelected: true, showOfficeGuide: true, hasNewerMessages: true, tasks: [live],
+      websiteCard: { id: 'live-site', runId: task.id, messageId: user.id, title: '이번 창', status: '읽는 중', working: true, steps: [] } }
+    snapshot({ ...old, messages: [{ id: 'old', role: 'user', text: '지난 요청' }] })
+    expect(host.querySelector('.messages')?.textContent).toContain('지난 요청')
+    expect(host.querySelector('.transcript #work-run-a')).toBeNull()
+    expect(host.querySelector('.transcript .office-guide')).toBeNull()
+    snapshot({ ...old, tasks: [], websiteCard: undefined, messages: [] })
+    expect(host.querySelector('.welcome')).toBeNull()
+    click('최근 대화로 돌아가기')
+    expect(requests().at(-1)?.action).toBe('pageLatest')
+    snapshot({ ...old, messages: [user], hasNewerMessages: false })
+    expect(host.querySelector('.messages #work-run-a')).not.toBeNull()
+    expect(host.querySelector('.work-page-nav')).toBeNull()
   })
 
   it('keeps the measured progress and shows why work ended immediately above its recorded steps', () => {
@@ -98,17 +177,17 @@ describe('live work in the conversation', () => {
     snapshot(running({ messages: [user], tasks: [withReport] }))
     const report = () => host.querySelector('#work-run-a')!
     expect(report().querySelector('li')?.textContent).toContain('확인 중')
-    expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(true)
+    expect(report().querySelector('.live-work-plan')?.textContent).toContain(withReport.liveReport.plan[0])
     expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 0개')
 
     const reason = '수정 요청은 보냈지만 메모를 다시 열 수 없었어요.'
     snapshot({ ...base, messages: [user], tasks: [{ ...withReport, phase: 'incomplete', detail: reason }] })
     expect(report().querySelector('.live-work-summary')?.textContent).toContain('작업 미완료')
-    expect(report().querySelector('.live-work-summary')?.textContent).toContain(reason)
+    expect(report().querySelector('.report-detail')?.textContent).toContain(reason)
     expect(report().querySelector('li')?.textContent).toContain('확인 필요')
     expect(report().textContent).not.toContain('확인 중')
     expect(report().textContent).not.toContain('이렇게 할게요')
-    expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(false)
+    expect(report().querySelector('.live-work-plan')).toBeNull()
     expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0')
   })
 
@@ -238,7 +317,6 @@ describe('booking payment handoff', () => {
 
 function openWork(taskId: string) {
   act(() => { (host.querySelector(`#work-${taskId}`) as HTMLButtonElement).click() })
-  act(() => { host.querySelector<HTMLButtonElement>(`.work-history-row[data-work-id="${taskId}"]`)!.click() })
 }
 
 function input() {

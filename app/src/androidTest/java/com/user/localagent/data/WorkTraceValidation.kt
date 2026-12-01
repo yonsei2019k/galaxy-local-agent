@@ -121,6 +121,11 @@ class WorkTraceValidation {
         val windows=traces.observeWindows(thread.id,listOf(hot.id,quiet.id),16).first{it.sumOf{window->window.events.size}==17}
         assertEquals(16,windows.first{it.runId==hot.id}.events.size);assertEquals(1,windows.first{it.runId==quiet.id}.events.size)
         assertTrue(windows.first{it.runId==hot.id}.hasOlder);assertEquals(141L,windows.first{it.runId==hot.id}.totalCount)
+        val window=traces.observeWindows(thread.id,listOf(hot.id),16,includeOpening=true).first().single()
+        assertEquals(48,window.events.size)
+        assertEquals(0,window.events.first().event.count)
+        assertEquals(140,window.events.last().event.count)
+        assertTrue(window.hasOlder)
         val first=traces.page(thread.id,hot.id);val second=traces.page(thread.id,hot.id,first.nextCursor)
         assertEquals(141,(first.events+second.events).map{it.id}.distinct().size);assertNull(second.nextCursor)
         assertTrue(first.events.zipWithNext().all{(a,b)->b.sequence>a.sequence&&b.atEpochMillis>a.atEpochMillis})

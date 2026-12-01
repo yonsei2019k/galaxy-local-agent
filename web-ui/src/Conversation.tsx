@@ -38,6 +38,7 @@ import { WorkSheet } from './work/WorkSheet'
 import { LiveWorkTranscript } from './work/LiveWorkTranscript'
 import { websiteWorkFor, workHistory } from './work/workHistory'
 import { taskPhase, workPresentation } from './work/workPresentation'
+import { runReport } from './work/runReport'
 import { QuickJobs } from './QuickJobs'
 
 export { taskPhase }
@@ -203,7 +204,7 @@ function dateLabel(message?: ConversationMessage) {
   return message?.sentAt === undefined ? null : conversationDate.format(message.sentAt)
 }
 
-function Message({ message, previous, previousHasCards, reportedWork, previews, enabled, latest, onCopy, onFiles, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
+function Message({ message, previous, previousHasCards, reportedWork, previews, enabled, latest, onCopy, onFiles, onReadFullMessage, onMessageMenu, onPrepareStay, onStayPhoto, onSpeak, speaking, statusActions }: {
   message: ConversationMessage
   /** The newest answer keeps its small action row in view; every other message opens its actions on long-press. */
   latest?: boolean
@@ -215,6 +216,7 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
   enabled: boolean
   onCopy(messageId: string): void
   onFiles(messageId: string): void
+  onReadFullMessage?(messageId: string): void
   onMessageMenu(messageId: string): void
   onSpeak?: (messageId: string) => void
   speaking?: boolean
@@ -226,14 +228,16 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
   const assistant = message.role === 'assistant'
   const author = assistant ? message.authorLabel ?? '집순이' : undefined
   const startsGroup = assistant && (previousHasCards || !(previous?.role === 'assistant' && (previous.authorLabel ?? '집순이') === author))
-  const report = message.executionReport ?? []
+  const printed = new Set((reportedWork ? runReport(reportedWork, message).updates : [])
+    .flatMap(row => [row.label, row.detail, [row.label, row.detail].filter(Boolean).join(' · ')]))
+  const report = (message.executionReport ?? []).filter(line => !printed.has(line))
   const reportActive = message.executionReportActive ?? !message.text.trim()
   const recentReport = report.slice(-8)
   const earlierReport = report.slice(0, -8)
   const hasText = !!message.text.trim()
   const statusCard = statusCardFor(message)
   const statusAction = statusCard?.action ? statusActions?.[statusCard.action] : undefined
-  const statusAlreadyShown = hasText && statusCard && reportedWork?.phase === statusCard.phase &&
+  const statusAlreadyShown = statusCard && reportedWork?.phase === statusCard.phase &&
     (!statusCard.reason || reportedWork.detail === statusCard.reason)
   const hasActions = (assistant || user) && hasText
   const [menuRequest, setMenuRequest] = useState(0)
@@ -242,8 +246,11 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
   const press = useMessagePress(!hasActions || !enabled ? undefined
     : user ? () => onMessageMenu(message.id) : () => setMenuRequest(value => value + 1))
   const actionsShown = assistant && (latest || speaking || revealed)
+  if (assistant && reportedWork && !hasText && !report.length && (!statusCard || statusAlreadyShown) &&
+      !statusCard?.instruction && !statusAction && !message.receipt && !message.resultCards?.length &&
+      !message.fileFormats?.length && !previews.length) return null
   return (
-    <article className={`message message--${message.role}${assistant && !startsGroup ? ' message--continued' : ''}`} aria-label={user ? '내 메시지' : assistant ? author + ' 답변' : '작업 기록'}
+    <article data-message-id={message.id} className={`message message--${message.role}${assistant && !startsGroup ? ' message--continued' : ''}`} aria-label={user ? '내 메시지' : assistant ? author + ' 답변' : '작업 기록'}
       {...press}>
       {startsGroup && <div className="message-label"><Character choice={character} size={24} decorative /> {author}</div>}
       {assistant ? <div className="assistant-text">
@@ -274,6 +281,8 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
         </button>}
         {previews.map(preview => <ResultFigure key={preview.kind + preview.src} preview={preview} />)}
       </div> : <div className="message-text" dir="auto"><StickerText text={message.text} /></div>}
+      {message.textHasMore && (assistant || user) && <button type="button" className="full-message-link"
+        disabled={!enabled || !onReadFullMessage} onClick={() => onReadFullMessage?.(message.id)}>전체 내용 읽기</button>}
       {hasActions && (
         <div className={`message-actions${actionsShown ? '' : ' message-actions--quiet'}`}>
           <button type="button" className="icon-button message-copy" disabled={!enabled}
@@ -308,12 +317,13 @@ function ResultFigure({ preview }: { preview: ResultPreview }) {
 
 const endedPhases = new Set(['completed', 'failed', 'incomplete', 'cancelled', 'interrupted'])
 
-export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, onMessageMenu, onStopGoalWait, onResumeGoalWait, onReopenLogin, onNavigate, onDismissOfficeGuide, onOfficeCalendar, hasDraft, onDraftExample, historyOpen, onHistoryChange, onStayPhoto, onChooseReply, onWriteOwnReply, onSendExample, onGoalAnswer, onBookingPayment, onPdfEmail, onSpeak, statusActions, onChangeCharacter }: {
+export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, onReadFullMessage, onMessageMenu, onStopGoalWait, onResumeGoalWait, onReopenLogin, onNavigate, onDismissOfficeGuide, onOfficeCalendar, hasDraft, onDraftExample, historyOpen, onHistoryChange, onStayPhoto, onChooseReply, onWriteOwnReply, onSendExample, onGoalAnswer, onBookingPayment, onPdfEmail, onSpeak, statusActions, onChangeCharacter, onPage, onEarlierWork }: {
   snapshot: Snapshot | null
   connected: boolean
   enabled: boolean
   onCopy(messageId: string): void
   onFiles(messageId: string): void
+  onReadFullMessage?(messageId: string): void
   onMessageMenu(messageId: string): void
   onStopGoalWait(runId: string): void
   onResumeGoalWait?(runId: string): void
@@ -338,6 +348,8 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   onBookingPayment?(action: BookingPaymentAction, id: string): boolean
   historyOpen?: boolean
   onHistoryChange?(open: boolean): void
+  onPage?(direction: 'earlier' | 'newer' | 'latest'): boolean
+  onEarlierWork?(id: string): void
 }) {
   const view = useRef<HTMLElement>(null)
   // The question a choice was sent for, and which choice: every chip locks so one tap sends one answer.
@@ -346,6 +358,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const dispatchedChoice = useRef<string | null>(null)
   const [chosenIndex, setChosenIndex] = useState<number | null>(null)
   const pinnedToEnd = useRef(true)
+  const pageAnchor = useRef<{ direction: 'earlier' | 'newer' | 'latest'; boundary: string; messageId?: string; offset: number } | null>(null)
   const [scrolledUp, setScrolledUp] = useState(false)
   const [openWorkId, setOpenWorkId] = useState<string | null>(null)
   const [localHistoryOpen, setLocalHistoryOpen] = useState(false)
@@ -353,6 +366,8 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const setHistoryOpen = onHistoryChange ?? setLocalHistoryOpen
   const mood = useCharacterMood(snapshot)
   const messages = snapshot?.ready ? snapshot.messages.filter(item => item.text.trim() || item.executionReport?.length || (item.role === 'assistant' && (item.receipt || item.resultCards?.length)) || statusCardFor(item)) : []
+  const answerById = new Map(messages.filter(item => item.role === 'assistant').map(item => [item.id, item]))
+  const answerFor = (task: Task) => task.assistantMessageId ? answerById.get(task.assistantMessageId) : undefined
   let latestAnswerId: string | undefined
   for (const item of messages) if (item.role === 'assistant' && item.text.trim()) latestAnswerId = item.id
   const website = snapshot?.websiteCard
@@ -370,9 +385,10 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
     }, 8_000)
     return () => window.clearTimeout(timer)
   }, [sentChoice])
-  const empty = messages.length === 0 && tasks.length === 0 && !website && !approval && !payment
+  const archivedPage = snapshot?.hasNewerMessages === true
+  const empty = !archivedPage && messages.length === 0 && tasks.length === 0 && !website && !approval && !payment
   const guide = enabled && snapshot?.showOfficeGuide === true
-  const showGuideInTranscript = guide && !snapshot?.inlineLogin && !website?.inputHeight && !approval && !payment
+  const showGuideInTranscript = guide && !archivedPage && !snapshot?.inlineLogin && !website?.inputHeight && !approval && !payment
   const activeTask = liveTasks.find(task => task.id === snapshot?.activeRunId) ?? liveTasks[0]
   const visibleUserIds = new Set(messages.filter(item => item.role === 'user').map(item => item.id))
   const websiteAnchor = website?.messageId && visibleUserIds.has(website.messageId) ? website.messageId : null
@@ -383,27 +399,44 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
     data-native-approval-slot={approval.id} aria-label="작업 확인이 필요해요" />
   const websiteWork = websiteWorkFor(snapshot)
   const loginWork = website?.inputHeight ? snapshot?.tasks.find(task => task.id === website.runId && task.liveReport) : undefined
-  const openWorkHistory = () => { setOpenWorkId(null); setHistoryOpen(true) }
   const openRunDetails = (id: string) => { setOpenWorkId(id); setHistoryOpen(true) }
+  function renderWork(task: Task) {
+    if (task.phase === 'clarification_record') return <div key={task.id} className="conversation-date">추가 질문이 있었어요</div>
+    return task.liveReport || task.goalVerified || task.evidence?.some(row => row.state && row.kind)
+      ? <LiveWorkTranscript key={task.id} task={task} answer={answerFor(task)} onOpen={openRunDetails} />
+      : <WorkCard key={task.id} task={task} onOpen={openRunDetails} />
+  }
   const websiteCard = website && (website.inputHeight ?
     <>
-      {loginWork && <LiveWorkTranscript task={loginWork} onOpen={openRunDetails} />}
+      {loginWork && renderWork(loginWork)}
       <article className="task-card website-input-slot" data-native-website-slot={website.id}
         style={{height:website.inputHeight}} aria-label={website.title} />
     </> :
     websiteWork && <section id="website-work" className="website-work-card" aria-label={website.title}>
-      {websiteWork.liveReport ? <LiveWorkTranscript task={websiteWork} onOpen={openRunDetails} />
-        : <WorkCard task={websiteWork} onOpen={openWorkHistory} />}
+      {renderWork(websiteWork)}
     </section>)
   const cardsByMessage = new Map<string, Task[]>()
-  const reportTasks = tasks.filter(task => task.phase !== 'waiting_input' || task.liveReport)
+  const cardsBeforeAnswer = new Map<string, Task[]>()
+  const workByAnswer = new Map<string, Task>()
+  const reportTasks = tasks.filter(task => {
+    if (task.phase === 'waiting_input' && !task.liveReport) return false
+    const answer = answerFor(task)
+    return !(task.phase === 'completed' && answer?.text.trim() && !answer.executionReport?.length &&
+      !runReport(task, answer).hasWork && !task.evidence?.some(row => !row.kind && row.detail.trim()))
+  })
   for (const task of reportTasks) {
-    if (!task.messageId || !visibleUserIds.has(task.messageId)) continue
-    const peers = cardsByMessage.get(task.messageId) ?? []
+    const answer = answerFor(task)
+    if (answer && (task.liveReport || task.evidence?.some(row => row.state && row.kind))) workByAnswer.set(answer.id, task)
+    const hasRequest = !!task.messageId && visibleUserIds.has(task.messageId)
+    const id = hasRequest ? task.messageId : answer?.id
+    if (!id) continue
+    const group = hasRequest ? cardsByMessage : cardsBeforeAnswer
+    const peers = group.get(id) ?? []
     peers.push(task)
-    cardsByMessage.set(task.messageId, peers)
+    group.set(id, peers)
   }
-  const placed = new Set([...cardsByMessage.values()].flatMap(cards => cards.map(card => card.id)))
+  for (const task of [websiteWork, loginWork]) if (task?.liveReport && task.assistantMessageId) workByAnswer.set(task.assistantMessageId, task)
+  const placed = new Set([...cardsByMessage.values(), ...cardsBeforeAnswer.values()].flatMap(cards => cards.map(card => card.id)))
   const unplacedTasks = reportTasks.filter(task => !placed.has(task.id) &&
     task.phase !== 'clarification_record')
   const history = panelOpen ? workHistory(snapshot) : undefined
@@ -443,9 +476,27 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
     setScrolledUp(false)
   }, [])
 
+  const pageBoundary = JSON.stringify([snapshot?.messages[0]?.id, snapshot?.messages.at(-1)?.id, snapshot?.hasEarlierMessages, snapshot?.hasNewerMessages])
+  function page(direction: 'earlier' | 'newer' | 'latest') {
+    const pane = view.current
+    if (!pane || !onPage || !enabled) return
+    const top = pane.getBoundingClientRect().top
+    const visible = [...pane.querySelectorAll<HTMLElement>('[data-message-id]')].find(node => node.getBoundingClientRect().bottom >= top)
+    const anchor = { direction, boundary: pageBoundary, messageId: visible?.dataset.messageId, offset: (visible?.getBoundingClientRect().top ?? top) - top }
+    if (onPage(direction)) { pageAnchor.current = anchor; pinnedToEnd.current = false }
+  }
   useLayoutEffect(() => {
-    if (!empty && pinnedToEnd.current) scrollToEnd()
-  }, [empty, scrollToEnd, showGuideInTranscript, snapshot?.messages, snapshot?.tasks, website?.id, website?.inputHeight, approval?.id])
+    const pane = view.current
+    const anchor = pageAnchor.current
+    // Room emits an empty snapshot while it switches windows; wait for the actual page.
+    if (pane && anchor && anchor.boundary !== pageBoundary && snapshot?.messages.length) {
+      pageAnchor.current = null
+      if (anchor.direction === 'latest') { scrollToEnd(); return }
+      const same = [...pane.querySelectorAll<HTMLElement>('[data-message-id]')].find(node => node.dataset.messageId === anchor.messageId)
+      if (same) pane.scrollTop += same.getBoundingClientRect().top - pane.getBoundingClientRect().top - anchor.offset
+      else pane.scrollTop = anchor.direction === 'earlier' ? pane.scrollHeight : 0
+    } else if (!empty && !snapshot?.hasNewerMessages && pinnedToEnd.current) scrollToEnd()
+  }, [empty, pageBoundary, snapshot?.hasNewerMessages, scrollToEnd, showGuideInTranscript, snapshot?.messages, snapshot?.tasks, website?.id, website?.inputHeight, approval?.id])
 
   useLayoutEffect(() => {
     if (website?.inputHeight) view.current?.querySelector('[data-native-website-slot]')?.scrollIntoView?.({
@@ -488,19 +539,17 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
             calendarGranted={snapshot?.officeCalendarReadGranted === true} hasDraft={hasDraft}
             onNavigate={onNavigate} onDismiss={onDismissOfficeGuide} onCalendar={onOfficeCalendar} /> : (
           <div className="transcript">
+            {snapshot?.hasEarlierMessages && <button className="work-page-link" type="button" disabled={!enabled} onClick={() => page('earlier')}>이전 대화 보기</button>}
             <div className="messages" role="log" aria-label="메시지">
               {messages.map((item, index) => {
                 const date = dateLabel(item)
                 const newDay = date !== null && date !== dateLabel(messages[index - 1])
                 const previous = messages[index - 1]
-                const adjacentWork = previous?.role === 'user' ? [
-                  ...(cardsByMessage.get(previous.id) ?? []),
-                  ...(websiteAnchor === previous.id ? [websiteWork ?? loginWork] : []),
-                ].find(task => task?.liveReport && task.phase !== 'clarification_record' && task.assistantMessageId === item.id) : undefined
                 return <Fragment key={item.id}>
                   {newDay && <div className="conversation-date">{date}</div>}
-                  <Message message={item} previous={previous} reportedWork={adjacentWork}
-                    previousHasCards={newDay || (index > 0 && (
+                  {cardsBeforeAnswer.get(item.id)?.map(renderWork)}
+                  <Message message={item} previous={previous} reportedWork={workByAnswer.get(item.id)}
+                    previousHasCards={newDay || cardsBeforeAnswer.has(item.id) || (index > 0 && (
                       !!cardsByMessage.get(messages[index - 1].id)?.length ||
                       websiteAnchor === messages[index - 1].id || approvalAnchor === messages[index - 1].id ||
                       paymentAnchor === messages[index - 1].id))}
@@ -509,7 +558,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
                     onSpeak={enabled && !snapshot?.voiceTalk && !snapshot?.voicePrompt && !snapshot?.inlineLogin &&
                       !snapshot?.websiteCard?.inputHeight && !snapshot?.approvalCard && snapshot?.voiceDraftEpoch !== undefined &&
                       (!snapshot?.busy || snapshot?.spokenMessageId === item.id) ? onSpeak : undefined}
-                    enabled={enabled} onCopy={onCopy} onFiles={onFiles} onMessageMenu={onMessageMenu}
+                    enabled={enabled} onCopy={onCopy} onFiles={onFiles} onReadFullMessage={onReadFullMessage} onMessageMenu={onMessageMenu}
                     onPrepareStay={enabled && !hasDraft ? onDraftExample : undefined} onStayPhoto={enabled ? onStayPhoto : undefined} statusActions={statusActions} />
                   {item.pdfEmail && <section className="booking-payment-card" aria-label="PDF 첨부 메일">
                     <strong>{item.pdfEmail.subject}</strong>
@@ -522,11 +571,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
                       PDF를 첨부해 Gmail에서 열기
                     </button>
                   </section>}
-                  {cardsByMessage.get(item.id)?.map(task => task.phase === 'clarification_record'
-                    ? <div key={task.id} className="conversation-date">추가 질문이 있었어요</div>
-                    : task.liveReport
-                      ? <LiveWorkTranscript key={task.id} task={task} onOpen={openRunDetails} />
-                      : <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
+                  {cardsByMessage.get(item.id)?.map(renderWork)}
                   {snapshot?.tasks.filter(task => task.messageId === item.id && task.canReopenLogin).map(task =>
                     <section key={task.id} className="booking-payment-card site-login-retry" aria-label="사이트 로그인">
                       <button type="button" disabled={!enabled || !onReopenLogin}
@@ -537,16 +582,18 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
                   {paymentAnchor === item.id && paymentCard}
                 </Fragment>
               })}
-              {!websiteAnchor && websiteCard}
-              {!approvalAnchor && approvalCard}
-              {!paymentAnchor && paymentCard}
+              {!archivedPage && !websiteAnchor && websiteCard}
+              {!archivedPage && !approvalAnchor && approvalCard}
+              {!archivedPage && !paymentAnchor && paymentCard}
             </div>
-            {unplacedTasks.length > 0 && <section className="work-cards" aria-label="작업">
-              {unplacedTasks.map(task => task.liveReport
-                ? <LiveWorkTranscript key={task.id} task={task} onOpen={openRunDetails} />
-                : <WorkCard key={task.id} task={task} onOpen={openWorkHistory} />)}
+            {!archivedPage && unplacedTasks.length > 0 && <section className="work-cards" aria-label="작업">
+              {unplacedTasks.map(renderWork)}
             </section>}
-            {waitingInput && !liveTasks.length && <div className="reply-needed">
+            {archivedPage && <nav className="work-page-nav" aria-label="대화 기록 이동">
+              <button className="work-page-link" type="button" disabled={!enabled} onClick={() => page('newer')}>다음 대화 보기</button>
+              <button className="work-page-link" type="button" disabled={!enabled} onClick={() => page('latest')}>최근 대화로 돌아가기</button>
+            </nav>}
+            {waitingInput && !archivedPage && !liveTasks.length && <div className="reply-needed">
               {!waitingInput.liveReport && <div role="status"><StickerText text={waitingInput.detail || waitingInput.label} /></div>}
               {replyBlocked && <div>답변을 보내려면 작성창의 첨부를 먼저 취소하거나 제거해 주세요.</div>}
               {waitingInput.goalOwnerReply && onGoalAnswer && <form className="reply-options" onSubmit={event => {
@@ -592,11 +639,13 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
         )}
       </main>
       <WorkSheet task={sheetTask} history={history} enabled={enabled}
+        answer={sheetTask ? answerFor(sheetTask) : undefined} onLoadEarlier={onEarlierWork} onReadFullMessage={onReadFullMessage}
         steps={sheetTask && sheetTask.id === websiteWork?.id ? website?.steps : undefined}
         onSelect={setOpenWorkId} onBack={() => setOpenWorkId(null)}
         onClose={() => { setOpenWorkId(null); setHistoryOpen(false) }} onStopGoalWait={onStopGoalWait} onResumeGoalWait={onResumeGoalWait} />
       {scrolledUp && !empty && (
-        <button type="button" className="icon-button scroll-latest" aria-label="최근 메시지로 이동" title="최근 메시지로 이동" onClick={scrollToEnd}>
+        <button type="button" className="icon-button scroll-latest" aria-label="최근 메시지로 이동" title="최근 메시지로 이동"
+          onClick={() => archivedPage ? page('latest') : scrollToEnd()}>
           <Icon name="arrowDown" />
         </button>
       )}
