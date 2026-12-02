@@ -14,6 +14,7 @@ internal class WorkTraceRoomStorage(private val database:LocalDatabase):WorkTrac
     override suspend fun count(threadId:String,runId:String)=database.chatDao().workTraceCount(threadId,runId)
     override suspend fun insert(record:ToolRunRecord){database.dao().toolRun(record)}
     override fun observe(threadId:String,runId:String,limit:Int)=database.chatDao().observeWorkTraceRows(threadId,runId,limit)
+    override fun observeFirst(threadId:String,runId:String,limit:Int)=database.chatDao().observeFirstWorkTraceRows(threadId,runId,limit)
     override fun observeCount(threadId:String,runId:String)=database.chatDao().observeWorkTraceCount(threadId,runId)
     override fun observeRuns(threadId:String,runIds:List<String>)=database.chatDao().observeRunRows(threadId,runIds)
 }

@@ -42,6 +42,16 @@ class ReactBridgePolicyTest {
         assertNull(ReactBridgePolicy.parse(wire("collabSend",post.replace("codex","executor"))))
         assertNull(ReactBridgePolicy.parse(wire("collabSend",post.dropLast(1)+",\"approved\":true}")))
     }
+    @Test fun historyPagingCommandsCannotOverrideTheirRoomOrGrantAnAction(){
+        assertNotNull(ReactBridgePolicy.parse(wire("readFullMessage","""{"messageId":"m"}""")))
+        assertNull(ReactBridgePolicy.parse(wire("readFullMessage","""{"messageId":"m","threadId":"other"}""")))
+        assertNotNull(ReactBridgePolicy.parse(wire("pageEarlier","{}")))
+        assertNotNull(ReactBridgePolicy.parse(wire("pageNewer","{}")))
+        assertNotNull(ReactBridgePolicy.parse(wire("pageLatest","{}")))
+        assertNull(ReactBridgePolicy.parse(wire("pageEarlier","""{"threadId":"other"}""")))
+        assertNotNull(ReactBridgePolicy.parse(wire("loadEarlierWork","""{"runId":"r"}""")))
+        assertNull(ReactBridgePolicy.parse(wire("loadEarlierWork","""{"runId":"r","approved":true}""")))
+    }
     @Test fun retiredOfficeProfileCommandsAreRejected(){
         assertNull(ReactBridgePolicy.parse(wire("saveOfficeProfile","""{"entries":{}}""")))
         assertNull(ReactBridgePolicy.parse(wire("clearOfficeProfile","{}")))

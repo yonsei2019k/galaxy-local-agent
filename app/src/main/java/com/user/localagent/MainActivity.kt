@@ -561,7 +561,7 @@ class MainActivity : ComponentActivity() {
         val preparingAttachments by attachmentPreparing.collectAsState()
         val roomGoal by chat.goalState.collectAsState()
         val composerReady by chat.selectionReady.collectAsState()
-        val roomActivities by chat.workActivities.collectAsState()
+        val recentHasEarlier by chat.hasEarlier.collectAsState()
         val foregroundGoalRecoveries by app.goalWaits.store.foregroundRecoveries.collectAsState()
         var queueOpen by rememberSaveable{mutableStateOf(false)}
         var goalEditorThreadId by rememberSaveable{mutableStateOf<String?>(null)}
@@ -600,7 +600,8 @@ class MainActivity : ComponentActivity() {
         }
         if (tab == 0 && composerReady && !chatScreenUnavailable) {
             key(composerThreadId, currentBranchId) {
-                com.user.localagent.ui.RunOutcomeFeedback(composerThreadId, roomActivities.values)
+                val liveActivities by chat.workActivities.collectAsState()
+                com.user.localagent.ui.RunOutcomeFeedback(composerThreadId, liveActivities.values)
             }
         }
         DisposableEffect(composerThreadId,currentBranchId,tab,chatScreenUnavailable,composerReady){
@@ -609,6 +610,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         var messageMenuId by remember(composerThreadId,currentBranchId){mutableStateOf<String?>(null)}
+        var fullMessageId by remember(composerThreadId,currentBranchId,composerReady){mutableStateOf<String?>(null)}
         var fileMessageId by remember(composerThreadId,currentBranchId){mutableStateOf<String?>(null)}
         var messageEdit by remember(composerThreadId,currentBranchId){mutableStateOf<String?>(null)}
         val answerStates by chat.answerStates.collectAsState()
@@ -623,7 +625,12 @@ class MainActivity : ComponentActivity() {
         }
         val pendingActions by chat.pendingActions.collectAsState()
         var otherApprovalOpened by remember {mutableStateOf<String?>(null)}
-        val messages by lines.collectAsState()
+        val recentLines by lines.collectAsState()
+        val historyPage=rememberWorkChatPage(app.repository,composerThreadId,currentBranchId,composerReady,
+            recentLines,recentHasEarlier,chat.workActivityController)
+        var expandedWorkId by remember(composerThreadId,currentBranchId,historyPage.boundary){mutableStateOf<String?>(null)}
+        val messages=historyPage.messages
+        val roomActivities=historyPage.activities
         val previewMessageIds = messages.takeLast(160).filter { it.role == "assistant" }.map { it.id }.toSet()
         val resultPreviews = key(composerThreadId, currentBranchId) {
             val result by produceState(kotlinx.serialization.json.JsonArray(emptyList()), previewMessageIds, activeExecutions.filter { it.threadId == composerThreadId }.map { it.runId }) {
@@ -696,7 +703,8 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }else if(tab==0){
-                val runForRoom=steerRunId?.takeIf{steerThreadId==composerThreadId}
+                val branchExecutions=activeExecutions.filter{it.threadId==composerThreadId&&it.branchId==currentBranchId}
+                val runForRoom=steerRunId?.takeIf{steerThreadId==composerThreadId&&branchExecutions.any {run->run.runId==it}}
                 val roomAuxiliary=auxiliaryExecution?.takeIf{it.threadId==composerThreadId}
                 val approvalThread=activeExecutions.firstOrNull{it.threadId!=composerThreadId&&it.waitingForApproval}?.threadId
                 val epoch=(runForRoom.orEmpty()+currentBranchId).hashCode().toLong().and(0x7fffffff)
@@ -719,7 +727,7 @@ class MainActivity : ComponentActivity() {
                 var nativeSlot by remember(nativeSlotId,composerThreadId,currentBranchId){
                     mutableStateOf<com.user.localagent.ui.NativeChatSlot?>(null)
                 }
-                val visibleMessages=messages.takeLast(160)
+                val visibleMessages=messages
                 val visibleMessageIds=visibleMessages.mapTo(hashSetOf()){it.id}
                 val requestTitles=visibleMessages.asSequence().filter{it.role=="user"}.associate { message ->
                     message.id to visibleActivityText(message.text.lineSequence().firstOrNull(String::isNotBlank).orEmpty().trim().take(100),100)
@@ -733,6 +741,7 @@ class MainActivity : ComponentActivity() {
                 val snapshot=buildJsonObject{
                     put("threadId",composerThreadId);put("branchId",currentBranchId);put("ready",composerReady)
                     put("singleConversation",true)
+                    put("hasEarlierMessages",historyPage.hasEarlier);put("hasNewerMessages",historyPage.hasNewer)
                     put("character",character.toJson())
                     characterPickerEpoch?.let {put("openCharacterPicker",it)}
                     put("inlineLogin",connectionsOpen)
@@ -786,12 +795,10 @@ class MainActivity : ComponentActivity() {
                         val author = officeAuthor(message.role).takeIf { composerThreadId == officeRoomId }
                         put("id",message.id);put("role",if (author == null) message.role else "assistant")
                         message.createdAt?.let{put("sentAt",it)}
-                        val text = if (message.role == "assistant" || author != null)
-                            com.user.localagent.externalagent.CloudAgentFinals.visibleAnswer(message.text) else message.text
-                        val cleanText = text.replace(GoalPdfEmail.MARKER,"").trimEnd()
-                        pdfDrafts[message.id]?.let { put("pdfEmail",it) }
                         val files = verifiedFiles[message.id].orEmpty()
-                        val shownText = (if (files.isEmpty()) cleanText else files.fold(cleanText){body,name->body.replace("[[file:$name]]","")}.trimEnd()).take(32000)
+                        val body=publicChatBody(message.text,message.role=="assistant"||author!=null,files)
+                        val shownText=chatPreview(body)
+                        if(shownText.length<body.length)put("textHasMore",true)
                         val activity = roomActivities[message.id]?.takeIf {message.role=="assistant"&&it.threadId==composerThreadId}
                         reports[message.id]?.takeIf {message.role=="assistant"}?.let { report ->
                             val lines = if (report === activity && report.executionReportEndsWithStatus &&
@@ -826,7 +833,7 @@ class MainActivity : ComponentActivity() {
                                 put("detail","");put("canCancel",false)
                             })
                         }
-                        activeExecutions.filter{it.threadId==composerThreadId}.forEach{run->add(buildJsonObject{
+                        branchExecutions.forEach{run->add(buildJsonObject{
                         val phase=when{run.waitingForApproval->"approval";run.waitingForResource!=null->"waiting_resource";else->"running"}
                         val activity=activitiesByRun[run.runId]
                         put("id",run.runId);put("phase",phase);run.userMessageId?.let{put("messageId",it)}
@@ -834,21 +841,18 @@ class MainActivity : ComponentActivity() {
                             when(phase){"approval"->"확인이 필요한 일";"waiting_resource"->"사용 가능한 실행 환경 대기";else->"맡은 일 진행 중"})
                         put("detail",run.status)
                         activity?.progress?.let { put("progress", it) }
-                        activity?.let { liveWorkReport(it.events)?.let { report->put("liveReport",report) } }
+                        activity?.let { putWorkHistory(it,expandedWorkId==it.runId);put("assistantMessageId",it.assistantMessageId) }
                         activity?.startedAt?.takeIf{it>0}?.let{put("startedAt",it)}
                         put("canCancel",run.runId==runForRoom)
-                        put("evidence",buildJsonArray{publicActivityWindow(activity?.events.orEmpty()).forEach{event->add(buildJsonObject{
-                            put("id",event.id);put("label",visibleActivityText(event.label));put("detail",visibleActivityText(event.detail))
-                            event.at.takeIf{it>0}?.let{put("at",it)}
-                        })}})
+
                     })}
                         val pinnedQuestion=pendingGoalQuestion?.takeIf {runForRoom==null&&it["id"]==JsonPrimitive(pendingGoalRunId)}
                         pinnedQuestion?.let {add(it)}
                         activitiesByRun.values.filter{it.status !in setOf("queued","running","waiting_approval")&&
                             !(pinnedQuestion!=null&&it.runId==pendingGoalRunId)&&activeExecutions.none{run->run.runId==it.runId}}
-                            .sortedBy{it.updatedAt}.takeLast(12).forEach{activity->add(buildJsonObject{
+                            .sortedBy{it.updatedAt}.forEach{activity->add(buildJsonObject{
                                 val latestQuestion=activity.waitingForReply&&!activity.goalOwnerReply&&runForRoom==null&&
-                                    messages.lastOrNull()?.id==activity.assistantMessageId
+                                    !historyPage.hasNewer&&recentLines.lastOrNull()?.id==activity.assistantMessageId
                                 val foregroundRecovery=foregroundGoalRecoveries.any {
                                     it.parentRunId==activity.runId&&it.threadId==composerThreadId&&it.branchId==currentBranchId
                                 }
@@ -861,7 +865,7 @@ class MainActivity : ComponentActivity() {
                                 put("id",activity.runId);put("phase",phase)
                                 if(latestQuestion&&activity.formOwnerReply)put("goalOwnerReply",true)
                                 activity.progress?.let { put("progress", it) }
-                                liveWorkReport(activity.events)?.let { put("liveReport",it) }
+                                putWorkHistory(activity,expandedWorkId==activity.runId)
                                 if(latestQuestion&&activity.replyChoices.isNotEmpty())
                                     put("choices",JsonArray(activity.replyChoices.map{it.toJson()}))
                                 activity.userMessageId?.let{put("messageId",it)}
@@ -882,10 +886,7 @@ class MainActivity : ComponentActivity() {
                                 })
                                 put("canCancel",activity.waitingForGoal||foregroundRecovery)
                                 if(phase=="waiting_goal"&&foregroundRecovery&&runForRoom==null)put("canResumeGoal",true)
-                                put("evidence",buildJsonArray{publicActivityWindow(activity.events).forEach{event->add(buildJsonObject{
-                                    put("id",event.id);put("label",visibleActivityText(event.label));put("detail",visibleActivityText(event.detail))
-                                    event.at.takeIf{it>0}?.let{put("at",it)}
-                                })}})
+
                             })}
                     })
                 }.toString()
@@ -899,6 +900,23 @@ class MainActivity : ComponentActivity() {
                     if(sameRoom){
                         val payload=command.payload
                         when(command.action){
+                            "readFullMessage"->{
+                                val id=payload.getValue("messageId").jsonPrimitive.content
+                                if(visibleMessages.any {it.id==id&&it.text.length>CHAT_PREVIEW_LENGTH})fullMessageId=id
+                            }
+                            "pageEarlier"->if(historyPage.hasEarlier)historyPage.earlier()
+                            "pageNewer"->if(historyPage.hasNewer)historyPage.newer()
+                            "pageLatest"->if(historyPage.hasNewer)historyPage.latest()
+                            "loadEarlierWork"->{
+                                val runId=payload.getValue("runId").jsonPrimitive.content
+                                activitiesByRun[runId]?.let {activity->
+                                    val revealLoaded=expandedWorkId!=runId && hasMorePublicSteps(activity)
+                                    if(revealLoaded || activity.hasOlder) {
+                                        expandedWorkId=runId
+                                        if(!revealLoaded)historyPage.earlierSteps(runId)
+                                    }
+                                }
+                            }
                             "openBookingPayment","checkBookingPayment","checkBookingHistory"->if(!connectionsOpen&&lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)){
                                 val id=payload.getValue("id").jsonPrimitive.content
                                 val opened=if(command.action=="openBookingPayment")webAgent.openOwnerPayment(
@@ -978,6 +996,7 @@ class MainActivity : ComponentActivity() {
                                 val text=payload.getValue("text").jsonPrimitive.content
                                 if(attachmentPreparing.value){status.value="첨부 준비 중 · 끝나면 보내기"}
                                 else if(token !in submittedTokens&&chat.sendFromReact(text,composerThreadId,currentBranchId,token)){
+                                    historyPage.latest()
                                     submittedTokens+=token;while(submittedTokens.size>128)submittedTokens.remove(submittedTokens.first())
                                     if(chat.draft.value==text)chat.updateDraft("",composerThreadId)
                                 }
@@ -1244,6 +1263,18 @@ class MainActivity : ComponentActivity() {
                 ZipMenuRow("대화 기록",com.user.localagent.runtime.R.drawable.zi_history,tone=ZipTone.Neutral,onClick={chatManagerOpen=false;openPanel(6)})
                 ZipMenuRow("대기 중인 요청",com.user.localagent.runtime.R.drawable.zi_clock,tone=ZipTone.Sun,onClick={chatManagerOpen=false;queueOpen=true})
                 ZipMenuRow("대화의 목표",com.user.localagent.runtime.R.drawable.zi_compass,tone=ZipTone.Mint,onClick={chatManagerOpen=false;goalEditorThreadId=composerThreadId})
+            }
+        }
+        if(composerReady && tab==0)messages.firstOrNull{it.id==fullMessageId}?.let {message->
+            key(composerThreadId,currentBranchId,message.id) {
+                val membership=remember {app.repository.chat.activeMessageMembership(composerThreadId,currentBranchId,message.id)}
+                val isMember by membership.collectAsState(initial=false)
+                if(isMember) {
+                    val files=verifiedFiles[message.id].orEmpty()
+                    val assistant=message.role=="assistant"||(composerThreadId==officeRoomId&&officeAuthor(message.role)!=null)
+                    val body=remember(message,files,assistant){publicChatBody(message.text,assistant,files)}
+                    if(body.length>CHAT_PREVIEW_LENGTH)FullChatMessageReader(body){fullMessageId=null}
+                }
             }
         }
         verifiedFiles[fileMessageId]?.let {files->

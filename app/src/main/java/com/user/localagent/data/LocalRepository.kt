@@ -127,6 +127,7 @@ class LocalRepository internal constructor(private val database:LocalDatabase,pr
     private val dao=database.dao()
     private val graph=KnowledgeStore(database)
     val chat=ChatStore(database)
+    internal val developerChatHistory by lazy { com.user.localagent.diagnostics.HeadlessChatHistory(database) }
     val workTrace by lazy {WorkTraceStore(WorkTraceRoomStorage(database))}
     private val chatDao=database.chatDao()
     private val scopeKey get()=access?.scopeKey?:"owner"

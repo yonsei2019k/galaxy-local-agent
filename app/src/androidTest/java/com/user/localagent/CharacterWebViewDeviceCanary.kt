@@ -34,7 +34,7 @@ class CharacterWebViewDeviceCanary {
     private lateinit var presentation: Presentation
     private lateinit var web: WebView
 
-    @Test fun installedAssetsRenderFontsStickersAndMovingCharacter() {
+    private fun withInstalledChat(checks: () -> Unit) {
         val context = instrumentation.targetContext
         val ready = CountDownLatch(1)
         try {
@@ -72,58 +72,7 @@ class CharacterWebViewDeviceCanary {
                 web.loadUrl("$origin/assets/react/index.html")
             }
             assertTrue("Installed React bundle did not initialize", ready.await(20, TimeUnit.SECONDS))
-            val snapshot = """
-                ({threadId:'fixture', branchId:'branch', ready:true, draft:'', busy:true,
-                  status:'', modelId:'auto', modelLabel:'점검', composerEpoch:0, activeRunId:'run', actionEpoch:1,
-                  singleConversation:true, character:{variant:'bear',color:'butter',expr:'basic'},
-                  messages:[{id:'message',role:'user',text:'합성 확인 ✅'}], tasks:[],
-                  threads:[{id:'fixture',title:'합성 대화',selected:true}],models:[{id:'auto',label:'점검'}]})
-            """.trimIndent()
-            evaluate(web, "window.dispatchEvent(new CustomEvent('ziphap:snapshot',{detail:$snapshot}))")
-            awaitFact(web, "document.querySelector('.character-button[data-mood=thinking]') != null")
-            awaitFact(web, """
-                (() => {
-                  const sticker = document.querySelector('[data-sticker=check]');
-                  return !!sticker?.querySelector('svg') && sticker.getBoundingClientRect().width > 0
-                    && sticker.querySelector('.sticker-source')?.textContent === '✅';
-                })()
-            """.trimIndent())
-            evaluate(web, """
-                Promise.all([document.fonts.load('16px "SUIT Variable"', '집순이'),document.fonts.load('16px Jua','집순이')])
-                  .then(arrays => { window.fixtureFonts = arrays.every(rows => rows.length && rows.every(f => f.status === 'loaded')); });
-                true
-            """.trimIndent())
-            awaitFact(web, "window.fixtureFonts === true && getComputedStyle(document.body).fontFamily.includes('SUIT')")
-            checkDesignStates(snapshot)
-            evaluate(web, "document.querySelector('.character-button').click()")
-            awaitFact(web, "document.querySelector('.character-preview .character--full-motion')?.getBoundingClientRect().width > 100")
-            assertEquals("Device prefers reduced motion", "false", evaluate(web, "matchMedia('(prefers-reduced-motion: reduce)').matches"))
-            awaitFact(web, "document.querySelector('.character-preview svg')?.dataset.paused === 'false'")
-            evaluate(web, """
-                (() => {
-                  const figure = document.querySelector('.character-preview [data-layer=figure]');
-                  window.fixtureTransforms = new Set();
-                  function frame() {
-                    window.fixtureTransforms.add(getComputedStyle(figure).transform);
-                    if (window.fixtureTransforms.size < 3) requestAnimationFrame(frame);
-                  }
-                  requestAnimationFrame(frame);
-                })()
-            """.trimIndent())
-            awaitFact(web, "window.fixtureTransforms?.size >= 3")
-            saveDisplay("character")
-            evaluate(web, """(() => {
-                const intervals = []; let previous = 0;
-                function sample(t) {
-                    if (previous) intervals.push(t - previous);
-                    previous = t;
-                    if (intervals.length < 90) requestAnimationFrame(sample);
-                    else { intervals.sort((a,b) => a-b); window.frameP95 = intervals[85]; }
-                }
-                requestAnimationFrame(sample);
-            })()""")
-            awaitFact(web, "window.frameP95 > 0")
-            android.util.Log.i("ZipDesignDevice", "90 frame intervals, p95 ms=" + evaluate(web, "window.frameP95"))
+            checks()
         } finally {
             instrumentation.runOnMainSync {
                 if (::web.isInitialized) web.stopLoading()
@@ -133,6 +82,126 @@ class CharacterWebViewDeviceCanary {
                 if (::reader.isInitialized) reader.close()
             }
         }
+    }
+
+    @Test fun installedAssetsRenderFontsStickersAndMovingCharacter() = withInstalledChat {
+        val snapshot = """
+            ({threadId:'fixture', branchId:'branch', ready:true, draft:'', busy:true,
+              status:'', modelId:'auto', modelLabel:'점검', composerEpoch:0, activeRunId:'run', actionEpoch:1,
+              singleConversation:true, character:{variant:'bear',color:'butter',expr:'basic'},
+              messages:[{id:'message',role:'user',text:'합성 확인 ✅'}], tasks:[],
+              threads:[{id:'fixture',title:'합성 대화',selected:true}],models:[{id:'auto',label:'점검'}]})
+        """.trimIndent()
+        evaluate(web, "window.dispatchEvent(new CustomEvent('ziphap:snapshot',{detail:$snapshot}))")
+        awaitFact(web, "document.querySelector('.character-button[data-mood=thinking]') != null")
+        awaitFact(web, """
+            (() => {
+              const sticker = document.querySelector('[data-sticker=check]');
+              return !!sticker?.querySelector('svg') && sticker.getBoundingClientRect().width > 0
+                && sticker.querySelector('.sticker-source')?.textContent === '✅';
+            })()
+        """.trimIndent())
+        evaluate(web, """
+            Promise.all([document.fonts.load('16px "SUIT Variable"', '집순이'),document.fonts.load('16px Jua','집순이')])
+              .then(arrays => { window.fixtureFonts = arrays.every(rows => rows.length && rows.every(f => f.status === 'loaded')); });
+            true
+        """.trimIndent())
+        awaitFact(web, "window.fixtureFonts === true && getComputedStyle(document.body).fontFamily.includes('SUIT')")
+        checkDesignStates(snapshot)
+        evaluate(web, "document.querySelector('.character-button').click()")
+        awaitFact(web, "document.querySelector('.character-preview .character--full-motion')?.getBoundingClientRect().width > 100")
+        assertEquals("Device prefers reduced motion", "false", evaluate(web, "matchMedia('(prefers-reduced-motion: reduce)').matches"))
+        awaitFact(web, "document.querySelector('.character-preview svg')?.dataset.paused === 'false'")
+        evaluate(web, """
+            (() => {
+              const figure = document.querySelector('.character-preview [data-layer=figure]');
+              window.fixtureTransforms = new Set();
+              function frame() {
+                window.fixtureTransforms.add(getComputedStyle(figure).transform);
+                if (window.fixtureTransforms.size < 3) requestAnimationFrame(frame);
+              }
+              requestAnimationFrame(frame);
+            })()
+        """.trimIndent())
+        awaitFact(web, "window.fixtureTransforms?.size >= 3")
+        saveDisplay("character")
+        evaluate(web, """(() => {
+            const intervals = []; let previous = 0;
+            function sample(t) {
+                if (previous) intervals.push(t - previous);
+                previous = t;
+                if (intervals.length < 90) requestAnimationFrame(sample);
+                else { intervals.sort((a,b) => a-b); window.frameP95 = intervals[85]; }
+            }
+            requestAnimationFrame(sample);
+        })()""")
+        awaitFact(web, "window.frameP95 > 0")
+        android.util.Log.i("ZipDesignDevice", "90 frame intervals, p95 ms=" + evaluate(web, "window.frameP95"))
+    }
+
+    @Test fun workReportsStayWithTheirRequestWhenTheRoomIsReopened() = withInstalledChat {
+        evaluate(web, """
+            window.renderWork = (phase, count) => {
+              const t = Date.UTC(2026,10,30,6), closed = phase === 'completed', other = phase === 'other';
+              const room = other ? 'second' : 'first';
+              const notes = ['일정표를 읽었어요', '회의 시간을 대조했어요', '빈 시간을 확인했어요'];
+              const updates = notes.slice(0, count).map((label, i) => ({
+                id:'step'+i, label, detail:'', state:'verified', at:t+1000+i*1000
+              }));
+              const task = {id:'meeting', messageId:'request', assistantMessageId:'answer', label:'회의 시간 찾기',
+                phase, startedAt:t, detail:'', canCancel:false,
+                liveReport:{goal:'두 일정이 겹치는지 확인하기', plan:['두 일정표를 살펴볼게요', '회의 시간을 비교할게요'], updates},
+                evidence:updates.map(row => ({...row,kind:'result'})),
+                ...(closed ? {finishedAt:t+5000, goalVerified:true} : {})};
+              const messages = other ? [] : [{id:'request',role:'user',text:'두 회의 시간이 겹치는지 봐 줘',sentAt:t}];
+              if(closed) messages.push({id:'answer',role:'assistant',text:'회의 사이는 20분이에요.',sentAt:t+5000},
+                {id:'later',role:'user',text:'고마워',sentAt:t+6000},
+                {id:'reply',role:'assistant',text:'천만에요.',sentAt:t+7000});
+              window.dispatchEvent(new CustomEvent('ziphap:snapshot',{detail:{
+                threadId:room,branchId:'branch',ready:true,draft:'',busy:!closed&&!other,status:'',modelId:'auto',
+                modelLabel:'자동',composerEpoch:0,activeRunId:closed||other?null:'meeting',actionEpoch:1,
+                singleConversation:true,messages,tasks:other?[]:[task],
+                threads:[{id:room,title:'시험 대화',selected:true}],models:[{id:'auto',label:'자동'}]}}));
+            }; window.renderWork('running',0); true
+        """.trimIndent())
+        val card = "document.querySelector('#work-meeting')"
+        awaitFact(web, "$card?.innerText.includes('두 일정표를 살펴볼게요') === true")
+        evaluate(web, "window.renderWork('running',3)")
+        awaitFact(web, "$card?.innerText.includes('빈 시간을 확인했어요') === true")
+        awaitFact(web, "$card.querySelectorAll('.live-work-update').length <= 2")
+        saveDisplay("chat-work-live")
+
+        evaluate(web, "window.renderWork('completed',3)")
+        fun settled() {
+            awaitFact(web, """
+                (() => {
+                    const pane=document.querySelector('main.conversation'), card=$card;
+                    if(!pane || !card) return false;
+                    const text=pane.innerText, answer='회의 사이는 20분이에요.';
+                    const before=pane.querySelector('.message-text'), after=[...pane.querySelectorAll('.message-text')]
+                      .find(el=>el.textContent==='고마워');
+                    return text.split(answer).length===2 && before?.textContent.includes('두 회의') &&
+                      !!(before.compareDocumentPosition(card)&Node.DOCUMENT_POSITION_FOLLOWING) &&
+                      !!after && !!(card.compareDocumentPosition(after)&Node.DOCUMENT_POSITION_FOLLOWING) &&
+                      pane.scrollWidth<=pane.clientWidth+1;
+                })()
+            """.trimIndent())
+        }
+        settled()
+        evaluate(web, "window.renderWork('other',0)")
+        awaitFact(web, "$card === null")
+        evaluate(web, "window.renderWork('completed',3)")
+        settled()
+        saveDisplay("chat-work-settled")
+        evaluate(web, "$card.querySelector('.live-work-details').click()")
+        awaitFact(web, """
+            (() => {
+              const sheet=document.querySelector('dialog[open]');
+              return !!sheet && ['두 일정표를 살펴볼게요','회의 시간을 비교할게요','회의 사이는 20분이에요.',
+                '일정표를 읽었어요','회의 시간을 대조했어요','빈 시간을 확인했어요'].every(s=>sheet.innerText.includes(s));
+            })()
+        """.trimIndent())
+        saveDisplay("chat-work-history")
     }
 
     private fun checkDesignStates(snapshot: String) {

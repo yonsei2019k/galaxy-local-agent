@@ -47,13 +47,27 @@ class ChatHistoryPagingValidation {
         assertEquals("SYNTHETIC_LIVE_UNCHECKPOINTED_TAIL",visible.last().text)
         assertEquals(setOf(liveAnswer.id),db.chatDao().pagedChunks(thread.id,branch,60).first().map{it.messageId}.toSet())
         assertEquals(setOf(liveAnswer.id),db.chatDao().pagedSegments(thread.id,branch,60).first().map{it.messageId}.toSet())
+        val previous=chat.pagedMessages(thread.id,branch,60,beforeMessageId=visible.first().id).first()
+        val oldest=chat.pagedMessages(thread.id,branch,60,beforeMessageId=previous.first().id).first()
+        val allIds=(oldest+previous+visible).map{it.id}
+        assertEquals(allIds.size,allIds.distinct().size)
+        assertEquals("SYNTHETIC_OLD_CHUNK",oldest.single{it.id==oldAnswer.id}.text)
+        assertTrue(chat.pagedMessages(thread.id,branch,60,beforeMessageId=otherAnswer.id).first().isEmpty())
         val count=chat.historyCount(thread.id,branch).first();assertTrue(count>60)
+        assertEquals(count,allIds.size)
+        assertFalse(chat.activeMessageMembership(thread.id,branch,oldAnswer.id).first())
+        assertTrue(chat.activeMessageMembership(thread.id,other.id,otherAnswer.id).first())
+        chat.selectBranch(thread.id,branch)
+        assertTrue(chat.activeMessageMembership(thread.id,branch,oldAnswer.id).first())
+        assertFalse(chat.activeMessageMembership(thread.id,branch,otherAnswer.id).first())
+        assertFalse(chat.activeMessageMembership("different-thread",branch,oldAnswer.id).first())
         val limit=chat.historyLimitForAnchor(thread.id,branch,first.id,60)
         assertTrue(limit>=count);assertEquals(0,limit%60)
         assertEquals(first.id,chat.pagedMessages(thread.id,branch,limit).first().first().id)
         assertEquals(60,chat.historyLimitForAnchor(thread.id,branch,otherAnswer.id,60))
         chat.clearThread(thread.id,true)
         assertTrue(chat.pagedMessages(thread.id,branch,60).first().isEmpty());assertEquals(0,chat.historyCount(thread.id,branch).first())
+        assertFalse(chat.activeMessageMembership(thread.id,branch,oldAnswer.id).first())
     }}
 
     @Test fun allVersionExportAndLocalSearchUseFullLiveTailAndSingleSharedBody()=runBlocking(Dispatchers.IO){fixture{repo,_->
