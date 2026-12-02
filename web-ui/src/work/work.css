@@ -189,7 +189,7 @@
 .work-page-nav .work-page-link { margin-inline: 0; }
 .full-message-link { align-self: start; padding: 0 3px; min-height: 44px; border: 0; background: transparent; color: var(--color-cobalt-text); text-decoration: underline; text-underline-offset: 3px; font: inherit; font-size: .8125rem; cursor: pointer; }
 .live-work-update--running { border-color: var(--color-cobalt); }
-.live-work-update--verified { grid-template-columns: minmax(0, 1fr); }
+.live-work-update:not(:has(.report-step-meta)) { grid-template-columns: minmax(0, 1fr); }
 .live-work-update--failed .live-work-label { color: var(--color-coral-text); }
 .live-work-details {
   min-height: 38px;

@@ -12,6 +12,17 @@ function update(id: string, state: LiveWorkReport['updates'][number]['state']) {
 }
 
 describe('per-run chat history', () => {
+  it('keeps one report for repeated page reads and distinct results', () => {
+    const detail = '교육 설문 · docs.google.com'
+    const report = runReport({ ...baseTask, liveReport: {
+      plan: ['설문을 살펴봐요.', '설문을 살펴봐요', '개인 기억 검색'],
+      updates: ['사이트 열기', '사이트 화면 확인', '사이트 조작'].map((label, index) =>
+        ({ id: String(index), label, detail, state: 'verified' as const })).concat(
+        { id: 'answer', label: '사이트 조작', detail: '설문 답변을 입력했어요', state: 'verified' }),
+    } })
+    expect(report.plan).toEqual(['설문을 살펴봐요.'])
+    expect(report.updates.map(row => row.detail)).toEqual([detail, '설문 답변을 입력했어요'])
+  })
   it('requires a matched terminal answer and a verified whole-request receipt to show completion', () => {
     expect(runReport(baseTask, answer).outcome).toBe('작업 완료')
     expect(runReport({ ...baseTask, goalVerified: true }).outcome).toBe('작업 완료')

@@ -67,7 +67,7 @@ describe('live work in the conversation', () => {
 
     snapshot(running({ messages: [user], tasks: [{ ...task, liveReport: { plan, updates: [missing, recovered] } }] }))
     report = host.querySelector('#work-run-a')
-    expect([...report!.querySelectorAll('li')].map(row => row.textContent)).toEqual(['확인함웹페이지 열기공식 문서 · docs.python.org'])
+    expect([...report!.querySelectorAll('li')].map(row => row.textContent)).toEqual([recovered.detail])
     const finished = { ...base, messages: [user, { id: 'answer-a', role: 'assistant', text: '세 가지를 확인했어요.' } as const],
       tasks: [{ ...task, phase: 'completed', liveReport: { plan, updates: [missing, recovered] } }] }
     snapshot(finished)
@@ -76,15 +76,15 @@ describe('live work in the conversation', () => {
     expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
     expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(plan[0])
     expect([...host.querySelectorAll('dialog [aria-label="시간순 작업 기록"] li')].map(row => row.textContent)).toEqual([
-      '막힌 지점웹페이지 열기페이지 없음 (404)', '확인함웹페이지 열기공식 문서 · docs.python.org',
+      '막혔어요웹페이지 열기페이지를 찾지 못했어요', recovered.detail,
     ])
     snapshot({ ...base, threadId: 'thread-b', branchId: 'branch-b',
       threads: base.threads.map(room => ({ ...room, selected: room.id === 'thread-b' })) })
     expect(host.querySelector('#work-run-a')).toBeNull()
     snapshot(finished)
-    expect(host.querySelector('#work-run-a')?.textContent).not.toContain('페이지 없음 (404)')
+    expect(host.querySelector('#work-run-a')?.textContent).not.toContain('페이지를 찾지 못했어요')
     click('상세 기록')
-    expect(host.querySelector('dialog[open]')?.textContent).toContain('페이지 없음 (404)')
+    expect(host.querySelector('dialog[open]')?.textContent).toContain('페이지를 찾지 못했어요')
   })
 
   it('rejects an unrecognized report state and overlong text at the bridge', () => {
@@ -117,7 +117,7 @@ describe('live work in the conversation', () => {
       { id: recovered.id, kind: 'action', state: 'verified', label: recovered.label, detail: recovered.detail, at: 1_800_000_035_000 },
     ] }] })
     const sheet = host.querySelector('dialog[open]')!
-    expect([...sheet.querySelectorAll('.report-timeline strong')].map(el => el.textContent)).toEqual([missing.label, recovered.label])
+    expect([...sheet.querySelectorAll('.report-timeline strong')].map(el => el.textContent)).toEqual([missing.label, recovered.detail])
     expect(sheet.textContent?.split(recovered.detail)).toHaveLength(2)
     expect(sheet.querySelector('[aria-label="작업 결과"]')?.textContent).toContain(a.text)
     expect(card.textContent).not.toContain(a.text)
@@ -177,7 +177,10 @@ describe('live work in the conversation', () => {
     snapshot(running({ messages: [user], tasks: [withReport] }))
     const report = () => host.querySelector('#work-run-a')!
     expect(report().querySelector('li')?.textContent).toContain('확인 중')
-    expect(report().querySelector('.live-work-plan')?.textContent).toContain(withReport.liveReport.plan[0])
+    expect(report().querySelector('.live-work-plan')).toBeNull()
+    click('상세 기록')
+    expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(withReport.liveReport.plan[0])
+    act(() => host.querySelector<HTMLButtonElement>('dialog .sheet-close')!.click())
     expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 0개')
 
     const reason = '수정 요청은 보냈지만 메모를 다시 열 수 없었어요.'
