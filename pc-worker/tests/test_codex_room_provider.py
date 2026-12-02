@@ -70,6 +70,9 @@ for line in sys.stdin:
               item={"type": "commandExecution"})
         if os.environ.get("FIXTURE_MODE") == "unexpected-tool":
             event("item/started", threadId=thread, turnId=turn, item={"type": "commandExecution"})
+        if os.environ.get("FIXTURE_MODE") == "mcp-call":
+            event("item/completed", threadId=thread, turnId=turn,
+                  item={"type":"mcpToolCall", "server":"ziphap_device", "tool":"calculate"})
         event("item/completed", threadId=thread, turnId=turn,
               item={"type": "agentMessage", "phase": "final_answer", "text": '{"state":"reported_done","answer":"확인","question":""}'})
         event("turn/completed", threadId=thread, turn={"id": turn, "status": "completed"})
@@ -198,6 +201,13 @@ class CodexRoomProviderTests(unittest.TestCase):
     def test_rejects_unexpected_native_execution_for_the_active_turn(self):
         with self.assertRaisesRegex(ProviderError, "UNEXPECTED_AGENT_TOOL"):
             self.run_fixture(mode="unexpected-tool")
+
+    def test_counts_pinned_cli_mcp_event_and_rejects_it_on_native_transport(self):
+        self.assertEqual(1, self.run_fixture(mode="mcp-call").mcp_calls)
+        self.config.direct_tools = True
+        with patch("codex_room_provider.open_direct_gateway", return_value=(object(), ValueError)):
+            with self.assertRaisesRegex(ProviderError, "UNEXPECTED_AGENT_TOOL"):
+                self.run_fixture(mode="mcp-call")
 
     def test_room_requires_dedicated_home_and_current_authority(self):
         with patch.dict(os.environ, {"CODEX_HOME": str(self.home)}):

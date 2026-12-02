@@ -281,7 +281,7 @@ class AppServer:
                 raise ProviderError("UNEXPECTED_AGENT_TOOL")
             if kind == "dynamicToolCall" and self.direct_gateway is None:
                 raise ProviderError("UNEXPECTED_AGENT_TOOL")
-            if kind == "mcpServerToolCall":
+            if kind in ("mcpToolCall", "mcpServerToolCall"):
                 if self.direct_gateway is not None or item.get("server") != "ziphap_device":
                     raise ProviderError("UNEXPECTED_AGENT_TOOL")
                 complete = method == "item/completed"
