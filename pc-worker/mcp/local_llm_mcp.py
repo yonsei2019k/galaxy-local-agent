@@ -13,6 +13,7 @@ import json
 import os
 import ssl
 import sys
+import threading
 import urllib.error
 import urllib.request
 import uuid
@@ -37,19 +38,30 @@ PROTOCOL_VERSION='2024-11-05'  # This small stdio server advertises no newer opt
 
 _config=None
 _ssl=None
+_config_lock=threading.Lock()
 
 def config():
     """Worker port and token via the worker's own loader (DPAPI). Cached; never logged or returned."""
     global _config,_ssl
-    if _config is None:
+    with _config_lock:
+        if _config is not None:
+            return _config
         # The worker's security module derives its home from LOCALAPPDATA/ZipHap/Compute.
         os.environ['LOCALAPPDATA']=str(HOME.parent.parent)
-        sys.path.insert(0,str(HOME/'worker'))
+        worker_path = str(HOME/'worker')
+        if sys.path[:1] != [worker_path]:
+            sys.path.insert(0, worker_path)
         from security import load
         loaded=load()
-        _config={'port':loaded['port'],'token':loaded['token']}
-        _ssl=ssl.create_default_context(cafile=str(HOME/'server-cert.pem'));_ssl.check_hostname=False
-    return _config
+        port, token = loaded['port'], loaded['token']
+        if type(port) is not int or not 1 <= port <= 65535 or not isinstance(token, str) or not token:
+            raise WorkerError('WORKER_CONFIG_INVALID')
+        # Publish credentials only after their paired certificate has loaded successfully.
+        context = ssl.create_default_context(cafile=str(HOME/'server-cert.pem'))
+        context.check_hostname = False
+        _ssl = context
+        _config = {'port': port, 'token': token}
+        return _config
 
 SAFE_WORKER_CODES=frozenset({'PC_BUSY','COMPUTE_OWNER_MISMATCH','UNREACHABLE','MODEL_MISSING',
     'GENERATION_FAILED','STREAM_INCOMPLETE','INVALID_STREAM','OUTPUT_TRUNCATED','STREAM_BOUND',

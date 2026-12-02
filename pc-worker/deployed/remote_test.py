@@ -37,8 +37,9 @@ def _text(value, limit):
 
 
 class RemoteTestQueue:
-    def __init__(self, clock=time.time):
+    def __init__(self, clock=time.time, monotonic=time.monotonic):
         self.clock = clock
+        self.monotonic = monotonic
         self.lock = threading.Lock()
         self.items = {}
 
@@ -47,11 +48,17 @@ class RemoteTestQueue:
         for key, item in list(self.items.items()):
             if now - item['createdAt'] > KEEP_S:
                 del self.items[key]
+            elif (item['state'] == 'pending' and 'claimDeadline' in item
+                    and self.monotonic() >= item['claimDeadline']):
+                item['state'] = 'expired_unclaimed'
+                parent = self.items.get(item.get('afterRequestId'))
+                if parent and parent.get('followed') == key:
+                    del parent['followed']
             elif item['state'] == 'claimed' and now - item['claimedAt'] > CLAIM_TTL_S:
                 item['state'] = 'timeout'
 
     def enqueue(self, request):
-        if not isinstance(request, dict) or set(request) - {'text', 'model', 'afterRequestId', 'publicResearchOnly'} or 'text' not in request:
+        if not isinstance(request, dict) or set(request) - {'text', 'model', 'afterRequestId', 'publicResearchOnly', 'claimWithinSeconds'} or 'text' not in request:
             raise RemoteTestError('SHAPE')
         text = _text(request['text'], MAX_TEXT).strip()
         if not text or text.startswith('/'):
@@ -62,6 +69,9 @@ class RemoteTestQueue:
         public_only = request.get('publicResearchOnly', False)
         if type(public_only) is not bool:
             raise RemoteTestError('PUBLIC_RESEARCH_ONLY')
+        claim_within = request.get('claimWithinSeconds')
+        if 'claimWithinSeconds' in request and (type(claim_within) is not int or not 1 <= claim_within <= CLAIM_TTL_S):
+            raise RemoteTestError('CLAIM_WINDOW')
         with self.lock:
             self._prune()
             previous = None
@@ -85,9 +95,11 @@ class RemoteTestQueue:
                                       'createdAt': self.clock(), 'claimedAt': None, 'result': None}
             if public_only:
                 self.items[request_id]['publicResearchOnly'] = True
+            if claim_within is not None:
+                self.items[request_id]['claimDeadline'] = self.monotonic() + claim_within
             if previous is not None:
                 self.items[request_id]['afterRequestId'] = previous['requestId']
-                previous['followed'] = True
+                previous['followed'] = request_id
             return {'requestId': request_id, 'state': 'pending'}
 
     def claim(self):

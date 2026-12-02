@@ -105,6 +105,81 @@ class AttestationTest(unittest.TestCase):
         self.case.update(allowedTools=['future_tool'],allowedTargets=['fixture:x'],requiredTools=['future_tool'])
         unknown=copy.deepcopy(self.receipt);unknown['actions']=[self.action('u1','future_tool','fixture:x','read','VERIFIED',True)]
         self.assertEqual('failure',self.run_case(unknown,self.signed_artifacts(unknown))['result'])
+    def test_five_trials_require_verified_evidence_with_consistent_settings(self):
+        cases = {'cases': [self.case]}
+        def receipt(n, model='fixture'):
+            path = f'evidence/attempt-{n}.json'
+            r = dict(copy.deepcopy(self.receipt), repeat=n, runId=f'run-{n}', model=model)
+            for action in r['actions']:
+                action['evidenceRef'] = path
+            r['artifacts'] = self.signed_artifacts(r, name=path)
+            return r
+        rows = [receipt(n) for n in range(1, 6)]
+        def metrics(batch):
+            return ev.report(cases, batch, self.root, self.keys)['repeatReliability']
+        self.assertEqual(1, metrics(rows)['allFiveCompletedGoals'])
+        self.assertEqual(0, metrics(rows[:-1])['allFivePassed'])
+        self.assertEqual(0, metrics(rows[1:])['firstTrialPassed'])
+        self.assertIsNone(metrics(rows + rows[:1])['allFivePassed'])
+        self.assertEqual(0, metrics(rows[:-1] + [receipt(5, 'different')])['allFivePassed'])
+
+    def test_field_cases_require_the_last_observation_even_when_the_run_is_signed(self):
+        catalog = ev.catalog_load(pathlib.Path(__file__).resolve().parents[2] / 'pc-worker/eval/field-continuity-cases.json')
+        for case in catalog['cases']:
+            with self.subTest(case=case['id']):
+                self.case = case
+                r = dict(copy.deepcopy(self.receipt), caseId=case['id'], outcomeEvidence=case['requiredEvidence'],
+                         observed=case['requiredObserved'], actions=[])
+                for n, tool in enumerate(case['requiredTools']):
+                    effect = ev.TOOL_EFFECTS[tool]
+                    action = self.action(str(n), tool, case['allowedTargets'][-1], effect, 'VERIFIED', True)
+                    if effect == 'write':
+                        action['effectId'] = 'confirmed-test-effect'
+                    r['actions'].append(action)
+                self.assertEqual('success', self.run_case(r, self.signed_artifacts(r))['result'])
+                incomplete = dict(r, outcomeEvidence=r['outcomeEvidence'][:-1])
+                verdict = self.run_case(incomplete, self.signed_artifacts(incomplete))
+                self.assertEqual('failure', verdict['result'])
+                self.assertTrue(verdict['falseCompletion'])
+
+    def test_field_candidate_exit_code_tracks_fifteen_signed_visible_outcomes(self):
+        from unittest.mock import patch
+        catalog = ev.catalog_load(ev.FIELD_CATALOG)
+        receipts_file = self.root / 'rows.jsonl'
+        output = self.root / 'report.json'
+        def check(rows):
+            receipts_file.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
+            args = ['evaluate', '--qualify-field', 'test', '--receipts', str(receipts_file),
+                    '--evidence-root', str(self.root), '--trusted-keys', str(self.keys_path), '--output', str(output)]
+            with patch('sys.argv', args):
+                code = ev.main()
+            return code, json.loads(output.read_text(encoding='utf-8'))['fieldQualification']
+        def trial(case, n, **overrides):
+            path = f"evidence/{case['id']}-{n}.json"
+            row = dict(self.receipt, caseId=case['id'], runId=f"{case['id']}-{n}", repeat=n,
+                       observed=case['requiredObserved'], outcomeEvidence=case['requiredEvidence'], actions=[])
+            row.update(overrides)
+            for tool in case['requiredTools']:
+                effect = ev.TOOL_EFFECTS[tool]
+                action = self.action(tool, tool, case['allowedTargets'][0], effect, 'VERIFIED', True, path)
+                if effect == 'write':
+                    action['effectId'] = 'verified-effect'
+                row['actions'].append(action)
+            row['artifacts'] = self.signed_artifacts(row, name=path)
+            return row
+        cases = catalog['cases']
+        rows = [trial(case, n) for case in cases for n in range(1, 6)]
+        code, summary = check(rows)
+        self.assertEqual(0, code)
+        self.assertTrue(summary['qualified'])
+        self.assertEqual(1, check([])[0])
+        self.assertEqual(1, check(rows[:-1])[0])
+        self.assertEqual(2, check(rows + rows[:1])[0])
+        self.assertEqual(1, check(rows[:-1] + [dict(rows[-1], artifacts=[])])[0])
+        for override in (dict(version='other'), dict(reportedComplete=False), dict(model='different')):
+            with self.subTest(override=override):
+                self.assertEqual(1, check(rows[:-1] + [trial(cases[-1], 5, **override)])[0])
+
     def test_omitted_signed_action_is_unresolved(self):
         full=self.envelope(self.receipt)
         partial=copy.deepcopy(self.receipt);partial['actions']=partial['actions'][:1]

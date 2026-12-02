@@ -1,14 +1,14 @@
 /* Generated from design/tokens.json by scripts/gen-design-tokens.py. Do not edit. */
 :root {
-  --color-bg: #F3F4F8;
+  --color-bg: #F7F6F3;
   --color-surface: #FFFFFF;
-  --color-surface-sunken: #F1F3F7;
-  --color-divider: #EEF0F4;
-  --color-text: #171B33;
-  --color-text-sub: #5B6178;
-  --color-text-faint: #676D85;
-  --color-muted: #5E6480;
-  --color-line: #E3E6EF;
+  --color-surface-sunken: #F1F0EC;
+  --color-divider: #EAE8E2;
+  --color-text: #222327;
+  --color-text-sub: #53565E;
+  --color-text-faint: #64656C;
+  --color-muted: #595B62;
+  --color-line: #DEDCD5;
   --color-cobalt: #3355F0;
   --color-cobalt-text: #2E4BE0;
   --color-cobalt-soft: #E6EBFF;
@@ -24,11 +24,11 @@
   --color-lilac: #7C4DEB;
   --color-lilac-text: #6D3FE0;
   --color-lilac-soft: #F0E9FF;
-  --color-ink: #141318;
-  --color-ink-hover: #2C2B33;
+  --color-ink: #252529;
+  --color-ink-hover: #38383D;
   --color-on-ink: #FFFFFF;
-  --color-soft: #EFEFF3;
-  --color-soft-strong: #E4E4EA;
+  --color-soft: #F0EFEB;
+  --color-soft-strong: #E5E3DE;
   --color-wall-top: #FBE9DC;
   --color-wall-bottom: #F6D9C6;
   --color-floor: #EAC3A6;
@@ -37,7 +37,7 @@
   --color-night-card: #22212A;
   --color-night-text: #F5F4F8;
   --color-night-muted: #B4B1BF;
-  --shadow-card: 0 1px 2px rgba(23,27,51,0.04), 0 6px 20px rgba(23,27,51,0.05);
+  --shadow-card: 0 1px 3px rgba(36,33,29,0.04), 0 4px 14px rgba(36,33,29,0.035);
   --shadow-sheet: 0 -8px 32px rgba(23,27,51,0.12);
   --shadow-float: 0 4px 14px rgba(23,27,51,0.16), 0 1px 3px rgba(23,27,51,0.08);
   --font-ui: 'SUIT Variable', 'SUIT', 'Pretendard', system-ui, sans-serif;

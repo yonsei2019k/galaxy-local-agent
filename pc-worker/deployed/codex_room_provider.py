@@ -23,6 +23,17 @@ ROOM_KEY = re.compile(r"[a-f0-9]{64}\Z")
 NATIVE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 
 
+def model_rate_limited(error):
+    info = error.get("codexErrorInfo") if isinstance(error, dict) else None
+    if info in ("usageLimitExceeded", "rateLimitExceeded"):
+        return True
+    if not isinstance(info, dict) or len(info) != 1:
+        return False
+    kind, data = next(iter(info.items()))
+    return (kind in ("httpConnectionFailed", "responseStreamConnectionFailed", "responseStreamDisconnected")
+            and isinstance(data, dict) and data.get("httpStatusCode") == 429)
+
+
 def inspect_room_home(config):
     if getattr(config, "room_codex_home", None) is None:
         return None, "ROOM_HOME_UNCONFIGURED"
@@ -209,7 +220,7 @@ class AppServer:
                 if "error" in message or type(message.get("result")) is not dict:
                     raise ProviderError(failure)
                 return message["result"]
-            if message.get("method") in ("item/started", "item/completed", "turn/completed"):
+            if message.get("method") in ("item/started", "item/completed", "turn/completed", "error"):
                 if len(self.events) >= 256:
                     raise ProviderError("PROVIDER_OUTPUT_BOUND")
                 self.events.append(message)
@@ -217,21 +228,37 @@ class AppServer:
     def turn_result(self, thread, turn, started, progress):
         answer = None
         calls = 0
+        waiting_for_quota = False
         while True:
-            event = self.events.popleft() if self.events else self.receive()
+            try:
+                event = self.events.popleft() if self.events else self.receive()
+            except ProviderError as error:
+                if waiting_for_quota and error.code == "PROVIDER_TIMEOUT":
+                    raise ProviderError("PROVIDER_RATE_LIMITED") from None
+                raise
             method = event.get("method")
             params = event.get("params")
             if type(params) is not dict or params.get("threadId") != thread:
+                continue
+            if method == "error" and params.get("turnId") == turn and model_rate_limited(params.get("error")):
+                if params.get("willRetry") is False:
+                    raise ProviderError("PROVIDER_RATE_LIMITED")
+                if params.get("willRetry") is True:
+                    waiting_for_quota = True
+                    progress("rate_limited", calls)
                 continue
             if method == "turn/completed":
                 reported = params.get("turn")
                 if type(reported) is not dict or reported.get("id") != turn:
                     continue
+                if reported.get("status") == "failed" and model_rate_limited(reported.get("error")):
+                    raise ProviderError("PROVIDER_RATE_LIMITED")
                 if reported.get("status") != "completed" or not isinstance(answer, str):
                     raise ProviderError("PROVIDER_RUN_FAILED")
                 return final_report(answer, started, calls)
             if params.get("turnId") != turn or method not in ("item/started", "item/completed"):
                 continue
+            waiting_for_quota = False
             item = params.get("item")
             if type(item) is not dict:
                 raise ProviderError("ROOM_CODEX_PROTOCOL")

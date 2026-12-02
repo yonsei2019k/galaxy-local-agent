@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -95,7 +94,7 @@ internal fun LaunchIntro(chatReady: Boolean, onDismiss: () -> Unit, modifier: Mo
         }
     }
     Box(
-        modifier.background(Color(0xfff3f4f8))
+        modifier.background(ZipHapTokens.Bg)
             .semantics { contentDescription = "집합 시작 화면, 누르면 넘어가요" }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "건너뛰기") { dismissed = true },
         contentAlignment = Alignment.Center,

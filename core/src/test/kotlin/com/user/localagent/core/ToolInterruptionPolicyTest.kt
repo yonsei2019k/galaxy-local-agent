@@ -5,6 +5,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ToolInterruptionPolicyTest {
+    @Test fun connectorReadTimeoutsAcrossServicesPreserveTheirFailureAndWritesStayUncertain() {
+        for ((name, spec) in com.user.localagent.core.connections.ConnectionCatalog.tools) {
+            val failure=ToolInterruptionPolicy.timedOut(call(name))
+            assertFalse(name,failure.success)
+            assertEquals(name,!spec.writes,failure.effectNotApplied)
+            assertEquals(name,if(spec.writes) VerificationState.UNVERIFIED else VerificationState.FAILED,failure.verification)
+        }
+    }
     private fun call(name:String)=ToolCall("timeout-test",name,buildJsonObject{})
 
     @Test fun failedRegisteredReadsReleaseThePendingEffectWithoutPretendingToReturnData() {

@@ -26,6 +26,15 @@ BOOTSTRAP_ENV = "ZIPHAP_DEVICE_BRIDGE_BOOTSTRAP"
 MAX_LINE = 256 * 1024
 MAX_OUTPUT = 8 * 1024 * 1024
 MAX_STDERR = 64 * 1024
+
+
+def startup_rate_limit_warning(line):
+    """A retry diagnostic, never a source of tool or retry authority."""
+    lower = line.lower()
+    return (b"429 too many requests" in lower and b"retry" in lower
+            and re.match(rb"^(?:[0-9T:Z.+-]+\s+)?WARN\s+codex_(?:api|client|core)::[\w:]+:", line) is not None)
+
+
 DISABLED_FEATURES = ("shell_tool", "unified_exec", "apps", "plugins", "browser_use",
                      "computer_use", "memories", "multi_agent", "code_mode", "shell_snapshot", "image_generation")
 INSTRUCTIONS = (
@@ -146,6 +155,10 @@ INSTRUCTIONS = (
     "proposal to the phone instead of replacing its review with a duplicate prose "
     "yes/no question. Never infer approval, bypass a rejection or retry an unknown effect. "
     "Ask only essential missing owner facts that offered authorized reads cannot obtain. "
+    "If an observed sign-in, identity check, or wrong account requires the owner's action to continue, "
+    "return needs_input and put the specific secure next step in question. Use a verified return from that step "
+    "without asking the owner to confirm twice. Never ask for a password or verification code in chat. "
+    "If the owner cancelled the task, stop and acknowledge the cancellation without asking them to resume. "
     "Before finishing, compare what was actually established with each outcome in the owner's current request. "
     "If an outcome is still missing and an authorized next step can establish it, take that step. "
     "Lead the Korean answer with the result. For unfinished work, name what you found and what you could not confirm "
@@ -625,11 +638,13 @@ def run(config, bootstrap, owner_request, *, external_allowed=False, cancelled=N
             for thread in threads:
                 thread.start()
             total = {"out": 0, "err": 0}; ended = set(); final = None; calls = 0; turn_complete = False
+            startup_limited = False
+            saw_item = False
             while len(ended) < 2:
                 if stop.is_set():
                     raise ProviderError("PROVIDER_CANCELLED")
                 if time.monotonic() - started > timeout:
-                    raise ProviderError("PROVIDER_TIMEOUT")
+                    raise ProviderError("PROVIDER_RATE_LIMITED" if startup_limited else "PROVIDER_TIMEOUT")
                 try:
                     kind, line = incoming.get(timeout=.1)
                 except queue.Empty:
@@ -640,6 +655,9 @@ def run(config, bootstrap, owner_request, *, external_allowed=False, cancelled=N
                 if len(line) > MAX_LINE or total[kind] > (MAX_OUTPUT if kind == "out" else MAX_STDERR):
                     raise ProviderError("PROVIDER_OUTPUT_BOUND")
                 if kind == "err":
+                    if not saw_item and not startup_limited and startup_rate_limit_warning(line):
+                        startup_limited = True
+                        emit("rate_limited", calls)
                     continue  # Never echo private diagnostics or persist them.
                 try:
                     event = _parse(line)
@@ -648,7 +666,10 @@ def run(config, bootstrap, owner_request, *, external_allowed=False, cancelled=N
                 if type(event) is not dict:
                     raise ProviderError("PROVIDER_INVALID_STREAM")
                 if event.get("type") in ("turn.failed", "error"):
-                    raise ProviderError("PROVIDER_RUN_FAILED")
+                    raise ProviderError("PROVIDER_RATE_LIMITED" if startup_limited else "PROVIDER_RUN_FAILED")
+                if event.get("type") in ("item.started", "item.completed"):
+                    saw_item = True
+                    startup_limited = False
                 if event.get("type") == "turn.completed":
                     turn_complete = True
                     emit("verifying", calls)
@@ -675,7 +696,7 @@ def run(config, bootstrap, owner_request, *, external_allowed=False, cancelled=N
             if stop.is_set():
                 raise ProviderError("PROVIDER_CANCELLED")
             if code != 0 or not turn_complete or not isinstance(final, str):
-                raise ProviderError("PROVIDER_RUN_FAILED")
+                raise ProviderError("PROVIDER_RATE_LIMITED" if startup_limited else "PROVIDER_RUN_FAILED")
             return final_report(final, started, calls)
         finally:
             readers_stop.set()

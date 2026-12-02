@@ -83,6 +83,22 @@ class ProviderTests(unittest.TestCase):
             dict(type="item.completed",item=dict(type="mcp_tool_call",server=server)),
             dict(type="item.completed",item=dict(type="agent_message",text=json.dumps(dict(state="reported_done",answer="private synthetic answer",question="")))),
             dict(type="turn.completed")])+b"\n"
+    def test_quota_warning_is_display_only_and_success_can_supersede_it(self):
+        warning = b"WARN codex_core::client: 429 Too Many Requests; retrying\n"
+        for stream, expected in ((b"", "PROVIDER_RATE_LIMITED"), (self.events(), None)):
+            process = Process(stream)
+            process.stderr = io.BytesIO(warning)
+            with mock.patch.object(p.subprocess, "Popen", return_value=process):
+                if expected:
+                    with self.assertRaisesRegex(p.ProviderError, expected):
+                        p.run(self.config, self.bootstrap, "fixture", external_allowed=True)
+                else:
+                    report = p.run(self.config, self.bootstrap, "fixture", external_allowed=True)
+                    self.assertEqual("reported_done", report.state)
+        self.assertFalse(p.startup_rate_limit_warning(b"rate limit statistics updated"))
+        self.assertFalse(p.startup_rate_limit_warning(b"WARN retry after HTTP 503"))
+        self.assertFalse(p.startup_rate_limit_warning(b"WARN MCP stderr: WARN codex_core::client: 429 Too Many Requests; retrying"))
+
     def test_actual_stream_report_remains_untrusted_and_does_not_persist_personal_output(self):
         with mock.patch.object(p.subprocess,"Popen",return_value=Process(self.events())):
             report = p.run(self.config,self.bootstrap,"private synthetic owner",external_allowed=True)

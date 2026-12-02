@@ -6,6 +6,67 @@ import browser_agent as b
 
 
 class WorkSessions(unittest.TestCase):
+    def test_unrelated_work_continues_while_another_profile_is_closing(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+
+        for expire in (False, True):
+            with self.subTest(expire=expire), ThreadPoolExecutor(3) as executor:
+                now = [0]
+                sessions = b.BrowserWorkSessions(factory=Mock, limit=2, idle_seconds=10, clock=lambda: now[0])
+                a, active = '1' * 64, '2' * 64
+                started, finish = Event(), Event()
+                def close():
+                    started.set()
+                    finish.wait(5)
+                def read(work, create=False):
+                    with sessions.borrow('owner', work, create=create) as page:
+                        return page
+                read(a, True).dispose.side_effect = close
+                now[0] = 9
+                other = read(active, True)
+                now[0] = 11
+                closing = executor.submit(read, '3' * 64, True) if expire else executor.submit(sessions.release, 'owner', a)
+                try:
+                    self.assertTrue(started.wait(2))
+                    self.assertIs(other, executor.submit(read, active).result(timeout=1))
+                finally:
+                    finish.set()
+                closing.result(timeout=2)
+                with self.assertRaisesRegex(b.BrowserError, 'BROWSER_WORK_SESSION_GONE'):
+                    read(a)
+
+    def test_retiring_profile_keeps_its_slot_until_cleanup_even_if_cleanup_fails(self):
+        from concurrent.futures import ThreadPoolExecutor, TimeoutError
+        from threading import Event
+
+        factory = Mock(side_effect=[Mock(), Mock()])
+        pool = b.BrowserWorkSessions(factory=factory, limit=1)
+        with pool.borrow('owner', '1' * 64, create=True) as original:
+            entered, finish = Event(), Event()
+            def fail_close():
+                entered.set()
+                finish.wait(5)
+                raise OSError('cleanup error')
+            original.dispose.side_effect = fail_close
+        def open_other():
+            with pool.borrow('owner', '2' * 64, create=True) as other:
+                return other
+        with ThreadPoolExecutor(2) as executor:
+            closing = executor.submit(pool.release, 'owner', '1' * 64)
+            try:
+                self.assertTrue(entered.wait(2))
+                next_work = executor.submit(open_other)
+                with self.assertRaises(TimeoutError):
+                    next_work.result(timeout=0.1)
+                self.assertEqual(1, factory.call_count)
+            finally:
+                finish.set()
+            with self.assertRaises(OSError):
+                closing.result(timeout=2)
+            self.assertIsNot(original, next_work.result(timeout=2))
+        pool.dispose()
+
     def test_element_identity_and_context_are_part_of_the_snapshot(self):
         url = 'https://fixture.example/'
         item = {'ref': 'e1', 'tag': 'button', 'label': 'Details',
@@ -292,6 +353,15 @@ class Policy(unittest.TestCase):
 
 
 class Shapes(unittest.TestCase):
+    def test_failed_browser_handshake_releases_the_socket(self):
+        for failure in (b'', b'HTTP/1.1 404 Not Found\r\n\r\n', TimeoutError()):
+            with self.subTest(failure=failure), patch.object(b.socket, 'create_connection') as connect:
+                sock = connect.return_value
+                sock.recv.side_effect = [failure]
+                with self.assertRaises((TimeoutError, b.BrowserError)):
+                    b._Socket('ws://127.0.0.1:1234/page')
+                sock.close.assert_called_once_with()
+
     def test_pc_media_observation_is_opt_in_and_never_reads_login(self):
         agent = b.BrowserAgent(profile='Z:/never-used')
         agent._ensure = lambda: None
@@ -352,7 +422,15 @@ class Shapes(unittest.TestCase):
                 agent._ensure = lambda: None
                 agent._settle = lambda: None
                 agent.page = Mock()
-                agent.page.call.side_effect = [failure, {}]
+                navigation = iter([failure, {}])
+                def dispatch(method, *args):
+                    if method == 'Page.getFrameTree':
+                        return {}
+                    result = next(navigation)
+                    if isinstance(result, Exception):
+                        raise result
+                    return result
+                agent.page.call.side_effect = dispatch
                 agent.page.evaluate.return_value = {
                     'url': 'https://example.com/fresh', 'title': 'Fresh', 'text': 'New page',
                     'elements': [], 'truncated': False,
@@ -368,6 +446,39 @@ class Shapes(unittest.TestCase):
                 fresh = agent.open({'url': 'https://example.com/fresh'})
                 self.assertEqual(fresh['text'], 'New page')
                 self.assertTrue(fresh['snapshotId'])
+
+    def test_late_cross_service_navigation_recovers_only_the_requested_document_without_reopening(self):
+        agent = b.BrowserAgent(profile='unused')
+        agent._ensure = lambda: None
+        agent.page = Mock()
+        target = 'https://example.org/courses?year=2027'
+        frame = {'id': 'tab', 'loaderId': 'old', 'url': target}
+        history = {'url': 'https://example.org/member/#courses', 'userTypedURL': target}
+        navigations = []
+        def dispatch(method, *args):
+            if method == 'Page.getFrameTree':
+                return {'frameTree': {'frame': frame.copy()}}
+            if method == 'Page.getNavigationHistory':
+                return {'currentIndex': 0, 'entries': [history.copy()]}
+            self.assertEqual(method, 'Page.navigate')
+            navigations.append(args[0]['url'])
+            raise TimeoutError()
+        agent.page.call.side_effect = dispatch
+        self.assertEqual('PAGE_TIMEOUT', agent.open({'url': target})['error'])
+        frame.update(loaderId='new', url='https://another.example.org/member/')
+        self.assertEqual('PAGE_TIMEOUT', agent.read({})['error'])
+        frame.update(url='https://example.org/member/', urlFragment='#courses', unreachableUrl=target)
+        self.assertEqual('PAGE_TIMEOUT', agent.read({})['error'])
+        frame.pop('unreachableUrl')
+        history['userTypedURL'] = 'https://example.org/other'
+        self.assertEqual('PAGE_TIMEOUT', agent.read({})['error'])
+        agent.page.evaluate.assert_not_called()
+        history['userTypedURL'] = target
+        agent.page.evaluate.return_value = {
+            'url': history['url'], 'text': 'Welcome', 'title': 'Account', 'elements': [], 'truncated': False,
+        }
+        self.assertTrue(agent.read({})['snapshotId'])
+        self.assertEqual([target], navigations)
 
     def test_timeout_after_dispatch_does_not_mark_the_click_safe_to_repeat(self):
         agent = b.BrowserAgent(profile='unused')

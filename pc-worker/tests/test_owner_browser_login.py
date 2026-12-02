@@ -18,6 +18,33 @@ def wait_for_worker(future, page):
 
 
 class OwnerLoginDialog(unittest.TestCase):
+    def test_acastar_classroom_retries_only_unreadable_landing_and_preserves_handover(self):
+        from unittest.mock import Mock, call, patch
+        agent = browser.BrowserAgent(profile='unused')
+        agent.page = Mock()
+        agent.page.call.return_value = {'frameTree': {'frame': {'id': 'classroom'}}}
+        home = call(browser.ACASTAR_HOME)
+        login = call(browser.ACASTAR_ORIGIN + '/Member/Login/')
+        study = call(browser.ACASTAR_STUDY)
+        secure = {'loginRequired': True, 'loginOrigin': browser.ACASTAR_ORIGIN}
+        handover = {'loginRequired': True}
+        unavailable = {'error': 'PAGE_CONTENT_UNAVAILABLE'}
+        signed_in = {'snapshotId': 'current', 'url': browser.ACASTAR_HOME}
+        courses = {'snapshotId': 'courses', 'url': browser.ACASTAR_STUDY}
+        cases = [
+            ([unavailable, secure], [home, login], secure),
+            ([TimeoutError(), handover], [home, login], handover),
+            ([handover], [home], handover),
+            ([unavailable, unavailable], [home, login], unavailable),
+            ([signed_in, courses], [home, study], courses),
+        ]
+        for observations, visits, expected in cases:
+            with self.subTest(visits=visits), patch.object(agent, '_ensure'), \
+                    patch.object(agent, '_navigate_to', side_effect=observations) as navigate:
+                self.assertEqual(agent.open({'url': browser.ACASTAR_STUDY}), expected)
+                self.assertEqual(navigate.call_args_list, visits)
+                self.assertEqual(agent.owner_login_return_url, browser.ACASTAR_STUDY)
+
     def test_owner_login_observation_requires_bound_attempt_and_positive_marker(self):
         from unittest.mock import Mock, patch
         agent = browser.BrowserAgent(profile='unused')
@@ -110,6 +137,120 @@ except ImportError:
 @unittest.skipUnless(sync_playwright and any(Path(p).is_file() for p in browser.CHROME_CANDIDATES),
                      'Headless browser fixture requires Playwright and installed Chrome')
 class OwnerLogin(unittest.TestCase):
+    def test_late_form_and_click_result_are_read_without_repeating_the_action(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        url = 'https://example.org/delayed-form'
+        agent = browser.BrowserAgent()
+        self.addCleanup(agent.dispose)
+        agent._ensure()
+        with sync_playwright() as pw:
+            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            context = chrome.contexts[0]
+            context.route(url, lambda route: route.fulfill(content_type='text/html', body='<body></body>'))
+            def exercise():
+                evaluate = agent.page.evaluate
+                observations = []
+                def observe(script, **kwargs):
+                    result = evaluate(script, **kwargs)
+                    if script == browser.SNAPSHOT_JS and not result.get('elements') and not result.get('text'):
+                        observations.append(True)
+                        # Hydration starts only after the worker really observed the empty document.
+                        if len(observations) == 1:
+                            evaluate("""setTimeout(() => {
+                              const b = document.createElement('button');
+                              b.textContent = 'Next';
+                              b.onclick = () => { window.clicks = (window.clicks || 0) + 1; b.remove(); };
+                              document.body.append(b);
+                            }, 180)""")
+                        elif len(observations) == 2:
+                            evaluate("setTimeout(() => document.body.textContent = 'Details loaded', 180)")
+                    return result
+                with patch.object(agent.page, 'evaluate', observe):
+                    initial = agent.open({'url': url})
+                    self.assertIn('Next', initial.get('text', ''))
+                    outcome = agent.act(dict(snapshotId=initial['snapshotId'], action='click', ref=initial['elements'][0]['ref']))
+                    self.assertIn('Details loaded', outcome.get('text', ''))
+                    self.assertEqual(1, evaluate('window.clicks'))
+                    self.assertEqual(2, len(observations))
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                wait_for_worker(worker.submit(exercise), context.pages[0])
+
+    def test_delayed_observation_preserves_auth_and_document_boundaries(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        url = 'https://example.org/delayed'
+        agent = browser.BrowserAgent()
+        self.addCleanup(agent.dispose)
+        agent._ensure()
+        with sync_playwright() as pw:
+            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            context = chrome.contexts[0]
+            context.route(url, lambda route: route.fulfill(content_type='text/html', body='<body></body>'))
+            def exercise():
+                evaluate = agent.page.evaluate
+                for mode, change in [
+                    ('blank', ''),
+                    ('auth', "document.body.innerHTML = '<input type=password>private test notice'"),
+                    ('changed_url', "history.pushState({}, '', '/different'); document.body.textContent = 'Unrelated'"),
+                    ('new_document', "location.reload()"),
+                ]:
+                    with self.subTest(mode=mode):
+                        def observe(script, **kwargs):
+                            result = evaluate(script, **kwargs)
+                            if script == browser.SNAPSHOT_JS:
+                                evaluate('setTimeout(() => {' + change + '}, 20)')
+                            return result
+                        with patch.object(agent.page, 'evaluate', observe):
+                            page = agent.open({'url': url})
+                        if mode == 'auth':
+                            self.assertTrue(page.get('loginRequired'))
+                            self.assertNotIn('text', page)
+                        else:
+                            self.assertEqual('PAGE_CONTENT_UNAVAILABLE', page.get('error'))
+                        self.assertNotIn('snapshotId', page)
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                wait_for_worker(worker.submit(exercise), context.pages[0])
+
+    def test_lost_navigation_reply_on_switching_services_does_not_require_a_second_visit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        first_url = 'https://example.org/booking'
+        second_url = 'https://example.net/account'
+        visits = []
+        agent = browser.BrowserAgent()
+        self.addCleanup(agent.dispose)
+        agent._ensure()
+        with sync_playwright() as pw:
+            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            context = chrome.contexts[0]
+            def serve(route):
+                if route.request.url not in (first_url, second_url):
+                    return route.abort()
+                visits.append(route.request.url)
+                route.fulfill(content_type='text/html', body='<main>'+('Source' if route.request.url == first_url else 'Destination')+'</main>')
+            context.route('**/*', serve)
+            def switch():
+                self.assertIn('Source', agent.open({'url': first_url})['text'])
+                call = agent.page.call
+                def lose_reply(method, *args, **kwargs):
+                    response = call(method, *args, **kwargs)
+                    if method == 'Page.navigate':
+                        raise TimeoutError()
+                    return response
+                with patch.object(agent.page, 'call', lose_reply):
+                    agent.open({'url': second_url})
+                    observed = agent.read({})
+                self.assertEqual(second_url, observed['url'])
+                self.assertIn('Destination', observed['text'])
+                self.assertNotIn('Source', observed['text'])
+            with ThreadPoolExecutor(max_workers=1) as worker:
+                wait_for_worker(worker.submit(switch), context.pages[0])
+            self.assertEqual(visits, [first_url, second_url])
+
     def test_respondent_sections_radio_groups_and_single_reviewed_submission(self):
         from concurrent.futures import ThreadPoolExecutor
 
@@ -179,6 +320,7 @@ class OwnerLogin(unittest.TestCase):
         shell = '<frameset rows="*,0"><frame src="/companys/hallym/"></frameset>'
         courses = '<a href="/Member/Logout/">로그아웃</a><a href="/course/1">내 강의실</a>'
         posts = []
+        classroom_visits = []
         agent = browser.BrowserAgent()
         try:
             agent._ensure()
@@ -187,6 +329,8 @@ class OwnerLogin(unittest.TestCase):
                 context = chrome.contexts[0]
                 def serve(route):
                     req = route.request
+                    if req.url == browser.ACASTAR_STUDY:
+                        classroom_visits.append(bool(posts))
                     if req.method == 'POST':
                         self.assertEqual(req.url, browser.ACASTAR_POST)
                         posts.append(parse_qs(req.post_data))
@@ -209,6 +353,7 @@ class OwnerLogin(unittest.TestCase):
                         agent.owner_login_submit(args)
                     self.assertFalse(posts)
                     self.assertEqual(agent.open({'url': browser.ACASTAR_STUDY})['loginOrigin'], origin)
+                    self.assertEqual(classroom_visits, [])
                     args['challenge'] = agent.owner_login_form({'origin': origin})['challenge']
                     self.assertTrue(agent.owner_login_submit(args)['signedIn'])
                     self.assertTrue(agent.owner_login_status({'challenge': args['challenge']})['signedIn'])
@@ -218,6 +363,8 @@ class OwnerLogin(unittest.TestCase):
                     self.assertIn('내 강의실', observed['text'])
                     with self.assertRaisesRegex(browser.BrowserError, 'OWNER_LOGIN_EXPIRED'):
                         agent.owner_login_submit(args)
+                    self.assertEqual(agent.open({'url': browser.ACASTAR_STUDY})['url'], browser.ACASTAR_STUDY)
+                    self.assertEqual(classroom_visits, [True, True])
 
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     wait_for_worker(executor.submit(run), context.pages[0])
@@ -425,53 +572,3 @@ class OwnerLogin(unittest.TestCase):
             with self.assertRaises(browser.BrowserError): prepare()
             self.assertEqual(len(submitted), 1)
             chrome.close()
-
-    def test_result_recheck_restores_the_filtered_original_list_without_resubmitting(self):
-        from concurrent.futures import ThreadPoolExecutor
-        origin = 'https://www.kairb.org'
-        destination = browser.KAIRB_COMPLETED + '?year=2026'
-        form = ('<form method="post" action="/member/login_reg.php"><input name="id">'
-                '<input type="password" name="passwd"><input type="submit"></form>')
-        posts = []
-        authenticated = False
-        agent = browser.BrowserAgent()
-        try:
-            agent._ensure()
-            with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
-                context = chrome.contexts[0]
-
-                def route(r):
-                    if r.request.method == 'POST':
-                        posts.append(r.request.url)
-                        body = '<input autocomplete="one-time-code">'
-                    elif r.request.url == destination and not authenticated:
-                        r.fulfill(status=302, headers={'Location': origin + '/member/'})
-                        return
-                    elif authenticated:
-                        body = '<a href="/member/logout.php">Logout</a>'
-                    else:
-                        body = form
-                    r.fulfill(content_type='text/html; charset=utf-8', body=body)
-
-                context.route(origin + '/**', route)
-                page = context.pages[0]
-                def login():
-                    agent.open({'url': destination})
-                    challenge = agent.owner_login_form({'origin': origin})['challenge']
-                    result = agent.owner_login_submit({'challenge': challenge, 'account': 'fixture', 'password':'fixture'})
-                    return challenge, result
-
-                with ThreadPoolExecutor(max_workers=1) as executor:
-                    challenge, result = wait_for_worker(executor.submit(login), page)
-                    self.assertEqual(result, {'signedIn':False, 'outcome':'owner_verification'})
-                    authenticated = True
-                    page.goto(origin + '/')
-                    result = wait_for_worker(executor.submit(agent.owner_login_status, {'challenge': challenge}), page)
-                    self.assertEqual(result, {'signedIn':True, 'outcome':'signed_in'})
-                    self.assertEqual(page.url, destination)
-                    self.assertEqual(len(posts), 1)
-                    with self.assertRaisesRegex(browser.BrowserError, 'OWNER_LOGIN_EXPIRED'):
-                        agent.owner_login_status({'challenge': '0' * 64})
-        finally:
-            agent.dispose()

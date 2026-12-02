@@ -2,7 +2,7 @@
 // Regenerates the launcher icon foreground from the web 집순이 drawing (default butter bear hood, smiling):
 //   app/src/main/res/mipmap-{mdpi,hdpi,xhdpi,xxhdpi,xxxhdpi}/ic_launcher_foreground.png  (108dp: 108..432px)
 // Each density is rendered by Chromium at its own device scale, so the vector figure stays sharp (no bitmap scaling).
-// The background (#F3F4F8) and the themed-icon monochrome silhouette are XML resources next to these.
+// Android shares the design background token with these previews and keeps its themed monochrome silhouette.
 // Usage (after `npm ci` in web-ui and scripts/browser-validation):
 //   node scripts/render-launcher-icon.cjs [--shots <dir>]
 // --shots also saves previews of the icon on circle, squircle and rounded-square masks at 48dp and 96dp.
@@ -18,7 +18,7 @@ const shotsIndex = args.indexOf('--shots')
 const shotsDir = shotsIndex >= 0 ? path.resolve(args[shotsIndex + 1]) : null
 const res = path.join(root, 'app/src/main/res')
 const DENSITIES = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 }
-const BACKGROUND = '#F3F4F8' // @color/ziphap_launch_background
+const BACKGROUND = require('../design/tokens.json').color.bg
 
 ;(async () => {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), 'ziphap-launcher-'))

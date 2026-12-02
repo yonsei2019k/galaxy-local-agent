@@ -7,13 +7,14 @@ data class ProviderProgress(val sequence:Long,val stage:String,val elapsedMs:Lon
     val label:String get()=when(stage){
         "starting"->"클라우드 실행 준비 중"
         "planning"->"클라우드가 다음 작업을 계획 중"
+        "rate_limited"->"요청이 몰려 AI 서비스 응답을 기다리는 중"
         "tool_running"->"도구 실행 중"
         "tool_returned"->"도구 응답 확인 중"
         "verifying"->"실행 결과 검증 중"
         else->"답변 작성 중"
     }
     companion object {
-        private val stages=setOf("starting","planning","tool_running","tool_returned","verifying","answering")
+        private val stages=setOf("starting","planning","rate_limited","tool_running","tool_returned","verifying","answering")
         fun parse(value:JsonElement?):ProviderProgress?=runCatching {
             if(value==null||value==JsonNull)return null
             val o=value.jsonObject

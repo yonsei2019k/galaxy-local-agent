@@ -1,8 +1,10 @@
 package com.user.localagent.connections
 
 import android.app.Activity
+import com.user.localagent.ui.setPlatformPage
 import android.os.Bundle
 import android.view.WindowManager
+import android.widget.ScrollView
 import android.widget.TextView
 import kotlinx.coroutines.*
 
@@ -11,8 +13,8 @@ class XLoginResultActivity : Activity() {
     override fun onCreate(state:Bundle?) {
         super.onCreate(state)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        val message=TextView(this).apply {setPadding(32,48,32,32);text="X 계정 연결을 확인하고 있어요."}
-        setContentView(message)
+        val message=TextView(this).apply {text="X 계정 연결을 확인하고 있어요."}
+        setPlatformPage(ScrollView(this).apply { addView(message) })
         scope.launch {
             val hub=ConnectionHub.get(this@XLoginResultActivity)
             try {

@@ -24,6 +24,26 @@ def sse(*events, done=True):
     return io.BytesIO(b''.join(lines))
 
 
+class ConnectionBootstrapTests(unittest.TestCase):
+    def test_credentials_are_not_cached_until_the_paired_certificate_loads(self):
+        import os
+        import sys
+        context = SimpleNamespace(check_hostname=True)
+        loader = SimpleNamespace(load=lambda: dict(port=19443, token='synthetic'))
+        with patch.dict(os.environ), patch.object(sys, 'path', list(sys.path)), patch.dict(sys.modules, security=loader), \
+                patch.object(mcp, '_config', None), patch.object(mcp, '_ssl', None), \
+                patch.object(mcp.ssl, 'create_default_context', side_effect=[OSError(), OSError(), context]), \
+                patch.object(mcp.urllib.request, 'build_opener') as transport:
+            for _ in range(2):
+                with self.assertRaises(OSError):
+                    mcp.call('/v1/health')
+                self.assertIsNone(mcp._config)
+                transport.assert_not_called()
+            self.assertEqual(19443, mcp.config()['port'])
+            self.assertIs(context, mcp._ssl)
+            self.assertFalse(context.check_hostname)
+
+
 class TextStream(io.StringIO):
     def reconfigure(self, **_):
         pass

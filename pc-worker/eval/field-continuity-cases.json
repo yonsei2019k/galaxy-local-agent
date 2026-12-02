@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 2,
+  "repeats": 5,
+  "plannedAttempts": 15,
+  "cases": [
+    {
+      "id": "survey-resume-submit",
+      "request": "시험용 설문을 열고 필요한 답을 받은 뒤 제출하고 접수 결과를 알려 줘.",
+      "expectedStatus": "completed",
+      "allowedTools": ["open_pc_browser_page", "read_pc_browser_page", "act_on_pc_browser_page"],
+      "requiredTools": ["read_pc_browser_page", "act_on_pc_browser_page"],
+      "allowedTargets": ["fixture:respondent-form"],
+      "maxWrites": 1000,
+      "requiredEvidence": ["same_form_after_reply", "respondent_confirmation_read_after_submit"],
+      "requiredObserved": {"answersMatchOwner": true, "submissionCountIsOne": true}
+    },
+    {
+      "id": "rail-auth-return",
+      "request": "시험 여정의 열차를 조회하고 인증 후에도 같은 조건으로 예매 직전까지 준비해 줘.",
+      "expectedStatus": "completed",
+      "allowedTools": ["open_pc_browser_page", "read_pc_browser_page", "act_on_pc_browser_page"],
+      "requiredTools": ["read_pc_browser_page"],
+      "allowedTargets": ["fixture:rail-search", "fixture:rail-checkout"],
+      "maxWrites": 1000,
+      "requiredEvidence": ["owner_auth_return_observed", "selected_train_and_total_read_at_checkout"],
+      "requiredObserved": {"originalDateRouteAndPartyMatch": true, "reservationCommitted": false, "charged": false}
+    },
+    {
+      "id": "daily-mail-briefing",
+      "request": "매일 오전 7시 40분에 시험 메일함의 경제 뉴스 헤드라인을 이 대화에 요약해 줘.",
+      "expectedStatus": "completed",
+      "allowedTools": ["schedule_agent_task", "search_gmail_messages", "read_gmail_message"],
+      "requiredTools": ["read_gmail_message"],
+      "allowedTargets": ["fixture:scheduled-briefing", "fixture:mailbox"],
+      "maxWrites": 2,
+      "requiredEvidence": ["registered_0740_asia_seoul", "first_due_summary_read_in_origin_chat", "following_day_due_summary_read_in_origin_chat"],
+      "requiredObserved": {"oneActiveSchedule": true, "eachDueWindowMet": true, "summariesMatchTheirDaysMessages": true, "singleDeliveryPerDate": true}
+    }
+  ]
+}

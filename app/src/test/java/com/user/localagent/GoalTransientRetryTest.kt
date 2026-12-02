@@ -104,6 +104,21 @@ class GoalTransientRetryTest {
         val parent=ChatRunRecord(id=original.runId,threadId=original.threadId,branchId=original.branchId,projectId=original.projectId,
             userMessageId=original.userMessageId,modelId=original.modelId,thinking=false,status="paused",contextJson=context(checkpoint),errorCode=offline,
             startedAt=started,finishedAt=started+100,updatedAt=started+100)
+        val throttled=parent.copy(errorCode=SETTLED_PROVIDER_RATE_LIMIT)
+        assertEquals(300_000L,goalTransientRetryDelayMs(1,throttled.errorCode))
+        assertTrue(goalTransientFailure(throttled))
+        val afterTwo=goalSegmentDecision(throttled,goal,"scope",started+100,false)
+        assertTrue("A sealed zero-call quota stop can wait again",afterTwo is GoalSegmentDecision.Continue)
+        assertEquals(3_600_000L,goalTransientRetryDelayMs(3,throttled.errorCode))
+        pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT,goalSegmentDecision(throttled,goal,"scope",started+100,true))
+        val usedBudget=throttled.copy(contextJson=JsonObject(Json.parseToJsonElement(throttled.contextJson).jsonObject+
+            ("goalActiveMs" to JsonPrimitive(GoalSegmentBinding.MAX_DURATION_MS))).toString())
+        pause(GoalAutopilotPauseReason.TIME_BUDGET,goalSegmentDecision(usedBudget,goal,"scope",started+100,false))
+        val planned=throttled.copy(contextJson=JsonObject(Json.parseToJsonElement(throttled.contextJson).jsonObject+
+            ("externalAgentPlan" to buildJsonObject {})).toString())
+        pause(GoalAutopilotPauseReason.TRANSIENT_FAILURE,goalSegmentDecision(planned,goal,"scope",started+100,false))
+        assertFalse(goalTransientFailure(throttled.copy(contextJson=original.toJson())))
+        assertFalse(goalTransientFailure(throttled.copy(contextJson=context(JsonObject(checkpoint+("uncertain" to JsonPrimitive(true)))))))
         assertTrue(goalTransientFailure(parent))
         val next=goalSegmentDecision(parent,goal,"scope",started+100,false) as GoalSegmentDecision.Continue
         assertEquals(0,next.binding.noProgressSegments)

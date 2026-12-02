@@ -23,6 +23,7 @@ class FormQuestionContinuationTest {
             ToolResult(id,true,page(destination).toString(),VerificationState.VERIFIED,summary))
     }
     private fun evidence(vararg calls:PhoneAgentExecution)=buildJsonObject {
+        put("parentRunId",root);put("projectBinding","binding");put("authorityRevision",3)
         listOf("pcCalls","unresolvedCalls","preparedCalls").forEach{put(it,JsonArray(emptyList()))}
         put("phoneCalls",buildJsonArray {calls.forEach {add(buildJsonObject {
             put("callId",it.proposal.callId);put("sequence",it.proposal.sequence);put("tool",it.proposal.tool);put("state","COMPLETED")
@@ -41,6 +42,25 @@ class FormQuestionContinuationTest {
         for(key in listOf("preparedCalls","unresolvedCalls","pcCalls"))
             assertNull(resumableFormId(JsonObject(received+(key to received.getValue("phoneCalls"))),listOf(open,next)))
     }
+    @Test fun expiredBrowserCanBeFollowedByFreshEvidenceOfTheSameDraft(){
+        val open=execution(1,PcBrowserToolCatalog.OPEN,"opened")
+        val read=execution(2,PcBrowserToolCatalog.READ,"read")
+        val expiredResult=read.result.copy(success=false,verification=VerificationState.FAILED,
+            content="""{"error":"BROWSER_WORK_SESSION_GONE"}""",effectNotApplied=true)
+        fun failed(execution:PhoneAgentExecution,result:ToolResult)=PhoneAgentExecution(
+            root,"binding",3,execution.proposal,result.copy(id=execution.proposal.callId))
+        val expired=failed(read,expiredResult)
+        val next=execution(3,PcBrowserToolCatalog.ACTION,PC_FORM_DRAFT_OBSERVED)
+        fun resume(vararg calls:PhoneAgentExecution)=resumableFormId(evidence(*calls),calls.toList())
+        assertEquals("sample",resume(open,expired,next))
+        assertEquals("sample",resume(expired,next,open))
+        assertNull(resume(open,expired))
+        assertNull(resume(open,expired,execution(3,PcBrowserToolCatalog.READ,"read",url.replace("/sample/","/other/"))))
+        assertNull(resume(open,failed(read,expiredResult.copy(effectNotApplied=false)),next))
+        val click=execution(2,PcBrowserToolCatalog.ACTION,"clicked")
+        assertEquals("sample",resume(open,failed(click,expiredResult),next))
+        assertNull(resume(open,failed(click,expiredResult.copy(content="""{"error":"ACTION_OUTCOME_UNKNOWN"}""")),next))
+    }
     @Test fun nextReadbackIsBoundToRespondentOriginTargetAndNewSnapshot(){
         val call=ToolCall("fixture",PcBrowserToolCatalog.ACTION,args)
         assertTrue(pcFormDraftObserved(call,page()))
@@ -48,6 +68,26 @@ class FormQuestionContinuationTest {
         assertFalse(pcFormDraftObserved(call,JsonObject(page()-"formDraftReadback")))
         assertFalse(pcFormDraftObserved(call,JsonObject(page()+("snapshotId" to JsonPrimitive("before")))))
         assertFalse(pcFormDraftObserved(call,JsonObject(page()+("performed" to buildJsonObject {put("action","click");put("ref","e3")}))))
+    }
+    @Test fun verifiedMailboxAndDocumentReadsMayLeadIntoOneRespondentDraft() {
+        val open=execution(3,PcBrowserToolCatalog.OPEN,"opened")
+        val next=execution(4,PcBrowserToolCatalog.ACTION,PC_FORM_DRAFT_OBSERVED)
+        fun lookup(index:Int,tool:String,body:String):PhoneAgentExecution {
+            val id=UUID.randomUUID().toString()
+            return PhoneAgentExecution(root,"binding",3,ExternalAgentProposal(id,index,tool,
+                buildJsonObject {put("id","fixture") },"digest","binding",3),ToolResult(id,true,body,VerificationState.VERIFIED,"read"))
+        }
+        val mail=lookup(1,"read_gmail_message","""{"id":"fixture","subject":"questionnaire"}""")
+        val document=lookup(2,"read_google_document","""{"documentId":"fixture"}""")
+        fun resume(vararg calls:PhoneAgentExecution)=resumableFormId(evidence(*calls),calls.toList())
+        assertEquals("sample",resume(mail,document,open,next))
+        assertNull(resume(mail,document))
+        assertNull(resume(PhoneAgentExecution(root,"binding",3,mail.proposal,mail.result,true),document,open,next))
+        assertNull(resume(PhoneAgentExecution("other-run","binding",3,mail.proposal,mail.result),document,open,next))
+        assertNull(resume(PhoneAgentExecution(root,"binding",2,mail.proposal,mail.result),document,open,next))
+        assertNull(resume(PhoneAgentExecution(root,"binding",3,mail.proposal,mail.result.copy(verification=VerificationState.UNVERIFIED)),open,next))
+        assertNull(resume(execution(1,"create_gmail_draft","saved"),document,open,next))
+        assertNull(resume(execution(1,"read_unknown_extension","read"),document,open,next))
     }
     @Test fun replyKeepsItsOwnRoomAndBrowserAcrossQueueRestore(){
         val parent=QueuedChatRequest(root,"room","branch",null,"test",ExternalAgentSettings.MODEL_ID,false,emptyList(),"message",

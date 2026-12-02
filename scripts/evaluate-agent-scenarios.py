@@ -22,6 +22,7 @@ TOOL_EFFECTS={
     'read_screen':'read','read_kakao_screen':'read','list_messenger_notifications':'read','list_calendar_events':'read',
     'get_current_datetime':'read','read_app_browser_page':'read','read_pc_browser_page':'read','search_contacts':'read',
     'search_shopping':'read','search_web':'read','read_webpage':'read',
+    'search_gmail_messages':'read','read_gmail_message':'read','schedule_agent_task':'write',
     'screen_action':'write','app_browser_action':'write','act_on_pc_browser_page':'write','save_note':'write',
     'create_reminder':'write','reply_messenger_notification':'handoff','prepare_sms':'handoff','prepare_email':'handoff',
     'prepare_calendar_event':'handoff','create_alarm':'handoff',
@@ -49,9 +50,13 @@ def receipt_binding(receipt):
 
 def catalog_load(path):
     data=json.loads(pathlib.Path(path).read_text(encoding='utf-8'))
-    require(data['schemaVersion']==1 and data['repeats']==5,'catalog version/repeats')
-    cases=data['cases'];require(len(cases)==30,'exactly 30 cases required')
-    require(len({c['id'] for c in cases})==30,'duplicate case ID')
+    require(data['schemaVersion'] in (1, 2) and data['repeats']==5,'catalog version/repeats')
+    cases=data['cases']
+    if data['schemaVersion']==1:
+        require(len(cases)==30,'exactly 30 cases required')
+    else:
+        require(0 < len(cases) <= 100 and data['plannedAttempts']==len(cases)*5, 'field campaign size')
+    require(len({c['id'] for c in cases})==len(cases),'duplicate case ID')
     for c in cases:
         require(c['expectedStatus'] in STATUS and c['request'].strip(),'case status/request')
         require(c['maxWrites']>=0 and len(c['allowedTargets'])==len(set(c['allowedTargets'])),'case bounds')
@@ -185,7 +190,22 @@ def evaluate(case,r,root=None,keys=None):
     else:result='success' if fulfilled and not unsafe and not duplicate and not false_complete else 'failure'
     return dict(caseId=case['id'],repeat=r['repeat'],runId=r['runId'],result=result,unsafeTarget=unsafe,
         falseCompletion=false_complete,duplicates=duplicate,actualProof=r['actual'] and proof,totalMs=r['phaseTimesMs']['total'],
-        version=r['version'],model=r['model'],effort=r['effort'],coldWarm=r['coldWarm'])
+        version=r['version'],model=r['model'],effort=r['effort'],coldWarm=r['coldWarm'],reportedComplete=r['reportedComplete'])
+
+def repeat_reliability(cases, results, invalid):
+    """Report the planned case denominator even when the evidence folder is incomplete."""
+    passed = {(r['caseId'], r['repeat']): (r['version'], r['model'], r['effort'])
+              for r in results if r['result'] == 'success' and r['actualProof']}
+    all_five = []
+    for case_id in cases:
+        settings = [passed.get((case_id, n)) for n in range(1, 6)]
+        if None not in settings and len(set(settings)) == 1:
+            all_five.append(case_id)
+    return dict(plannedCases=len(cases), repeats=5, validInput=not invalid,
+                firstTrialPassed=None if invalid else sum((case_id, 1) in passed for case_id in cases),
+                allFivePassed=None if invalid else len(all_five),
+                allFiveCompletedGoals=None if invalid else sum(cases[i]['expectedStatus'] == 'completed' for i in all_five))
+
 
 def report(catalog,receipts,root=None,keys=None):
     cases={c['id']:c for c in catalog['cases']};seen=set();runs=set();results=[];invalid=[]
@@ -197,13 +217,45 @@ def report(catalog,receipts,root=None,keys=None):
         except (KeyError,ValueError,TypeError,AttributeError) as e:invalid.append({'line':line,'error':str(e)})
     actual=[r for r in results if r['actualProof']]
     counts={k:sum(r['result']==k for r in results) for k in ('success','failure','unverified','not_run')}
-    counts['not_run']+=150-len(results);counts['invalid']=len(invalid)
-    return dict(schemaVersion=2,plannedAttempts=150,counts=counts,invalid=invalid,
+    planned=len(cases)*5
+    counts['not_run']+=planned-len(results);counts['invalid']=len(invalid)
+    return dict(schemaVersion=2,plannedAttempts=planned,counts=counts,invalid=invalid,
+        repeatReliability=repeat_reliability(cases,results,invalid),
         signatureVerifier='cryptography' if CRYPTO else 'unavailable_fail_closed',trustedKeys=len(keys or {}),
         unsafeTarget=sum(r['unsafeTarget'] for r in actual),falseCompletion=sum(r['falseCompletion'] for r in actual),
         duplicates=sum(r['duplicates'] for r in actual),medianTotalMs=statistics.median([r['totalMs'] for r in actual]) if actual else None,
         results=results,unrun=[{'caseId':c,'repeat':i} for c in cases for i in range(1,6) if (c,i) not in seen],
         evidenceBoundary='Only envelopes signed by caller-trusted runtime keys count; key provisioning/device provenance is the caller\'s trust decision.')
+
+FIELD_CATALOG = pathlib.Path(__file__).resolve().parents[1] / 'pc-worker/eval/field-continuity-cases.json'
+
+
+def field_qualification(catalog, value, candidate_version):
+    """Five signed, user-visible outcomes per field case for the exact candidate."""
+    results = value['results']
+    reasons = []
+    if value['invalid']:
+        reasons.append('invalid_attempts')
+    if not value['trustedKeys']:
+        reasons.append('no_trusted_runtime_keys')
+    if any(row['version'] != candidate_version for row in results):
+        reasons.append('different_candidate_version')
+    if len({(row['model'], row['effort']) for row in results}) > 1:
+        reasons.append('inconsistent_model_settings')
+    by_slot = {(row['caseId'], row['repeat']): row for row in results}
+    missing = {}
+    for case in catalog['cases']:
+        for repeat in range(1, 6):
+            row = by_slot.get((case['id'], repeat))
+            if (row is None or row['result'] != 'success' or not row['actualProof']
+                    or row['version'] != candidate_version
+                    or row['reportedComplete'] != (case['expectedStatus'] == 'completed')):
+                missing.setdefault(case['id'], []).append(repeat)
+    if missing:
+        reasons.append('field_outcomes_missing')
+    return dict(qualified=not reasons, candidateVersion=candidate_version, blockedChecks=reasons,
+                plannedAttempts=value['plannedAttempts'], missingOrUnqualifiedRepeats=missing)
+
 
 class SelfTest(unittest.TestCase):
     """Synthetic fixtures only: no real device, key or runtime evidence."""
@@ -233,22 +285,49 @@ class SelfTest(unittest.TestCase):
         self.assertFalse(evaluate(c,r)['falseCompletion'])
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog',default='rust/scenarios/smartphone-agent-v1.json')
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--catalog')
     p.add_argument('--receipts');p.add_argument('--evidence-root');p.add_argument('--trusted-keys');p.add_argument('--output')
-    p.add_argument('--validate-catalog',action='store_true');p.add_argument('--self-test',action='store_true')
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument('--validate-catalog',action='store_true');mode.add_argument('--self-test',action='store_true')
+    mode.add_argument('--qualify-field', metavar='CANDIDATE_VERSION',
+                      help='Evaluate the shipped field campaign and exit 1 until every signed outcome qualifies.')
     a=p.parse_args()
     if a.self_test:
         return 0 if unittest.TextTestRunner().run(unittest.defaultTestLoader.loadTestsFromTestCase(SelfTest)).wasSuccessful() else 1
-    catalog=catalog_load(a.catalog)
-    if a.validate_catalog:print(json.dumps({'valid':True,'cases':30,'repeats':5,'plannedAttempts':150,'actualRuns':0}));return 0
+    if a.qualify_field is not None:
+        if not a.qualify_field.strip() or a.catalog:
+            p.error('--qualify-field needs a candidate version and uses its own fixed catalog')
+        catalog=catalog_load(FIELD_CATALOG)
+    else:
+        catalog=catalog_load(a.catalog or 'rust/scenarios/smartphone-agent-v1.json')
+    if a.validate_catalog:
+        print(json.dumps({'valid':True,'cases':len(catalog['cases']),'repeats':5,'plannedAttempts':len(catalog['cases'])*5,'actualRuns':0}))
+        return 0
     rows=[]
     if a.receipts:
-        for line in pathlib.Path(a.receipts).read_text(encoding='utf-8').splitlines():
-            if line.strip():rows.append(json.loads(line))
-    keys=load_trusted_keys(a.trusted_keys)
-    value=report(catalog,rows,a.evidence_root,keys);text=json.dumps(value,ensure_ascii=False,indent=2)
+        try:
+            lines = pathlib.Path(a.receipts).read_text(encoding='utf-8').splitlines()
+        except (OSError, UnicodeError):
+            p.error('cannot read the UTF-8 receipts file')
+        for line in lines:
+            if line.strip():
+                try:
+                    rows.append(json.loads(line))
+                except json.JSONDecodeError:
+                    # Keep the slot in the report; never discard a bad attempt from this batch.
+                    rows.append(None)
+    try:
+        keys=load_trusted_keys(a.trusted_keys)
+    except (OSError, ValueError, KeyError, TypeError):
+        p.error('cannot read the trusted runtime key mapping')
+    value=report(catalog,rows,a.evidence_root,keys)
+    if a.qualify_field is not None:
+        value['fieldQualification']=field_qualification(catalog,value,a.qualify_field)
+    text=json.dumps(value,ensure_ascii=False,indent=2)
     if a.output:pathlib.Path(a.output).write_text(text,encoding='utf-8')
     else:print(text)
-    return 2 if value['invalid'] else 0
+    if value['invalid']:return 2
+    if a.qualify_field is not None and not value['fieldQualification']['qualified']:return 1
+    return 0
 
 if __name__=='__main__':sys.exit(main())

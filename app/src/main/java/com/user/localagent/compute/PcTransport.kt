@@ -111,8 +111,7 @@ class PcTransport(context:Context) {
         probe(computeOwner)?.let{reachable.value=true;return it}
         if (computeOwner == null) reachable.value=false
         // A different network (left home Wi-Fi, switched to mobile data) is not a worker restart: fail fast.
-        val sameNetwork=lastReachableNetwork!=null&&lastReachableNetwork==networkHandle()
-        val delays=com.user.localagent.core.PcReconnectPolicy.retryDelays(waitForRestart&&sameNetwork,System.currentTimeMillis()-lastReachableAt)
+        val delays=if(waitForRestart)recentReconnectDelays() else emptyList()
         delays.forEachIndexed {index,wait->
             settings.report("PC 응답 대기 · 작업기 재시작 중일 수 있어 다시 확인합니다 (${index+1}/${delays.size})")
             delay(wait)
@@ -121,8 +120,30 @@ class PcTransport(context:Context) {
         if(delays.isNotEmpty())settings.report("PC가 ${delays.sum()/1000}초 동안 응답하지 않았습니다 · PC 전원과 네트워크를 확인해주세요")
         return null
     }
-    internal suspend fun checkRegistrationRoute(computeOwner:String):PcConnection? =
-        probe(computeOwner,classifyOffline=true)?.also { reachable.value=true }
+    private fun recentReconnectDelays():List<Long> {
+        val sameNetwork=lastReachableNetwork!=null&&lastReachableNetwork==networkHandle()
+        return com.user.localagent.core.PcReconnectPolicy.retryDelays(sameNetwork,System.currentTimeMillis()-lastReachableAt)
+    }
+
+    internal suspend fun checkRegistrationRoute(computeOwner:String):PcConnection? {
+        suspend fun check()=probe(computeOwner,classifyOffline=true)?.also { reachable.value=true }
+        try {
+            return check()
+        } catch(offline:PcRegistrationOffline) {
+            val network=lastReachableNetwork
+            for(wait in recentReconnectDelays()){
+                settings.report("PC 연결이 끊겨 실행을 보내기 전에 다시 확인하고 있어요.")
+                delay(wait)
+                if(network!=networkHandle())throw offline
+                try {
+                    return check()
+                } catch(_:PcRegistrationOffline) {
+                    // Only retry the health check. No registration has been sent.
+                }
+            }
+            throw offline
+        }
+    }
 
     private suspend fun probe(computeOwner:String?,classifyOffline:Boolean=false):PcConnection?=withContext(Dispatchers.IO){
         var config=settings.snapshot()?:return@withContext null

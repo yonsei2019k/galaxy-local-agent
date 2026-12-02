@@ -105,6 +105,13 @@ class _Socket:
         parts = urllib.parse.urlsplit(url)
         if parts.hostname != '127.0.0.1': raise BrowserError('DEVTOOLS_NOT_LOOPBACK', 500)
         self.sock = socket.create_connection((parts.hostname, parts.port), timeout=timeout)
+        try:
+            self._handshake(parts)
+        except Exception:
+            self.sock.close()
+            raise
+
+    def _handshake(self, parts):
         key = base64.b64encode(os.urandom(16)).decode()
         self.sock.sendall((f"GET {parts.path} HTTP/1.1\r\nHost: 127.0.0.1:{parts.port}\r\nUpgrade: websocket\r\n"
                            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
@@ -454,7 +461,7 @@ SNAPSHOT_JS = r"""(() => {
   const controlsIncomplete = nodes.length > 4096 || ordered.length > MAX_ELEMENTS;
   const hasNestedContent = !!document.querySelector('iframe,frame') ||
     Array.prototype.slice.call(document.querySelectorAll('*'), 0, 4096).some(node => !!node.shadowRoot);
-  return {url: location.href, title: document.title.slice(0, 200), text, elements: out,
+  return {url: location.href, documentEpoch: registry.epoch, title: document.title.slice(0, 200), text, elements: out,
           ...(form && formHistory ? {respondentForm: formMatch[1], formHistory} : {}),
           ...(sectionText ? {approvalText: bodyText.slice(0, MAX_TEXT)} : {}),
     navigation: {canScrollUp: !!scroll && scroll.scrollTop > 2,
@@ -712,6 +719,7 @@ class BrowserAgent:
         self.owner_login_return_url = None
         self.work_origin = None
         self.open_error = None
+        self.timed_out_navigation = None
 
     def owner_login_form(self, request):
         """Bind a native paired-phone card to one form in this work session."""
@@ -719,7 +727,7 @@ class BrowserAgent:
             raise BrowserError('OWNER_LOGIN_SITE_UNSUPPORTED', 400)
         origin = request['origin']
         with self.lock:
-            if self.page is None or self.open_error is not None:
+            if self.page is None or (self.open_error is not None and not self._late_open_committed()):
                 raise BrowserError('OWNER_LOGIN_PAGE_CHANGED', 409)
             if origin != KAIRB_ORIGIN and self.work_origin != origin:
                 raise BrowserError('OWNER_LOGIN_SITE_UNSUPPORTED', 400)
@@ -1043,8 +1051,75 @@ class BrowserAgent:
                 raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
             self._settle(timeout=5)
 
+    def _main_frame(self):
+        try:
+            tree = self.page.call('Page.getFrameTree', {}, 3)
+            return tree['frameTree']['frame']
+        except (BrowserError, OSError, KeyError, TypeError, ValueError):
+            return {}
+
+    def _late_open_committed(self):
+        if self.open_error != 'PAGE_TIMEOUT' or not self.timed_out_navigation:
+            return False
+        page, target, frame_id, old_loader = self.timed_out_navigation
+        if self.page is not page:
+            return False
+        frame = self._main_frame()
+        url = frame.get('url', '') + frame.get('urlFragment', '')
+        if (frame.get('id') != frame_id or not frame.get('loaderId') or frame['loaderId'] == old_loader
+                or frame.get('unreachableUrl') or not url_allowed(url) or browser_origin(url) != browser_origin(target)):
+            return False
+        if url != target:
+            try:
+                history = page.call('Page.getNavigationHistory', {}, 3)
+                index = history['currentIndex']
+                if not 0 <= index < len(history['entries']):
+                    return False
+                entry = history['entries'][index]
+                if entry.get('url') != url or entry.get('userTypedURL') != target:
+                    return False
+            except (BrowserError, OSError, KeyError, TypeError, ValueError):
+                return False
+        self.open_error = None
+        self.timed_out_navigation = None
+        return True
+
+    def _rendered_snapshot(self):
+        first = self.page.evaluate(SNAPSHOT_JS, timeout=20)
+        if not isinstance(first, dict):
+            raise BrowserError('PAGE_UNREADABLE', 502)
+        epoch = first.get('documentEpoch')
+        status = first.get('httpStatus')
+        if (first.get('credentialView') or first.get('elements') or first.get('text', '').strip()
+                or type(status) is int and 400 <= status < 600
+                or not isinstance(epoch, str) or not epoch or not url_allowed(first.get('url', ''))):
+            return first
+        # DOM readiness alone does not mean that a client-rendered form or result has appeared.
+        # Bind every observation to this document. Never replay the action that led here.
+        observe = """(async (expectedUrl, epoch) => {
+            const doc = document, key = Symbol.for('ziphap.browser.element-identities');
+            for (const delay of [120, 280, 550, 950]) {
+                await new Promise(resolve => setTimeout(resolve, delay));
+                if (document !== doc || location.href !== expectedUrl || doc[key]?.epoch !== epoch) return null;
+                const current = """ + SNAPSHOT_JS + """;
+                if (current.credentialView || current.elements.length || current.text.trim() || current.httpStatus >= 400)
+                    return current;
+            }
+            return null;
+        })"""
+        try:
+            current = self.page.evaluate(f'{observe}({json.dumps(first["url"])},{json.dumps(epoch)})', timeout=3)
+        except TimeoutError:
+            return first
+        except BrowserError as error:
+            if error.code == 'DEVTOOLS_TIMEOUT' or error.code.startswith(('DEVTOOLS_EXECUTION_CONTEXT_WAS_DESTROYED',
+                                                                         'DEVTOOLS_INSPECTED_TARGET_NAVIGATED')):
+                return first
+            raise
+        return current if isinstance(current, dict) else first
+
     def _read(self):
-        if self.open_error is not None:
+        if self.open_error is not None and not self._late_open_committed():
             return {'error': self.open_error, 'dataOnly': True}
         self._open_acastar_frame()
         if self.work_origin == ACASTAR_ORIGIN and self.page.acastar_login_required:
@@ -1055,8 +1130,7 @@ class BrowserAgent:
                 self.snapshot = None
                 self.owner_login_return_url = HALLYM_CLASSROOM
                 return {'loginRequired': True, 'dataOnly': True, 'loginOrigin': HALLYM_ORIGIN}
-        value = self.page.evaluate(SNAPSHOT_JS, timeout=20)
-        if not isinstance(value, dict): raise BrowserError('PAGE_UNREADABLE', 502)
+        value = self._rendered_snapshot()
         if not url_allowed(value.get('url', '')):
             self.snapshot = None
             return {'url': '', 'blocked': True, 'message': '이 페이지는 브라우저 에이전트가 읽지 않습니다.'}
@@ -1216,24 +1290,54 @@ class BrowserAgent:
                     target = HALLYM_LOGIN
             if requested.netloc == 'www.kairb.org' and requested.scheme == 'https' and requested.path in ('/cme/cme_ing.php', '/cme/cme_complete.php'):
                 self.owner_login_return_url = request['url']
-            elif target == HALLYM_CLASSROOM:
+            elif target in (HALLYM_CLASSROOM, ACASTAR_STUDY):
                 self.owner_login_return_url = target
             elif target not in (HALLYM_LOGIN, 'https://www.kairb.org/member/'):
                 self.owner_login_return_url = None
-            self.snapshot = None
-            self.open_error = 'PAGE_NAVIGATION_FAILED'
-            try:
-                navigation = self.page.call('Page.navigate', {'url': target})
-                if navigation.get('errorText'):
-                    raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
-                self._settle()
-            except (TimeoutError, BrowserError) as error:
-                if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
-                    raise
-                self.open_error = 'PAGE_TIMEOUT'
-                return {'error': self.open_error, 'dataOnly': True}
-            self.open_error = None
+            if target == ACASTAR_STUDY:
+                # The unauthenticated classroom blocks navigation on a synchronous alert.
+                # The tenant landing page exposes the same login form in this work session.
+                # Only an actual credential view can replace the requested classroom read.
+                transient = {'PAGE_CONTENT_UNAVAILABLE', 'PAGE_NAVIGATION_FAILED', 'DEVTOOLS_TIMEOUT', 'PAGE_TIMEOUT'}
+                for entry in (ACASTAR_HOME, ACASTAR_ORIGIN + '/Member/Login/'):
+                    try:
+                        landing = self._navigate_to(entry)
+                    except BrowserError as error:
+                        if error.code not in transient or entry != ACASTAR_HOME:
+                            raise
+                        continue
+                    except TimeoutError:
+                        if entry != ACASTAR_HOME:
+                            raise
+                        continue
+                    if landing.get('blocked') or landing.get('loginRequired'):
+                        return landing
+                    if landing.get('error') in transient and entry == ACASTAR_HOME:
+                        continue
+                    if landing.get('error'):
+                        return landing
+                    break
+            return self._navigate_to(target)
+
+    def _navigate_to(self, target):
+        self.snapshot = None
+        self.open_error = 'PAGE_NAVIGATION_FAILED'
+        self.timed_out_navigation = None
+        previous = self._main_frame()
+        try:
+            navigation = self.page.call('Page.navigate', {'url': target})
+            if navigation.get('errorText'):
+                raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
+            self._settle()
+        except (TimeoutError, BrowserError) as error:
+            if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
+                raise
+            self.open_error = 'PAGE_TIMEOUT'
+            if previous.get('id') and previous.get('loaderId'):
+                self.timed_out_navigation = (self.page, target, previous['id'], previous['loaderId'])
             return self._read()
+        self.open_error = None
+        return self._read()
 
     def read(self, request):
         if request and (set(request) != {'observeMedia'} or request['observeMedia'] is not True):
@@ -1550,6 +1654,7 @@ class BrowserAgent:
         with self.lock:
             self.owner_login = None
             self.snapshot = None; self.pending = None; self.open_error = None
+            self.timed_out_navigation = None
             if self.page: self.page.close(); self.page = None
             # Drop the control socket. There is no visible window or owner's browser session.
             return {'closed': True}
@@ -1587,29 +1692,46 @@ class BrowserWorkSessions:
         self.clock = clock
         self.limit = limit
         self.idle_seconds = idle_seconds
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
         self.sessions = {}
+        self.closing = set()
+
+    def _finish_close(self, key, browser):
+        try:
+            browser.dispose()
+        finally:
+            with self.lock:
+                self.closing.remove(key)
+                self.lock.notify_all()
 
     @contextmanager
     def borrow(self, owner, work, *, create):
         if not isinstance(work, str) or not re.fullmatch(r'[a-f0-9]{64}', work):
             raise BrowserError('BROWSER_WORK_SHAPE')
         key = (owner, work)
-        with self.lock:
-            now = self.clock()
-            for stale, (browser, users, used) in list(self.sessions.items()):
-                if not users and now - used >= self.idle_seconds:
-                    del self.sessions[stale]
-                    browser.dispose()
-            current = self.sessions.get(key)
-            if current is None:
-                if not create:
-                    raise BrowserError('BROWSER_WORK_SESSION_GONE', 409)
-                if len(self.sessions) >= self.limit:
-                    raise BrowserError('BROWSER_WORK_CAPACITY', 429)
-                current = (self.factory(), 0, now)
-            browser, users, _ = current
-            self.sessions[key] = (browser, users + 1, now)
+        while True:
+            with self.lock:
+                self.lock.wait_for(lambda: key not in self.closing)
+                now = self.clock()
+                stale = next((k for k, (_, users, used) in self.sessions.items()
+                              if not users and now - used >= self.idle_seconds), None)
+                if stale is None:
+                    current = self.sessions.get(key)
+                    if current is None:
+                        if not create:
+                            raise BrowserError('BROWSER_WORK_SESSION_GONE', 409)
+                        if len(self.sessions) >= self.limit:
+                            raise BrowserError('BROWSER_WORK_CAPACITY', 429)
+                        if len(self.sessions) + len(self.closing) >= self.limit:
+                            self.lock.wait()
+                            continue
+                        current = (self.factory(), 0, now)
+                    browser, users, _ = current
+                    self.sessions[key] = (browser, users + 1, now)
+                    break
+                retired, _, _ = self.sessions.pop(stale)
+                self.closing.add(stale)
+            self._finish_close(stale, retired)
         try:
             yield browser
         finally:
@@ -1621,6 +1743,7 @@ class BrowserWorkSessions:
     def release(self, owner, work):
         key = (owner, work)
         with self.lock:
+            self.lock.wait_for(lambda: key not in self.closing)
             session = self.sessions.get(key)
             if session is None:
                 return {'closed': True}
@@ -1628,11 +1751,13 @@ class BrowserWorkSessions:
             if users:
                 raise BrowserError('BROWSER_WORK_BUSY', 409)
             del self.sessions[key]
-            browser.dispose()
-            return {'closed': True}
+            self.closing.add(key)
+        self._finish_close(key, browser)
+        return {'closed': True}
 
     def dispose(self):
         with self.lock:
+            self.lock.wait_for(lambda: not self.closing)
             for browser, _, _ in self.sessions.values():
                 browser.dispose()
             self.sessions.clear()

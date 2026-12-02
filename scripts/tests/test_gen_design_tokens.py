@@ -95,9 +95,10 @@ class GenDesignTokensTest(unittest.TestCase):
             [s.encode() for s in gen.generate(SAMPLE)],
         )
 
-    def test_committed_tokens_have_2_0_values(self):
+    def test_shared_page_and_surface_tokens(self):
         tokens = json.loads(gen.SOURCE.read_text(encoding="utf-8"))
-        self.assertEqual(tokens["color"]["bg"], "#F3F4F8")
+        self.assertEqual(tokens["color"]["bg"], "#F7F6F3")
+        self.assertEqual(tokens["color"]["surface"], "#FFFFFF")
         for name in ("surface-sunken", "divider", "text-sub", "text-faint"):
             self.assertIn(name, tokens["color"])
         for group in ("shadow", "font", "fw", "lh", "ls", "control", "layout"):

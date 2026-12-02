@@ -18,6 +18,26 @@ concurrency:
   group: android-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/codex/internal-release' }}
 jobs:
+  windows-browser:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONPATH: 'pc-worker/deployed;pc-worker/tests'
+      ZIPHAP_CHROMIUM_WORKFLOW_TEST: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - name: Exercise the PC worker through real Chromium with local test sites
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check playwright==1.65.2
+          python -c "from pathlib import Path; from playwright.sync_api import sync_playwright; from browser_agent import CHROME_CANDIDATES; assert any(Path(p).is_file() for p in CHROME_CANDIDATES), 'Chrome or Edge is required'"
+          python -X utf8 -m unittest test_browser_agent test_owner_browser_login test_browser_session_vault
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -70,7 +90,9 @@ jobs:
           python -m unittest discover -s pc-worker/tests -p 'test_pc_openclaw_agent.py'
           python -m unittest discover -s pc-worker/tests -p 'test_private_image_workspace.py'
           python -m unittest discover -s pc-worker/tests -p 'test_public_read_recovery.py'
+          python -m unittest discover -s pc-worker/tests -p 'test_agent_bridge.py' -k AgentBridgePlanTests
           python -m unittest discover -s pc-worker/tests -p 'test_remote_test.py'
+          python -m unittest discover -s pc-worker/mcp -p 'test_local_llm_mcp.py'
           ZIPHAP_COLLAB_BIN="$GITHUB_WORKSPACE/rust/target/debug/ziphap-collab" python -m unittest discover -s pc-worker/tests -p 'test_collab_bridge.py'
           python -m unittest discover -s pc-worker/eval -p 'test_*.py'
           python -m unittest discover -s scripts/tests -p 'test_agent_scenario_attestation.py'
@@ -127,7 +149,7 @@ jobs:
           retention-days: 1
   sign-and-release:
     if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/internal-release')
-    needs: build
+    needs: [build, windows-browser]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

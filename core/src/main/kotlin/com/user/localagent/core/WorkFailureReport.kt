@@ -2,6 +2,7 @@ package com.user.localagent.core
 
 /** Builds chat copy from host observations without quoting provider errors or tool inputs. */
 object WorkFailureReport {
+    const val PROVIDER_RATE_LIMITED = "PROVIDER_RATE_LIMITED"
     fun describe(code: String, outcomes: List<ObservedToolOutcome>, unknownEffect: Boolean = false): String {
         val last = outcomes.lastOrNull()
         val verified = outcomes.count { it.result.success && it.result.verification == VerificationState.VERIFIED }
@@ -18,6 +19,7 @@ object WorkFailureReport {
                 "어떻게 진행할지 정하는 데 시간이 오래 걸려, 실행 전에 멈췄어요."
             code == "SecurityException" -> "이 단계에 필요한 접근이 허용되지 않아 멈췄어요."
             unknownEffect -> "마지막 동작이 실제로 반영됐는지 확인하지 못했어요."
+            code == PROVIDER_RATE_LIMITED -> "AI 서비스가 요청을 잠시 제한해서 다음 단계로 넘어가지 못했어요."
             code == "ROOM_CODEX_SIGN_IN_REQUIRED" -> "PC의 집순이 전용 Codex 로그인이 필요해요."
             code == "ROOM_CODEX_RESUME_FAILED" -> "PC에 저장된 Codex 대화를 다시 열지 못했어요."
             code == "ROOM_CODEX_TURN_UNCONFIRMED" -> "Codex가 요청을 받았는지 확인하지 못했어요."

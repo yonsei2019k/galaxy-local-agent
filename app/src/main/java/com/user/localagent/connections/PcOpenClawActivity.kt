@@ -1,6 +1,7 @@
 package com.user.localagent.connections
 
 import android.app.Activity
+import com.user.localagent.ui.setPlatformPage
 import android.os.Bundle
 import android.widget.ArrayAdapter
 import android.widget.Button
@@ -59,10 +60,8 @@ class PcOpenClawActivity : Activity() {
         pairing = history.getString("pair", null)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            val padding = (20 * resources.displayMetrics.density).toInt()
-            setPadding(padding, padding, padding, padding)
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        setPlatformPage(ScrollView(this).apply { addView(root) })
         fun label(text: String, size: Float = 16f) = TextView(this).apply {
             this.text = text
             textSize = size

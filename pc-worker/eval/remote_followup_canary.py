@@ -11,13 +11,15 @@ from local_llm_mcp import call
 
 
 def run_turn(text, version, previous=None):
-    body = {'text': text, 'model': 'paired-pc-cloud-agent-v1'}
+    body = {'text': text, 'model': 'paired-pc-cloud-agent-v1', 'claimWithinSeconds': 30}
     if previous is not None:
         body['afterRequestId'] = previous
     key = call('/v1/remote/requests', body, timeout=5)['requestId']
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         item = call('/v1/remote/requests/' + key, timeout=5)
+        if item.get('state') == 'expired_unclaimed':
+            raise RuntimeError('The phone did not pick up the test within 30 seconds. No turn was started.')
         result = item.get('result')
         if result is not None:
             receipt = result.get('receipt') or {}

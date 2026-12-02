@@ -103,7 +103,7 @@ enum class ZipTone(val soft: Color, val content: Color) {
 
 /**
  * The one status chip palette (2026-11-29 polish). Positive: 연결됨/허용됨; Attention: 확인 필요 (soft amber, not an
- * alarm); Neutral: 연결 안 됨/권한 필요 and plain labels. The neutral fill is a step darker than the grey cards so
+ * alarm); Neutral: 연결 안 됨/권한 필요 and plain labels. The neutral fill is a step darker than the controls so
  * the chip stays visible on both white pages and grey section cards. Every pair carries text at >= 4.5:1.
  */
 enum class ZipStatusTone(val background: Color, val content: Color) {
@@ -121,16 +121,16 @@ object ZipRowStyle {
     val IconSize: Dp = 36.dp
     val TitleSize = 16.sp
     const val TitleWeight = 600
-    /** Gap between rows inside one grey section card; rows are never separated by lines. */
+    /** Gap between rows inside one section card; rows are never separated by lines. */
     val RowGap: Dp = 4.dp
 }
 
-/** Small secondary pill: 32dp drawn, 48dp touch target. [OnCard] is used inside grey section cards. */
+/** Small filled secondary control, 32dp drawn within a 48dp touch target. */
 object ZipPillStyle {
     val VisualHeight: Dp = 32.dp
     val TouchTarget: Dp = ZipHapTokens.TouchMin
     val OnPage: Color = ZipHapColors.SurfaceSunken
-    val OnCard: Color = ZipHapColors.Surface
+    val OnCard: Color = ZipHapColors.SurfaceSunken
     val Content: Color = ZipHapColors.TextPrimary
 }
 
@@ -240,13 +240,14 @@ fun ZipScreenTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Compact top bar: a 48dp back arrow icon button; [actions] sit on the right. */
+/** Compact page header with one back button, optional title and trailing actions. */
 @Composable
 fun ZipTopBar(
     onBack: () -> Unit,
     backDescription: String,
     modifier: Modifier = Modifier,
     backModifier: Modifier = Modifier,
+    title: String? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     Row(
@@ -256,7 +257,8 @@ fun ZipTopBar(
         IconButton(onClick = onBack, modifier = backModifier) {
             ZipIcon(R.drawable.zi_back, contentDescription = backDescription, tint = ZipHapColors.TextPrimary, size = 22.dp)
         }
-        Spacer(Modifier.weight(1f))
+        if (title == null) Spacer(Modifier.weight(1f))
+        else ZipScreenTitle(title, Modifier.weight(1f).padding(horizontal = ZipHapTokens.Space2))
         actions()
     }
 }
@@ -392,7 +394,7 @@ fun ZipScreen(
 }
 
 /**
- * A group: optional [title] (13/700 grey) above one white card (radius 20, soft card shadow, no border).
+ * A section title and its panel use the same spacing and shape as the other page groups.
  * Rows inside bring their own 16dp padding; separate them with [ZipInsetDivider] only. For free text or forms pass
  * `contentPadding = PaddingValues(16.dp)`.
  */
@@ -404,17 +406,11 @@ fun ZipSection(
     rowGap: Dp = if (contentPadding == ZipSectionRowPadding) ZipRowStyle.RowGap else 0.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val shape = RoundedCornerShape(ZipHapTokens.RadiusCard)
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         title?.let { ZipSectionTitle(it, Modifier.padding(horizontal = 4.dp)) }
-        Column(
-            Modifier.fillMaxWidth()
-                .clip(shape)
-                .background(ZipHapColors.SurfaceSunken)
-                .padding(contentPadding),
-            verticalArrangement = Arrangement.spacedBy(rowGap),
-            content = content,
-        )
+        ZipCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.fillMaxWidth().padding(contentPadding), verticalArrangement = Arrangement.spacedBy(rowGap), content = content)
+        }
     }
 }
 

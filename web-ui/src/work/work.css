@@ -61,7 +61,7 @@
 /* Steps: a quiet dotted timeline; the latest step is ink. */
 .work-steps, .work-evidence { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .work-steps li { position: relative; padding: 2px 0 2px 22px; color: var(--color-text); font-size: var(--fs-body); overflow-wrap: anywhere; }
-.work-steps li::before { content: ""; position: absolute; left: 4px; top: .75em; width: 8px; height: 8px; border-radius: 50%; background: #d9dde7; }
+.work-steps li::before { content: ""; position: absolute; left: 4px; top: .75em; width: 8px; height: 8px; border-radius: 50%; background: var(--color-line); }
 .work-steps li:last-child::before { background: var(--color-ink); box-shadow: 0 0 0 4px var(--color-soft-strong); }
 .work-evidence li { padding: var(--space-3) var(--space-4); border-radius: var(--radius-control); background: var(--color-surface-sunken); }
 .work-evidence .evidence-label { font-size: var(--fs-small); font-weight: var(--fw-bold); overflow-wrap: anywhere; }
@@ -88,7 +88,8 @@
 }
 .work-history-row:hover { background: rgba(23, 27, 51, .03); }
 .work-history-row .work-icon { background: var(--color-surface); }
-.work-history-row:focus-visible, .work-history-back:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+.work-history-row:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: -2px; }
+.work-history-back:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
 .work-list-state { color: var(--color-text-sub); font-size: var(--fs-small); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .work-history-back {
   display: inline-flex; align-items: center; gap: 4px;
@@ -143,7 +144,7 @@
 .live-work-face { padding-top: 8px; }
 .live-work-body {
   min-width: 0; overflow-wrap: anywhere; background: var(--color-surface-sunken);
-  padding: 3px var(--space-3) var(--space-2); border-radius: 14px;
+  padding: 3px var(--space-3) var(--space-2); border-radius: var(--radius-control); box-shadow: var(--shadow-card);
 }
 .live-work-summary { display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--space-2); min-height: 40px; font-size: .8125rem; }
 .live-work-summary .report-state { font-weight: var(--fw-bold); color: var(--tone-fg, var(--color-text)); }

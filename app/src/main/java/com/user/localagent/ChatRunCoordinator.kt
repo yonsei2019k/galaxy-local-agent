@@ -1356,7 +1356,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val now=System.currentTimeMillis()
         val record=restored?:run {
             val attempt=checkNotNull(request.goalSegment).transientRetries+1
-            val condition=WaitCondition.AtTime(now+goalTransientRetryDelayMs(attempt),false)
+            val condition=WaitCondition.AtTime(now+goalTransientRetryDelayMs(attempt,parent.errorCode),false)
             val created=newWaitRecord(request,goal,condition,previous,now=now,transientDigest=goalRetryParentDigest(parent))
             check(previous==null || previous.resumedOnceFor==previous.id || previous.parentRunId in goal.linkedRunIds)
             check(app.goalWaits.register(created,previous))
@@ -1368,6 +1368,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val due=checkNotNull(GoalWaitPolicy.dueAt(record))
         val time=java.time.Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
         val notice=when(parent.errorCode) {
+            SETTLED_PROVIDER_RATE_LIMIT->"AI 서비스 요청 제한 · ${time}에 다시 시도"
             GOAL_BROWSER_READ_RETRY->"페이지 읽기가 느림 · ${time}에 다시 보기"
             WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_busy","planning_pc_unavailable",CloudStartupFailure.REGISTER_OFFLINE->"PC 연결 기다리는 중 · ${time}에 다시 보기"
             else->"남은 단계 저장 · ${time}에 다시 해 보기"
@@ -2978,13 +2979,19 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val authentication=CloudAgentFinals.interruptedBrowserAuthentication(
             observedOutcomes.lastOrNull { it.call.id==stop.pendingCallId && it.call.name==stop.pendingTool })
         val unknownEffect=stop.pending==com.user.localagent.externalagent.AgentPhoneCallState.UNKNOWN_EFFECT
-        val message=authentication ?: startupStage?.label?.takeIf { observedOutcomes.isEmpty()&&!unknownEffect&&code?.startsWith("ROOM_CODEX_")!=true }
+        val rateLimited=why==WorkFailureReport.PROVIDER_RATE_LIMITED
+        val message=authentication ?: startupStage?.label?.takeIf { observedOutcomes.isEmpty()&&!unknownEffect&&!rateLimited&&code?.startsWith("ROOM_CODEX_")!=true }
             ?:WorkFailureReport.describe(why,observedOutcomes,unknownEffect)
         val checkpoint=app.repository.chat.run(request.runId)
         val recoverable=checkpoint!=null&&authentication==null&&
-            (why in retryableCloudProviderStops||code==null&&lastProviderState in setOf("FAILED","COMPLETED"))&&
+            (rateLimited||why in retryableCloudProviderStops||code==null&&lastProviderState in setOf("FAILED","COMPLETED"))&&
             cloudProviderCheckpointSettled(checkpoint,request,stop.pending)
-        publishActionFinal(request,requestAuthorizedTools,message,true,if(recoverable)"partial_recoverable_provider" else why)
+        val reason=when {
+            !recoverable -> why
+            rateLimited -> SETTLED_PROVIDER_RATE_LIMIT
+            else -> "partial_recoverable_provider"
+        }
+        publishActionFinal(request,requestAuthorizedTools,message,true,reason)
     }
 
     private fun cloudProviderCheckpointSettled(checkpoint:ChatRunRecord,request:QueuedChatRequest,

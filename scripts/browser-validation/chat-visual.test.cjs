@@ -282,3 +282,44 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
     });
   }
 }
+
+test('compact header keeps its room title centered between 48px actions', { skip: customDist }, async t => {
+  const page = await browser.newPage({ viewport: { width: 320, height: 568 }, reducedMotion });
+  try {
+    await page.addInitScript(() => { window.ziphapNative = { postMessage() {} }; });
+    await page.goto(base);
+    for (const [fixture, title] of [
+      [fixtures.taskCompleted, '주말에 가족들과 가는 여행 일정과 장보기 모임'],
+      [fixtures.taskCompleted, '집순이'],
+      [fixtures.empty, '집순이'],
+    ]) {
+      const snapshot = { ...fixture, threads: [{ id: fixture.threadId, selected: true, title }] };
+      await page.waitForFunction(next => {
+        window.dispatchEvent(new CustomEvent('ziphap:snapshot', { detail: next }));
+        return document.querySelector('.topbar--center .topbar-title')?.textContent === next.threads[0].title &&
+          !!document.querySelector('.topbar--center .header-work--round') === !!next.tasks.length;
+      }, snapshot, { polling: 50, timeout: 5000 });
+      const bounds = await page.locator('.topbar--center').evaluate(async header => {
+        await document.fonts.ready;
+        const title = header.querySelector('.topbar-title');
+        const rect = title.getBoundingClientRect();
+        const menu = header.querySelector('.menu-button').getBoundingClientRect();
+        const actions = header.querySelector('.topbar-actions').getBoundingClientRect();
+        const buttons = [...header.querySelectorAll('button')].filter(button => button.offsetWidth > 0);
+        return {
+          before: rect.left - menu.right,
+          after: actions.left - rect.right,
+          center: rect.left + rect.width / 2,
+          pageCenter: innerWidth / 2,
+          clipped: title.scrollWidth > title.clientWidth && getComputedStyle(title).textOverflow === 'ellipsis',
+          minTarget: Math.min(...buttons.map(button => Math.min(button.offsetWidth, button.offsetHeight))),
+        };
+      });
+      t.diagnostic(JSON.stringify(bounds));
+      assert.ok(bounds.before >= 0 && bounds.after >= 0, 'neither set of actions overlaps the title');
+      assert.ok(Math.abs(bounds.center - bounds.pageCenter) <= 1, 'room title stays centered');
+      assert.equal(bounds.clipped, title !== '집순이', 'only the long title needs ellipsis');
+      assert.ok(bounds.minTarget >= 48, 'every visible header button has a 48px target');
+    }
+  } finally { await page.close(); }
+});
