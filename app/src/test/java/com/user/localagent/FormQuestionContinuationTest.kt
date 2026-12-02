@@ -42,6 +42,25 @@ class FormQuestionContinuationTest {
         for(key in listOf("preparedCalls","unresolvedCalls","pcCalls"))
             assertNull(resumableFormId(JsonObject(received+(key to received.getValue("phoneCalls"))),listOf(open,next)))
     }
+    @Test fun expiredBrowserCanBeFollowedByFreshEvidenceOfTheSameDraft(){
+        val open=execution(1,PcBrowserToolCatalog.OPEN,"opened")
+        val read=execution(2,PcBrowserToolCatalog.READ,"read")
+        val expiredResult=read.result.copy(success=false,verification=VerificationState.FAILED,
+            content="""{"error":"BROWSER_WORK_SESSION_GONE"}""",effectNotApplied=true)
+        fun failed(execution:PhoneAgentExecution,result:ToolResult)=PhoneAgentExecution(
+            root,"binding",3,execution.proposal,result.copy(id=execution.proposal.callId))
+        val expired=failed(read,expiredResult)
+        val next=execution(3,PcBrowserToolCatalog.ACTION,PC_FORM_DRAFT_OBSERVED)
+        fun resume(vararg calls:PhoneAgentExecution)=resumableFormId(evidence(*calls),calls.toList())
+        assertEquals("sample",resume(open,expired,next))
+        assertEquals("sample",resume(expired,next,open))
+        assertNull(resume(open,expired))
+        assertNull(resume(open,expired,execution(3,PcBrowserToolCatalog.READ,"read",url.replace("/sample/","/other/"))))
+        assertNull(resume(open,failed(read,expiredResult.copy(effectNotApplied=false)),next))
+        val click=execution(2,PcBrowserToolCatalog.ACTION,"clicked")
+        assertEquals("sample",resume(open,failed(click,expiredResult),next))
+        assertNull(resume(open,failed(click,expiredResult.copy(content="""{"error":"ACTION_OUTCOME_UNKNOWN"}""")),next))
+    }
     @Test fun nextReadbackIsBoundToRespondentOriginTargetAndNewSnapshot(){
         val call=ToolCall("fixture",PcBrowserToolCatalog.ACTION,args)
         assertTrue(pcFormDraftObserved(call,page()))

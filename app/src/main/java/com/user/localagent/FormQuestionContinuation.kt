@@ -35,14 +35,24 @@ internal fun resumableFormId(evidence:JsonObject,actual:Collection<PhoneAgentExe
     if(rows.size!=actual.size)return null
     val receipts=rows.map {it as? JsonObject?:return null}.associateBy {(it["callId"] as? JsonPrimitive)?.content}
     var form:String?=null
-    for(exec in actual) {
+    var currentDraftObserved=false
+    for(exec in actual.sortedBy {it.proposal.sequence}) {
         val p=exec.proposal
         val row=receipts[p.callId]?:return null
         val result=exec.result
         if(evidence["parentRunId"]!=JsonPrimitive(exec.parentRunId) || evidence["projectBinding"]!=JsonPrimitive(exec.projectBinding) ||
             evidence["authorityRevision"]!=JsonPrimitive(exec.authorityRevision) || row["state"]!=JsonPrimitive("COMPLETED")||row["tool"]!=JsonPrimitive(p.tool)||
-            row["sequence"]!=JsonPrimitive(p.sequence)||exec.withheldFromCloud||result.id!=p.callId||
-            !result.success||result.verification!=VerificationState.VERIFIED||result.effectNotApplied)return null
+            row["sequence"]!=JsonPrimitive(p.sequence)||exec.withheldFromCloud||result.id!=p.callId)return null
+        // The worker rejects an expired work session before reaching the browser.
+        // Require another verified draft and retain the identity of any earlier draft.
+        if(p.tool in setOf(PcBrowserToolCatalog.READ,PcBrowserToolCatalog.ACTION)&&!result.success&&result.effectNotApplied&&
+            result.verification==VerificationState.FAILED&&runCatching {
+                Json.parseToJsonElement(result.content).jsonObject["error"]==JsonPrimitive("BROWSER_WORK_SESSION_GONE")
+            }.getOrDefault(false)){
+            currentDraftObserved=false
+            continue
+        }
+        if(!result.success||result.verification!=VerificationState.VERIFIED||result.effectNotApplied)return null
         // A mail or document lookup can lead to this form without changing the browser or the service.
         if(p.tool in SkillToolCatalog.names || ConnectionCatalog.tools[p.tool]?.writes==false)continue
         if(p.tool!=PcBrowserToolCatalog.READ&&p.tool!=PcBrowserToolCatalog.OPEN&&
@@ -54,6 +64,7 @@ internal fun resumableFormId(evidence:JsonObject,actual:Collection<PhoneAgentExe
             page["externalHandoffBlocked"]==JsonPrimitive(true)||page["blocked"]==JsonPrimitive(true)||page.containsKey("error")||
             (page["snapshotId"] as? JsonPrimitive)?.contentOrNull.isNullOrBlank()||form!=null&&id!=form)return null
         form=id
+        currentDraftObserved=true
     }
-    return form
+    return form.takeIf { currentDraftObserved }
 }
