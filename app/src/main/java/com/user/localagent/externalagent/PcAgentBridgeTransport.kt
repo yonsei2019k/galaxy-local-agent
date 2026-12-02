@@ -23,12 +23,14 @@ internal class PcAgentBridgeRejected(val code:String):PcUnavailable("PC가 요�
 /** Injection seam for source-only tests; it conveys raw JSON so duplicate keys stay detectable. */
 interface AgentBridgeTransport {
     suspend fun exchange(path:String,method:String,body:JsonObject?=null,phoneCapability:String?=null):String
+    suspend fun permitsReadRetry(sessionStatus:Boolean):Boolean=true
     fun cancelNetwork()
 }
 
 /** The existing pin, pairing token, no-redirect policy and fixed parent compute-owner are reused. */
 class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
     private val beforeLaunchUpload:()->Unit={},private val maxToolCalls:Int=ExternalAgentContract.LEGACY_TOOL_CALLS,
+    private val readRetryAllowed:suspend (sessionStatus:Boolean)->Boolean={true},
 ):AgentBridgeTransport {
     companion object {
         const val PHONE_CAPABILITY_HEADER="X-ZipHap-Phone-Capability"
@@ -48,14 +50,13 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
         }
 
         internal fun acceptsPath(path:String)=path.matches(Regex("/v1/agent/sessions(?:/[a-f0-9-]{36}(?:/(?:claim|result|cancel|close|plan-ack|launch|provider|provider-cancel|evidence|context-capabilities|persona-capabilities|room-session-capabilities))?)?"))
-        internal fun timeoutStage(path:String,method:String):String {
-            val operation=when {
-                path=="/v1/agent/sessions" -> "REGISTER"
-                path.substringAfterLast('/').length==36 -> "SESSION_STATUS"
-                else -> path.substringAfterLast('/').replace('-','_').uppercase(java.util.Locale.ROOT)
-            }
-            return "PC_BRIDGE_TIMEOUT_${method}_$operation"
+        private fun operation(path:String):String=when {
+            path=="/v1/agent/sessions" -> "REGISTER"
+            path.substringAfterLast('/').length==36 -> "SESSION_STATUS"
+            else -> path.substringAfterLast('/').replace('-','_').uppercase(java.util.Locale.ROOT)
         }
+        internal fun timeoutStage(path:String,method:String)="PC_BRIDGE_TIMEOUT_${method}_${operation(path)}"
+        internal fun disconnectStage(path:String)="PC_BRIDGE_DISCONNECT_GET_${operation(path)}"
     }
     private val settings=PcComputeSettings.get(context.applicationContext)
     private val transport=PcTransport(context.applicationContext)
@@ -122,5 +123,6 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
             throw PcAgentBridgeTimeout(timeoutStage(path,method),error)
         }finally { connection.disconnect() }
     }
+    override suspend fun permitsReadRetry(sessionStatus:Boolean)=readRetryAllowed(sessionStatus)
     override fun cancelNetwork(){ transport.cancel() }
 }

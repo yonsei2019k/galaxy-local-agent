@@ -979,6 +979,7 @@ class AgentBridge:
                         s.phone_seen, s.confirmed = now, True
                     elif role == "agent":
                         self._active(s)
+                        return 200, self._snapshot(s) | {"maxToolCalls": s.max_calls}
                     return 200, self._snapshot(s)
                 if method == "GET" and call_id:
                     _require(role == "agent", "CAPABILITY_ROLE", 403)
@@ -989,7 +990,7 @@ class AgentBridge:
                 _require(method == "POST" and operation is not None, "METHOD", 405)
                 if operation == "plan":
                     _require(role == "agent", "CAPABILITY_ROLE", 403)
-                    return 200, self._propose_plan(s, request)
+                    return 200, self._propose_plan(s, request) | {"maxToolCalls": s.max_calls}
                 if operation == "call":
                     _require(role == "agent", "CAPABILITY_ROLE", 403)
                     self._active(s)

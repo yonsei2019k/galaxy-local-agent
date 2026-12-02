@@ -99,7 +99,8 @@ internal class SettingsAssistantRunner(context: Context, private val app: AppCon
         )
         fun live(): Boolean = app.runs.preferredModelId.value==preferred && external.capture() == grant && pc.captureTextAuthority().revision == pcRevision &&
             !app.runs.busy.value && !app.imageStudio.state.value.running
-        val client = PcExternalAgentClient(capture, PcAgentBridgeTransport(context, id, beforeLaunchUpload = { check(live()) }))
+        val client = PcExternalAgentClient(capture, PcAgentBridgeTransport(context, id,
+            beforeLaunchUpload = { check(live()) }, readRetryAllowed = { live() }))
         var proposal: SettingsProposal? = null
         var duplicate = false
         var started = false

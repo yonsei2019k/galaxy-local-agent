@@ -27,10 +27,13 @@ MAX_MESSAGE_BYTES = 128 * 1024
 MAX_ARGUMENT_BYTES = 64 * 1024
 MAX_SCHEMA_BYTES = 48 * 1024
 MAX_PHONE_TOOLS = 128
+LEGACY_CALL_LIMIT = 18
+MAX_CALL_LIMIT = 128
 WORKSPACE_TOOLS = frozenset(("pc_inspect_workspace", "pc_read_file"))
 MAX_DEPTH = 24
 MAX_WAIT_SECONDS = 120
 POLL_SECONDS = 0.25
+RECEIPT_POLL_RETRIES = 2
 MAX_REJECTED_CALLS = 6
 # Pre-submission rejections caused by the model's own call content.
 COUNTED_REJECTIONS = frozenset({"UNKNOWN_TOOL", "INVALID_ARGUMENTS", "TOOL_OUTSIDE_ACCEPTED_PLAN",
@@ -62,6 +65,10 @@ class BridgeError(Exception):
 
     def public_text(self):
         return self.code if not self.detail else self.code + ": " + self.detail
+
+
+class ReceiptPollInterrupted(BridgeError):
+    """An already submitted call's read-only status GET lost its connection."""
 
 
 def parse_json(raw):
@@ -156,7 +163,7 @@ class WorkerTransport:
     """Fixed loopback TLS origin and DPAPI config, matching local_llm_mcp's loader.
 
     Config and certificates are operator/deployment inputs, never tool arguments.
-    There is no retry after an ambiguous HTTP failure, including a POST timeout.
+    POST failures stay ambiguous. The gateway may reread a known call's receipt.
     """
 
     def __init__(self, binding, home=None):
@@ -216,7 +223,10 @@ class WorkerTransport:
             code = {401: "UNAUTHORIZED", 403: "SCOPE_REJECTED", 404: "SESSION_UNAVAILABLE",
                     409: "CONFLICT", 410: "SESSION_EXPIRED", 423: "BUSY"}.get(error.code, "HTTP_ERROR")
             raise BridgeError(code) from None
-        except (urllib.error.URLError, OSError, TimeoutError):
+        except OSError as error:
+            reason = error.reason if isinstance(error, urllib.error.URLError) else error
+            if is_poll and isinstance(reason, (ConnectionError, TimeoutError)):
+                raise ReceiptPollInterrupted("TRANSPORT_UNAVAILABLE") from None
             raise BridgeError("TRANSPORT_UNAVAILABLE") from None
         except (ValueError, UnicodeError):
             raise BridgeError("INVALID_RESPONSE") from None
@@ -435,6 +445,8 @@ class Gateway:
         self.catalog_digest = None
         self.expires_at = None
         self.last_revision = binding.revision
+        self.call_limit = None
+        self.last_sequence = 0
         self.uncertain_call = None
         self.requires_plan = None
         self.plan = None
@@ -455,10 +467,17 @@ class Gateway:
                 or snapshot["revision"] < self.last_revision
                 or snapshot.get("state") != "ACTIVE"
                 or snapshot.get("allowExternalAgent") is not True
-                or snapshot.get("restartPolicy") != "RAM_ONLY_RESTART_REVOKES"
-                or type(snapshot.get("lastSequence")) is not int
-                or not 0 <= snapshot["lastSequence"] <= 18):
+                or snapshot.get("restartPolicy") != "RAM_ONLY_RESTART_REVOKES"):
             raise BridgeError("SESSION_SCOPE_REJECTED")
+        # Older workers did not advertise a budget. Only a planned, bound session can extend it.
+        limit = snapshot.get("maxToolCalls", LEGACY_CALL_LIMIT)
+        maximum = MAX_CALL_LIMIT if snapshot.get("requiresPlan") is True else LEGACY_CALL_LIMIT
+        sequence = snapshot.get("lastSequence")
+        if (type(limit) is not int or not 1 <= limit <= maximum
+                or type(sequence) is not int or not self.last_sequence <= sequence <= limit):
+            raise BridgeError("SESSION_SCOPE_REJECTED")
+        if self.call_limit is not None and limit != self.call_limit:
+            raise BridgeError("SESSION_CHANGED")
         expires = snapshot.get("expiresAtEpochMs")
         if type(expires) is not int or expires <= self.wall_clock() * 1000:
             raise BridgeError("SESSION_EXPIRED")
@@ -498,6 +517,7 @@ class Gateway:
         plan = self._validate_plan(snapshot.get("plan"), catalog) if requires_plan else None
         self.expires_at = expires
         self.last_revision = snapshot["revision"]
+        self.call_limit, self.last_sequence = limit, sequence
         self.requires_plan, self.plan = requires_plan, plan
         return catalog, digest
 
@@ -575,6 +595,10 @@ class Gateway:
                 if name not in self.plan["requiredTools"]:
                     checking_proposal = True
                     raise BridgeError("TOOL_OUTSIDE_ACCEPTED_PLAN")
+            # tools/list can observe this call while its receipt is on the wire.
+            sequence_before_submission = self.last_sequence
+            if sequence_before_submission >= self.call_limit:
+                raise BridgeError("CALL_BUDGET", "Summarize the verified results and the work still outstanding.")
             call_id = canonical_uuid(self.new_id())
             deadline = self.monotonic() + MAX_WAIT_SECONDS
             submitted = True  # An HTTP error after this point may conceal an accepted effect.
@@ -593,24 +617,20 @@ class Gateway:
                         "or choose a different permitted target."}], "isError": True}
             sequence = None
             while True:
-                if cancel.is_set():
-                    raise BridgeError("WAIT_CANCELLED_EFFECT_UNKNOWN")
-                if self.wall_clock() * 1000 >= self.expires_at:
-                    raise BridgeError("SESSION_EXPIRED_EFFECT_UNKNOWN")
-                if self.monotonic() >= deadline:
-                    raise BridgeError("WAIT_TIMEOUT_EFFECT_UNKNOWN")
-                outcome, sequence = self._call_response(response, call_id, sequence, name)
+                self._receipt_time_left(cancel, deadline)
+                outcome, sequence = self._call_response(response, call_id, sequence, name, sequence_before_submission)
                 if outcome is not None:
                     return outcome
-                self.wait(cancel, min(POLL_SECONDS, max(0, deadline - self.monotonic())))
-                if cancel.is_set():
-                    raise BridgeError("WAIT_CANCELLED_EFFECT_UNKNOWN")
-                if self.wall_clock() * 1000 >= self.expires_at:
-                    raise BridgeError("SESSION_EXPIRED_EFFECT_UNKNOWN")
-                if self.monotonic() >= deadline:
-                    raise BridgeError("WAIT_TIMEOUT_EFFECT_UNKNOWN")
-                response = self.transport.request("GET", self.base + "/calls/" + call_id,
-                                                  timeout=min(5, max(0.01, deadline - self.monotonic())))
+                for attempt in range(RECEIPT_POLL_RETRIES + 1):
+                    delay = min(POLL_SECONDS * 2 ** attempt, self._receipt_time_left(cancel, deadline))
+                    self.wait(cancel, delay)
+                    timeout = min(5, self._receipt_time_left(cancel, deadline))
+                    try:
+                        response = self.transport.request("GET", self.base + "/calls/" + call_id, timeout=timeout)
+                        break
+                    except ReceiptPollInterrupted:
+                        if attempt == RECEIPT_POLL_RETRIES:
+                            raise
         except Exception as error:
             if submitted:
                 self.uncertain_call = call_id
@@ -621,6 +641,17 @@ class Gateway:
             raise BridgeError("BRIDGE_FAILURE") from None
         finally:
             self._call_lock.release()
+
+    def _receipt_time_left(self, cancel, deadline):
+        if cancel.is_set():
+            raise BridgeError("WAIT_CANCELLED_EFFECT_UNKNOWN")
+        grant_remaining = self.expires_at / 1000 - self.wall_clock()
+        if grant_remaining <= 0:
+            raise BridgeError("SESSION_EXPIRED_EFFECT_UNKNOWN")
+        remaining = deadline - self.monotonic()
+        if remaining <= 0:
+            raise BridgeError("WAIT_TIMEOUT_EFFECT_UNKNOWN")
+        return min(grant_remaining, remaining)
 
     def _check_plan_proposal(self, arguments):
         if self.proposed_plan is not None and json_bytes(arguments) != json_bytes(self.proposed_plan):
@@ -666,10 +697,11 @@ class Gateway:
                 raise BridgeError("PLAN_WAIT_TIMEOUT")
             self._snapshot()
 
-    def _call_response(self, response, call_id, sequence, tool):
+    def _call_response(self, response, call_id, sequence, tool, sequence_before_submission):
         if (not isinstance(response, dict) or set(response) - {"callId", "sequence", "state", "result", "resultSource"}
                 or response.get("callId") != call_id
-                or type(response.get("sequence")) is not int or not 1 <= response["sequence"] <= 18
+                or type(response.get("sequence")) is not int
+                or not sequence_before_submission < response["sequence"] <= self.call_limit
                 or (sequence is not None and response["sequence"] != sequence)):
             raise BridgeError("INVALID_CALL_RECEIPT")
         sequence = response["sequence"]

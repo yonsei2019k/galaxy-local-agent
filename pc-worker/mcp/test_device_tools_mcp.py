@@ -3,10 +3,11 @@
 import copy
 import io
 import json
+import ssl
 import threading
 import unittest
 import urllib.error
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import device_tools_mcp as mcp
 
@@ -242,6 +243,78 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(3, len(polls))
         self.assertTrue(all(call[1] == BASE + "/calls/" + CALL for call in polls))
 
+    def receipt_transport_error(self, error):
+        transport = mcp.WorkerTransport(binding())
+        transport._config = {"port": 12345, "token": "synthetic-token"}
+        transport._opener = Mock()
+        transport._opener.open.side_effect = error
+        with self.assertRaises(mcp.BridgeError) as failure:
+            transport.request("GET", BASE + "/calls/" + CALL)
+        return failure.exception
+
+    def test_interrupted_receipt_get_finishes_claimed_write_and_allows_next_read(self):
+        transport, clock = FakeTransport(), Clock()
+        transport.status["tools"].append({**catalog()[0], "name": "save_note"})
+        ids = iter([CALL, OTHER])
+        gateway = mcp.Gateway(binding(), transport, clock.now, clock.now, clock.wait, lambda: next(ids))
+        gateway.list_tools()
+        transport.responses = [receipt("CLAIMED"),
+                               self.receipt_transport_error(urllib.error.URLError(ConnectionResetError())),
+                               self.receipt_transport_error(TimeoutError()), receipt()]
+        result = gateway.call_tool("save_note", {"id": "x"})
+        self.assertTrue(json.loads(result["content"][0]["text"])["effectVerified"])
+        self.assertIsNone(gateway.uncertain_call)
+        self.assertEqual([("GET", BASE + "/calls/" + CALL, None)] * 3,
+                         [item for item in transport.calls if "/calls/" in item[1]])
+        transport.responses = [{**receipt(), "callId": OTHER, "sequence": 2}]
+        self.assertFalse(gateway.call_tool("read_note", {"id": "x"})["isError"])
+        self.assertEqual(["save_note", "read_note"], [item[2]["tool"] for item in transport.submissions()])
+
+    def test_persistent_receipt_outage_stops_with_original_call_unresolved(self):
+        gateway, transport, _ = fixture()
+        transport.responses = [receipt("QUEUED"), self.receipt_transport_error(ConnectionRefusedError())]
+        self.assert_code("TRANSPORT_UNAVAILABLE", gateway.call_tool, "read_note", {"id": "x"})
+        self.assert_code("PREVIOUS_EFFECT_UNRESOLVED", gateway.call_tool, "read_note", {"id": "y"})
+        self.assertEqual([("GET", BASE + "/calls/" + CALL, None)] * 3,
+                         [item for item in transport.calls if "/calls/" in item[1]])
+        self.assertEqual(1, len(transport.submissions()))
+
+    def test_interrupted_receipt_still_checks_cancel_expiry_and_deadline_before_retry(self):
+        for boundary, code in (("cancel", "WAIT_CANCELLED_EFFECT_UNKNOWN"),
+                               ("grant", "SESSION_EXPIRED_EFFECT_UNKNOWN"),
+                               ("deadline", "WAIT_TIMEOUT_EFFECT_UNKNOWN")):
+            with self.subTest(boundary=boundary):
+                gateway, transport, clock = fixture()
+                stop = threading.Event()
+                transport.responses = [receipt("CLAIMED"), self.receipt_transport_error(TimeoutError()), receipt()]
+                def wait(event, seconds):
+                    clock.wait(event, seconds)
+                    if any("/calls/" in item[1] for item in transport.calls):
+                        if boundary == "cancel":
+                            event.set()
+                        else:
+                            clock.seconds += 1001 if boundary == "grant" else 120
+                gateway.wait = wait
+                self.assert_code(code, gateway.call_tool, "read_note", {"id": "x"}, stop)
+                self.assertEqual(CALL, gateway.uncertain_call)
+                self.assertEqual(1, len([item for item in transport.calls if "/calls/" in item[1]]))
+                self.assertEqual(1, len(transport.submissions()))
+
+    def test_receipt_errors_and_mismatches_do_not_grant_another_poll(self):
+        for error, code in (
+                (self.receipt_transport_error(urllib.error.URLError(ssl.SSLCertVerificationError())),
+                 "TRANSPORT_UNAVAILABLE"),
+                (mcp.BridgeError("SCOPE_REJECTED"), "SCOPE_REJECTED"),
+                ({**receipt(), "sequence": 2}, "INVALID_CALL_RECEIPT"),
+                (receipt("UNKNOWN_EFFECT"), "EFFECT_UNRESOLVED")):
+            with self.subTest(code=code):
+                gateway, transport, _ = fixture()
+                transport.responses = [receipt("CLAIMED"), self.receipt_transport_error(TimeoutError()), error, receipt()]
+                self.assert_code(code, gateway.call_tool, "read_note", {"id": "x"})
+                self.assertEqual(CALL, gateway.uncertain_call)
+                self.assertEqual(2, len([item for item in transport.calls if "/calls/" in item[1]]))
+                self.assertEqual(1, len(transport.submissions()))
+
     def test_prepared_is_not_verified_completion(self):
         gateway, transport, _ = fixture()
         transport.responses = [receipt(verification="PREPARED")]
@@ -456,6 +529,73 @@ def plan_fixture():
 class PlanTests(unittest.TestCase):
     # Reuse the error assertion without inheriting/rerunning the baseline cases.
     assert_code = GatewayTests.assert_code
+
+    def test_agent_budget_is_bounded_and_immutable_including_legacy_sessions(self):
+        for limit, planned in ((0, True), (True, True), ("20", True), (129, True), (19, False)):
+            with self.subTest(limit=limit, planned=planned):
+                transport = PlanTransport() if planned else FakeTransport()
+                transport.status["maxToolCalls"] = limit
+                gateway = mcp.Gateway(binding(), transport, wall_clock=Clock().now)
+                self.assert_code("SESSION_SCOPE_REJECTED", gateway.list_tools)
+        for initial, changed in ((20, 21), (128, None), (None, 20)):
+            with self.subTest(initial=initial, changed=changed):
+                transport, clock = PlanTransport(), Clock()
+                if initial is not None:
+                    transport.status["maxToolCalls"] = initial
+                gateway = mcp.Gateway(binding(), transport, clock.now, clock.now, clock.wait)
+                gateway.list_tools()
+                if changed is None:
+                    del transport.status["maxToolCalls"]
+                else:
+                    transport.status["maxToolCalls"] = changed
+                self.assert_code("SESSION_CHANGED", gateway.call_tool, "plan_task", plan_arguments())
+                self.assertEqual([], transport.plans())
+
+    def test_receipt_must_fit_the_registered_limit(self):
+        for limit, sequence, allowed in ((None, 19, False), (20, 21, False), (128, 128, True), (128, 129, False)):
+            with self.subTest(limit=limit, sequence=sequence):
+                transport, clock = PlanTransport(), Clock()
+                if limit is not None:
+                    transport.status["maxToolCalls"] = limit
+                transport.status["plan"] = plan_metadata()
+                transport.status["lastSequence"] = min(sequence - 1, (limit or 18) - 1)
+                transport.responses = [receipt() | {"sequence": sequence}]
+                gateway = mcp.Gateway(binding(), transport, clock.now, clock.now, clock.wait, lambda: CALL)
+                gateway.list_tools()
+                if allowed:
+                    result = gateway.call_tool("read_note", {"id": "qa"})
+                    self.assertEqual(128, json.loads(result["content"][0]["text"])["sequence"])
+                else:
+                    self.assert_code("INVALID_CALL_RECEIPT", gateway.call_tool, "read_note", {"id": "qa"})
+                    self.assertEqual(CALL, gateway.uncertain_call)
+
+    def test_new_call_cannot_reuse_an_older_sequence_from_this_session(self):
+        for sequence in (18, 19, 20):
+            with self.subTest(sequence=sequence):
+                transport, clock = PlanTransport(), Clock()
+                transport.status.update(plan=plan_metadata(), maxToolCalls=20, lastSequence=19)
+                transport.responses = [receipt() | {"sequence": sequence}]
+                gateway = mcp.Gateway(binding(), transport, clock.now, clock.now, clock.wait, lambda: CALL)
+                gateway.list_tools()
+                if sequence == 20:
+                    self.assertFalse(gateway.call_tool("read_note", {"id": "qa"})["isError"])
+                else:
+                    self.assert_code("INVALID_CALL_RECEIPT", gateway.call_tool, "read_note", {"id": "qa"})
+                    self.assertEqual(CALL, gateway.uncertain_call)
+
+    def test_listing_after_admission_keeps_the_original_receipt_valid(self):
+        transport, clock = PlanTransport(), Clock()
+        transport.status.update(plan=plan_metadata(), maxToolCalls=20, lastSequence=19)
+        transport.responses = [receipt("QUEUED") | {"sequence": 20}, receipt() | {"sequence": 20}]
+        gateway = mcp.Gateway(binding(), transport, clock.now, clock.now, clock.wait, lambda: CALL)
+        gateway.list_tools()
+        def refresh_after_submission():
+            transport.status.update(lastSequence=20, revision=2)
+            gateway.list_tools()
+        transport.on_post = refresh_after_submission
+        result = gateway.call_tool("read_note", {"id": "qa"})
+        self.assertFalse(result["isError"])
+        self.assertEqual(1, len(transport.domain_calls()))
 
     def test_legacy_omitted_and_explicit_false_have_no_virtual_tool(self):
         for explicit in (False, True):

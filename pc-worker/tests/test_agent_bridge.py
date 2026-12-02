@@ -11,10 +11,13 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deployed"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp"))
+import device_tools_mcp as mcp
 from agent_bridge import (AgentBridge, BridgeError, MAX_CALLS, MAX_EXTENDED_CALLS, PHONE_LEASE_MS, RESTART_POLICY,
                           WorkspaceExecutor, _recovery_calculation_key, canonical, parse_wire, result_digest)
 
@@ -1003,6 +1006,48 @@ class AgentBridgePlanTests(unittest.TestCase):
                          [call["sequence"] for call in evidence["phoneCalls"]])
         self.assertTrue(self.broker.read_recovery_context(
             self.owner, self.sid, self.phone, before_plan=True)["readBudgetExhausted"])
+
+    def test_mcp_completes_the_negotiated_budget_after_a_lost_receipt(self):
+        self.owner = uid()
+        self.grant["parentRunId"] = self.owner
+        self._register(20)
+        submissions = []
+        lost_receipts = []
+
+        def exchange(method, path, body=None, timeout=5):
+            suffix = path.removeprefix(self.url)
+            status, value = self.agent_request(method, suffix, body)
+            self.assertIn(status, (200, 202))
+            if method == "POST" and suffix == "/plan":
+                approval = {"planDigest": value["plan"]["planDigest"], "accepted": True}
+                self.assertEqual(200, self.phone_request("POST", "/plan-ack", approval)[0])
+            if method == "POST" and suffix == "/call":
+                submissions.append(body)
+                _, ack = self.claim(body)
+                self.assertEqual(200, self.post_result(body, ack)[1][0])
+            if suffix.startswith("/calls/") and value["sequence"] == 19 and not lost_receipts:
+                lost_receipts.append(value["callId"])
+                raise mcp.ReceiptPollInterrupted("TRANSPORT_UNAVAILABLE")
+            return value
+
+        gateway = mcp.Gateway(mcp.Binding(self.sid, self.owner, self.agent), SimpleNamespace(request=exchange),
+                              wall_clock=lambda: self.clock.epoch() / 1000, wait=lambda event, seconds: None)
+        gateway.list_tools()
+        gateway.call_tool("plan_task", self.plan(["get_current_datetime", "save_note"]))
+        for sequence in range(1, 21):
+            tool = "save_note" if sequence == 19 else "get_current_datetime"
+            result = gateway.call_tool(tool, {"content": "fixture"} if sequence == 19 else {})
+            evidence = json.loads(result["content"][0]["text"])
+            self.assertEqual((sequence, True, submissions[-1]["callId"]),
+                             (evidence["sequence"], evidence["effectVerified"], evidence["callId"]))
+        self.assertEqual([submissions[18]["callId"]], lost_receipts)
+        self.assertEqual(1, sum(call["tool"] == "save_note" for call in submissions))
+        self.assertEqual(20, len({call["callId"] for call in submissions}))
+        with self.assertRaisesRegex(mcp.BridgeError, "CALL_BUDGET"):
+            gateway.call_tool("get_current_datetime", {})
+        self.assertEqual(20, len(submissions))
+        self.assertIsNone(gateway.uncertain_call)
+        self.assertNotIn("maxToolCalls", self.phone_request("GET")[1])
 
     def test_extended_budget_cannot_bypass_plan_or_maximum(self):
         owner = uid()

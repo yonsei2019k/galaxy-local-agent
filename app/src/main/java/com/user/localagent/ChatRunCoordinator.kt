@@ -962,6 +962,14 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                                     com.user.localagent.integrations.AppWebAgent.WorkBinding(candidate.runId,candidate.threadId,candidate.branchId))
                             }
                             checkAdmissionStop()
+                            ChatWorkerAdmission.reattachQueuedChat(
+                                candidate, com.user.localagent.voice.RunKeepAlive.snapshot(candidate.runId),
+                                loadRow = { app.repository.chat.run(candidate.runId) },
+                                sourceStillLive = { row -> submissionSourceStillLive(app.repository, row) &&
+                                    app.repository.chat.run(row.id) == row },
+                                track = { com.user.localagent.voice.AgentRunService.track(
+                                    context, candidate.runId, candidate.threadId, candidate.text) },
+                            )
                             if(candidate.continuation!=null && !(candidate.scheduledReadTool!=null &&
                                     app.repository.chat.run(candidate.runId)?.status=="queued"))app.repository.chat.resumeRun(candidate.runId)
                             else app.repository.chat.startRun(candidate.runId,recordGoalAdmission=candidate.goalSegment!=null)
@@ -2622,7 +2630,11 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
         val client=PcExternalAgentClient(capture,PcAgentBridgeTransport(context,request.runId,beforeLaunchUpload={
             runBlocking { check(authority().permits(capture)){"클라우드 전송 권한이나 실행 대상이 변경되었습니다."} }
-        },maxToolCalls=capture.maxToolCalls),onRetry={operation,attempt->FailureLog.record(context,"cloud_bridge_retry",null,"${operation}_ATTEMPT_$attempt")})
+        },maxToolCalls=capture.maxToolCalls,readRetryAllowed={ sessionStatus ->
+            val live=authority()
+            // A status heartbeat keeps an existing claim alive while the owner considers approval.
+            if(sessionStatus)live.sameCapturedAuthority(capture) else live.permits(capture)
+        }),onRetry={operation,attempt->FailureLog.record(context,"cloud_bridge_retry",null,"${operation}_ATTEMPT_$attempt")})
         val controller=ExternalAgentController(capture,client,{authority()},
             execute={call->
                 enforceGoalToolFence(request,call)

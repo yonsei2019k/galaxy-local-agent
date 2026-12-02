@@ -1,7 +1,12 @@
 package com.user.localagent.externalagent
 
 import com.user.localagent.core.ToolResult
+import java.io.IOException
+import java.net.SocketException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.serialization.json.*
 
 /** Actual v1 HTTPS client. Only the authenticated phone role can claim/report; no agent result import. */
@@ -11,6 +16,8 @@ class PcExternalAgentClient(
 ):ExternalAgentClient {
     private var sessionId:String?=null
     private var phoneCapability:String?=null
+    @Volatile private var networkCancelled=false
+    private class ReadRetryDenied(cause:Exception?=null):IllegalStateException("BRIDGE_AUTHORITY_CHANGED",cause)
     private val claims=mutableMapOf<String,Long>()
     private val snapshotFields=setOf("sessionId","revision","state","expiresAtEpochMs","lastSequence",
         "allowExternalAgent","tools","pendingCall","restartPolicy")
@@ -53,15 +60,31 @@ class PcExternalAgentClient(
         return AgentSessionSnapshot(id,revision,state,expiry,sequence.toInt(),pending,captured.requirePlan,plan)
     }
     private fun path(suffix:String="")="/v1/agent/sessions/"+checkNotNull(sessionId)+suffix
+    private suspend fun requireReadRetryAuthority(sessionStatus:Boolean) {
+        val permitted=try {
+            transport.permitsReadRetry(sessionStatus)
+        }catch(cancel:CancellationException){throw cancel}
+        catch(error:Exception){throw ReadRetryDenied(error)}
+        currentCoroutineContext().ensureActive()
+        if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
+        if(!permitted)throw ReadRetryDenied()
+    }
     private suspend fun call(method:String,suffix:String="",body:JsonObject?=null):JsonObject {
         val route=path(suffix)
         val capability=checkNotNull(phoneCapability)
         val response=try {
             transport.exchange(route,method,body,capability)
-        }catch(error:PcAgentBridgeTimeout){
+        }catch(error:IOException){
             if(method!="GET")throw error
-            onRetry(error.stageCode,2)
+            val stage=when {
+                error is PcAgentBridgeTimeout -> error.stageCode
+                error is SocketException && suffix in setOf("","/provider","/evidence") ->
+                    PcAgentBridgeTransport.disconnectStage(route)
+                else -> throw error
+            }
             delay(200)
+            requireReadRetryAuthority(suffix.isEmpty())
+            onRetry(stage,2)
             transport.exchange(route,method,body,capability)
         }
         return ExternalAgentContract.parseObject(response)
@@ -152,7 +175,10 @@ class PcExternalAgentClient(
         require(persona==persona.trim()&&persona.none{it.isISOControl()&&it!='\n'}){"INVALID_OFFICE_PERSONA"}
         // Optional guidance exceeding the hard wire limit is omitted as a whole.
         if(persona.length>6000)return null
-        val support=try{call("GET","/persona-capabilities")}catch(cancel:kotlinx.coroutines.CancellationException){throw cancel}catch(_:Exception){return null}
+        val support=try {call("GET","/persona-capabilities")}
+            catch(cancel:CancellationException){throw cancel}
+            catch(denied:ReadRetryDenied){throw denied}
+            catch(_:Exception){return null}
         val versions=support["officePersonaVersions"]?.let{runCatching{it.jsonArray}.getOrNull()}?:return null
         val max=support["maxOfficePersonaChars"]?.jsonPrimitive?.intOrNull?:return null
         return persona.takeIf{versions.any{it.jsonPrimitive.intOrNull==1}&&persona.length<=max}
@@ -285,5 +311,5 @@ class PcExternalAgentClient(
         phoneCapability=null;claims.clear()
         return closed
     }
-    override fun cancelNetwork(){transport.cancelNetwork()}
+    override fun cancelNetwork(){networkCancelled=true;transport.cancelNetwork()}
 }
