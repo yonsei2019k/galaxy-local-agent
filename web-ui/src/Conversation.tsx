@@ -260,7 +260,8 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
       {assistant ? <div className="assistant-text">
         {hasText && <RichAnswer text={message.text} onPrepareStay={onPrepareStay} photo={onStayPhoto ? { messageId: message.id, request: onStayPhoto } : undefined} />}
         {statusCard && !statusAlreadyShown && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
-        {statusAlreadyShown && statusCard.instruction && <p className="run-status-instruction" dir="auto">{statusCard.instruction}</p>}
+        {statusAlreadyShown && statusCard.instruction && !sameWorkCopy(workCopy(statusCard.instruction), workCopy(statusCard.reason ?? statusCard.label)) &&
+          <p className="run-status-instruction" dir="auto">{workCopy(statusCard.instruction)}</p>}
         {statusAlreadyShown && statusAction && statusCard.actionLabel &&
           <button type="button" className="run-status-action" disabled={!enabled} onClick={statusAction}>{statusCard.actionLabel}</button>}
         {/* The host's structured run report (not model text) as a grey card with a resting 집순이 face. */}
