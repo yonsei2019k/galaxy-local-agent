@@ -7,6 +7,7 @@ import { useCharacter } from '../character/useCharacter'
 import { situationForPhase } from '../character/useCharacterMood'
 import { detailLine, workPresentation } from './workPresentation'
 import { useWorkDuration } from './workHistory'
+import { sameWorkCopy, workCopy } from './workCopy'
 
 export function MeasuredProgress({ progress }: { progress: RunProgress }) {
   const lecture = progress.unit === 'lecture'
@@ -30,7 +31,8 @@ export function MeasuredProgress({ progress }: { progress: RunProgress }) {
 export function WorkCard({ task, onOpen }: { task: Task; onOpen(taskId: string): void }) {
   const [character] = useCharacter()
   const presentation = workPresentation(task)
-  const line = detailLine(task.detail ?? '')
+  const detail = workCopy(task.detail ?? '')
+  const line = sameWorkCopy(detail, presentation.title) ? '' : detailLine(detail)
   const elapsed = useWorkDuration(task)
   const progress = task.progress
   const previous = useRef(task.phase)

@@ -13,7 +13,7 @@ import org.junit.Test
 class LiveWorkReportTest {
     @Test fun browserReportNeverPromotesAnUncertainActionOrCopiesPageText() {
         val missing=ToolResult("call",false,"""{"error":"HTTP_404"}""",VerificationState.FAILED,effectNotApplied=true)
-        assertEquals("페이지 없음 (404)",browserWorkReport(PcBrowserToolCatalog.OPEN,missing))
+        assertEquals("페이지를 찾지 못했어요",browserWorkReport(PcBrowserToolCatalog.OPEN,missing))
         assertNull(browserWorkReport(PcBrowserToolCatalog.ACTION,missing))
         val page=ToolResult("call",true,
             """{"title":"공식 문서","snapshotId":"new","url":"https://docs.python.org/reference?private=alpha","loginRequired":false,"text":"raw private body"}""",
@@ -49,5 +49,16 @@ class LiveWorkReportTest {
         val report = checkNotNull(liveWorkReport(saved + listOf(checked, blocked, retry)))
         val ids = report.getValue("updates").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }
         assertEquals(listOf("file-5", "file-6", "read", "blocked", "retry"), ids)
+    }
+
+    @Test fun duplicatePageObservationsDoNotFillTheReport() {
+        val first = UiRunActivityEvent("search", UiWorkEventKind.TOOL, "공개 웹 검색",
+            evidence = UiWorkEvidence.VERIFIED)
+        val repeated = (1..7).map { index ->
+            first.copy(id = "page-$index", label = if (index == 1) "사이트 열기" else "사이트 조작",
+                reportDetail = "직원 교육 설문 · docs.google.com")
+        }
+        val lines = checkNotNull(liveWorkReport(listOf(first) + repeated)).getValue("updates").jsonArray
+        assertEquals(listOf("search", "page-7"), lines.map { it.jsonObject.getValue("id").jsonPrimitive.content })
     }
 }

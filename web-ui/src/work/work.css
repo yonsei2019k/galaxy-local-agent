@@ -158,6 +158,7 @@
   font-size: .875rem;
 }
 .live-work-update--running { border-color: var(--color-cobalt); }
+.live-work-update--verified { grid-template-columns: minmax(0, 1fr); }
 .live-work-update--failed .live-work-label { color: var(--color-coral-text); }
 .live-work-details {
   min-height: 38px;

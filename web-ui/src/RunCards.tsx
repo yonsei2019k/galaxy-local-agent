@@ -3,6 +3,7 @@ import type { CharacterSituation } from './character/characterData'
 import { Character } from './character/Character'
 import { useCharacter } from './character/useCharacter'
 import { situationForPhase } from './character/useCharacterMood'
+import { reportLines, sameWorkCopy, workCopy } from './work/workCopy'
 
 /**
  * Host facts as concept-style grey cards. Nothing here is a host-written conversation sentence:
@@ -34,15 +35,19 @@ export function RunStatusCard({ status, report, onAction }: {
   onAction?: () => void
 }) {
   const [character] = useCharacter()
-  const recent = report.slice(-8)
-  const earlier = report.slice(0, -8)
+  const reason = workCopy(status.reason ?? '')
+  const instruction = workCopy(status.instruction ?? '')
+  const lines = reportLines(report).filter(line => ![status.label, reason, instruction].some(text => sameWorkCopy(text, line)))
+  const recent = lines.slice(-8)
+  const earlier = lines.slice(0, -8)
   return <section className="execution-report run-status-card" aria-label={status.label} data-phase={status.phase}>
     <span className="execution-report-face" aria-hidden="true">
       <Character choice={character} situation={runStatusSituation(status.phase)} size={40} decorative />
     </span>
     <strong>{status.label}</strong>
-    {status.reason && <p className="run-status-reason" dir="auto">{status.reason}</p>}
-    {status.instruction && <p className="run-status-instruction" dir="auto">{status.instruction}</p>}
+    {reason && !sameWorkCopy(reason, workCopy(status.label)) && <p className="run-status-reason" dir="auto">{reason}</p>}
+    {instruction && !sameWorkCopy(instruction, reason) && !sameWorkCopy(instruction, workCopy(status.label)) &&
+      <p className="run-status-instruction" dir="auto">{instruction}</p>}
     {!!recent.length && <ol>{recent.map((line, index) => <li key={index}>{line}</li>)}</ol>}
     {!!earlier.length && <details>
       <summary>앞서 확인한 단계 {earlier.length}개</summary>

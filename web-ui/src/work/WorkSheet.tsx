@@ -7,10 +7,16 @@ import { situationForPhase } from '../character/useCharacterMood'
 import { Icon } from '../Icon'
 import { StickerText, withStickers } from '../icons/Sticker'
 import type { Task } from '../bridge'
-import { detailLine, friendlyStep, taskSteps, verbatimSteps, workPresentation } from './workPresentation'
+import { detailLine, workPresentation } from './workPresentation'
+import { reportLines, sameWorkCopy, workCopy, workUpdate } from './workCopy'
 import { useWorkDuration } from './workHistory'
 
 type WorkHistoryRows = { active: Task[]; recent: Task[] }
+
+function extraDetail(task: Task): string {
+  const text = workCopy(task.detail ?? '')
+  return sameWorkCopy(text, workPresentation(task).title) ? '' : text
+}
 
 function HistoryRow({ task, onSelect }: { task: Task; onSelect?(id: string): void }) {
   const state = workPresentation(task)
@@ -21,7 +27,7 @@ function HistoryRow({ task, onSelect }: { task: Task; onSelect?(id: string): voi
       <span className="work-icon" aria-hidden="true"><Icon name={state.icon} /></span>
       <span className="work-text">
         <span className="work-title" dir="auto">{withStickers(task.label || '작업')}</span>
-        <span className="work-list-state"><StickerText text={[state.title, elapsed, detailLine(task.detail)].filter(Boolean).join(' · ')} /></span>
+        <span className="work-list-state"><StickerText text={[state.title, elapsed, detailLine(extraDetail(task))].filter(Boolean).join(' · ')} /></span>
       </span>
       <Icon name="chevronRight" className="work-chevron" />
     </button>
@@ -64,11 +70,16 @@ export function WorkSheet({ task, enabled, steps, history, onSelect, onBack, onC
   }, [open, task?.id])
 
   const presentation = task && workPresentation(task)
-  const timeline = (task?.evidence ?? []).filter(item => (friendlyStep(item.label) || item.detail))
+  const timeline = (task?.evidence ?? []).flatMap(item => {
+    const copy = workUpdate(item.label, item.detail)
+    return copy ? [{ ...item, ...copy }] : []
+  })
     .sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER))
+    .filter((item, index, all) => !all.slice(0, index).some(prior =>
+      sameWorkCopy(prior.label, item.label) && sameWorkCopy(prior.detail, item.detail)))
   const hasTiming = timeline.some(item => item.at !== undefined)
-  const stepList = task ? (steps ? verbatimSteps(steps) : hasTiming ? [] : taskSteps(task)) : []
-  const evidence = (task?.evidence ?? []).filter(item => item.detail)
+  const stepList = reportLines(steps ?? []).filter(step => !timeline.some(item =>
+    sameWorkCopy(step, item.label) || sameWorkCopy(step, item.detail)))
   return <dialog ref={dialog} className={`sheet sheet--motion work-sheet${history ? ' work-sheet--history' : ''}`}
     aria-label={task ? `${task.label || '작업'} 상세` : history ? '작업 목록' : '작업 상세'}
     onClose={onClose} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
@@ -94,26 +105,20 @@ export function WorkSheet({ task, enabled, steps, history, onSelect, onBack, onC
           <p className="work-state">{[presentation.title, elapsed].filter(Boolean).join(' · ')}</p>
         </div>
       </header>
-      {task.detail && <p className="work-sheet-detail" dir="auto"><StickerText text={task.detail} /></p>}
+      {extraDetail(task) && <p className="work-sheet-detail" dir="auto"><StickerText text={extraDetail(task)} /></p>}
       {stepList.length > 0 && <section aria-label="진행 단계">
         <h2>진행 단계</h2>
         <ol className="work-steps">{stepList.map(step => <li key={step} dir="auto"><StickerText text={step} /></li>)}</ol>
       </section>}
-      {hasTiming ? <section aria-label="시간순 작업 기록">
-        <h2>시간순 작업 기록</h2>
+      {timeline.length > 0 && <section aria-label={hasTiming ? '시간순 작업 기록' : '확인한 내용'}>
+        <h2>{hasTiming ? '시간순 작업 기록' : '확인한 내용'}</h2>
         <ol className="work-timeline">{timeline.map(item => <li key={item.id}>
           {item.at !== undefined && <time dateTime={new Date(item.at).toISOString()}>
             {new Date(item.at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })}
           </time>}
-          <div>{friendlyStep(item.label) && <strong dir="auto"><StickerText text={friendlyStep(item.label)} /></strong>}
-            {item.detail && <p dir="auto"><StickerText text={item.detail} /></p>}</div>
+          <div><strong dir="auto"><StickerText text={item.label === '웹사이트 확인' && item.detail ? item.detail : item.label} /></strong>
+            {item.detail && item.label !== '웹사이트 확인' && <p dir="auto"><StickerText text={item.detail} /></p>}</div>
         </li>)}</ol>
-      </section> : evidence.length > 0 && <section aria-label="확인한 내용">
-        <h2>확인한 내용</h2>
-        <ul className="work-evidence">{evidence.map(item => <li key={item.id}>
-          {friendlyStep(item.label) && <div className="evidence-label"><StickerText text={friendlyStep(item.label)} /></div>}
-          <p dir="auto"><StickerText text={item.detail} /></p>
-        </li>)}</ul>
       </section>}
       {task.phase === 'waiting_goal' && task.canResumeGoal && enabled && onResumeGoalWait &&
         <button type="button" className="sheet-close" onClick={() => onResumeGoalWait(task.id)}>지금 이어가기</button>}

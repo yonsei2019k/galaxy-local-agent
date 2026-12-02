@@ -37,6 +37,7 @@ import { WorkSheet } from './work/WorkSheet'
 import { LiveWorkTranscript } from './work/LiveWorkTranscript'
 import { websiteWorkFor, workHistory } from './work/workHistory'
 import { taskPhase, workPresentation } from './work/workPresentation'
+import { reportLines, sameWorkCopy, workCopy } from './work/workCopy'
 import { QuickJobs } from './QuickJobs'
 
 export { taskPhase }
@@ -228,15 +229,16 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
   const assistant = message.role === 'assistant'
   const author = assistant ? message.authorLabel ?? '집순이' : undefined
   const startsGroup = assistant && (previousHasCards || !(previous?.role === 'assistant' && (previous.authorLabel ?? '집순이') === author))
-  const report = message.executionReport ?? []
+  const report = reportLines(message.executionReport ?? [])
   const reportActive = message.executionReportActive ?? !message.text.trim()
   const recentReport = report.slice(-8)
   const earlierReport = report.slice(0, -8)
   const hasText = !!message.text.trim()
   const statusCard = statusCardFor(message)
   const statusAction = statusCard?.action ? statusActions?.[statusCard.action] : undefined
-  const statusAlreadyShown = hasText && statusCard && reportedWork?.phase === statusCard.phase &&
-    (!statusCard.reason || reportedWork.detail === statusCard.reason)
+  const statusAlreadyShown = statusCard && reportedWork &&
+    (reportedWork.phase === statusCard.phase || sameWorkCopy(workPresentation(reportedWork).title, workCopy(statusCard.label))) &&
+    (!statusCard.reason || sameWorkCopy(workCopy(reportedWork.detail ?? ''), workCopy(statusCard.reason)))
   const hasActions = (assistant || user) && hasText
   const [menuRequest, setMenuRequest] = useState(0)
   const revealed = menuRequest > 0
@@ -251,11 +253,13 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
       {assistant ? <div className="assistant-text">
         {hasText && <RichAnswer text={message.text} onPrepareStay={onPrepareStay} photo={onStayPhoto ? { messageId: message.id, request: onStayPhoto } : undefined} />}
         {statusCard && !statusAlreadyShown && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
-        {statusAlreadyShown && statusCard.instruction && <p className="run-status-instruction" dir="auto">{statusCard.instruction}</p>}
+        {statusAlreadyShown && statusCard.instruction && !sameWorkCopy(workCopy(statusCard.instruction), workCopy(statusCard.reason ?? statusCard.label)) &&
+          <p className="run-status-instruction" dir="auto">{workCopy(statusCard.instruction)}</p>}
         {statusAlreadyShown && statusAction && statusCard.actionLabel &&
           <button type="button" className="run-status-action" disabled={!enabled} onClick={statusAction}>{statusCard.actionLabel}</button>}
         {/* The host's structured run report (not model text) as a grey card with a resting 집순이 face. */}
-        {(!statusCard || statusAlreadyShown) && !!report.length && <details className="execution-report" aria-label="확인한 내용" open={reportActive} key={reportActive ? "in-progress" : "settled"}>
+        {(!statusCard || statusAlreadyShown) && !!report.length && <details className="execution-report" aria-label="확인한 내용"
+          open={reportActive && !reportedWork?.liveReport?.updates.length} key={reportActive ? "in-progress" : "settled"}>
           <summary>확인한 내용</summary>
           <div className="execution-report-content">
             <span className="execution-report-face" aria-hidden="true"><Character choice={character} size={40} decorative /></span>

@@ -143,9 +143,8 @@ describe('WorkSheet', () => {
       { id: 'e3', label: '사이트 화면 확인 · 실행 결과 기록', detail: '다시 확인' },
     ]
     act(() => root.render(<WorkSheet task={task({ evidence })} enabled onClose={() => {}} onStopGoalWait={() => {}} />))
-    expect([...host.querySelectorAll('.work-steps li')].map(item => item.textContent)).toEqual(['사이트 화면을 읽었어요'])
-    expect([...host.querySelectorAll('.work-evidence li')].map(item => item.textContent))
-      .toEqual(['사이트 화면을 읽었어요로그인 화면입니다', '사이트 화면을 읽었어요다시 확인'])
+    expect([...host.querySelectorAll('.work-timeline li')].map(item => item.textContent))
+      .toEqual(['로그인 화면입니다', '다시 확인'])
     expect(host.textContent).not.toContain('모델 추론')
     expect(host.textContent).not.toContain('실행 결과 기록')
   })
@@ -179,8 +178,8 @@ describe('Conversation work cards', () => {
     act(() => card.click())
     expect(host.querySelector('.work-history-list')).not.toBeNull()
     act(() => host.querySelector<HTMLButtonElement>('.work-history-row')!.click())
-    expect([...host.querySelectorAll('.work-sheet .work-steps li')].map(item => item.textContent))
-      .toEqual(['웹에서 찾아봤어요', '웹페이지를 읽었어요'])
+    expect([...host.querySelectorAll('.work-sheet .work-timeline li')].map(item => item.textContent))
+      .toEqual(['웹에서 찾아봤어요', '웹사이트 확인'])
     expect(host.querySelector('.work-sheet')?.hasAttribute('open')).toBe(true)
     act(() => (host.querySelector('.work-sheet .sheet-close') as HTMLButtonElement).click())
     expect(host.querySelector('.work-sheet .sheet-body')).toBeNull()

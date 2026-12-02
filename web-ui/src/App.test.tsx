@@ -68,7 +68,7 @@ describe('live work in the conversation', () => {
     snapshot(running({ messages: [user], tasks: [{ ...task, liveReport: { plan, updates: [missing, recovered] } }] }))
     report = host.querySelector('#work-run-a')
     expect([...report!.querySelectorAll('li')].map(row => row.textContent)).toEqual([
-      '막힌 지점웹페이지 열기페이지 없음 (404)', '확인함웹페이지 열기공식 문서 · docs.python.org',
+      '막혔어요웹페이지 열기페이지를 찾지 못했어요', '공식 문서 · docs.python.org',
     ])
     const finished = { ...base, messages: [user, { id: 'answer-a', role: 'assistant', text: '세 가지를 확인했어요.' } as const],
       tasks: [{ ...task, phase: 'completed', liveReport: { plan, updates: [missing, recovered] } }] }
@@ -80,7 +80,7 @@ describe('live work in the conversation', () => {
       threads: base.threads.map(room => ({ ...room, selected: room.id === 'thread-b' })) })
     expect(host.querySelector('#work-run-a')).toBeNull()
     snapshot(finished)
-    expect(host.querySelector('#work-run-a')?.textContent).toContain('페이지 없음 (404)')
+    expect(host.querySelector('#work-run-a')?.textContent).toContain('페이지를 찾지 못했어요')
   })
 
   it('rejects an unrecognized report state and overlong text at the bridge', () => {
@@ -98,7 +98,7 @@ describe('live work in the conversation', () => {
     snapshot(running({ messages: [user], tasks: [withReport] }))
     const report = () => host.querySelector('#work-run-a')!
     expect(report().querySelector('li')?.textContent).toContain('확인 중')
-    expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(true)
+    expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(false)
     expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 0개')
 
     const reason = '수정 요청은 보냈지만 메모를 다시 열 수 없었어요.'
@@ -110,6 +110,36 @@ describe('live work in the conversation', () => {
     expect(report().textContent).not.toContain('이렇게 할게요')
     expect(report().querySelector('details.live-work-plan')?.hasAttribute('open')).toBe(false)
     expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('0')
+  })
+
+  it('keeps one entry for the same website but keeps the failure and latest result', () => {
+    mount()
+    const detail = '직원 교육 설문 · docs.google.com'
+    const updates = [missing, ...['사이트 열기', '사이트 화면 확인', '사이트 조작'].map((label, index) =>
+      ({ id: String(index), label, detail, state: 'verified' as const })),
+      { id: 'answer', label: '사이트 조작', detail: '설문 답변을 입력했어요', state: 'verified' as const }]
+    snapshot(running({ messages: [user], tasks: [{ ...task, liveReport: {
+      plan: ['작업 계획\n1. 설문을 확인할게요.\n2. 설문을 확인할게요.\n3. 개인 기억 검색'],
+      updates,
+    } }] }))
+    const report = host.querySelector('#work-run-a')!
+    expect([...report.querySelectorAll('li')].map(row => row.textContent)).toEqual([
+      '막혔어요웹페이지 열기페이지를 찾지 못했어요', detail, '설문 답변을 입력했어요',
+    ])
+    expect([...report.querySelectorAll('.live-work-plan p')].map(row => row.textContent)).toEqual(['설문을 확인할게요.'])
+  })
+
+  it('shows the reason once for a linked status without losing its next step', () => {
+    mount()
+    const reason = '이전 작업 상태를 확인할 수 없어 답을 받아 이어가기 어려움'
+    const answer = { id: 'answer-a', role: 'assistant' as const, text: '',
+      runStatus: { phase: 'incomplete', label: '작업 미완료', reason, instruction: '마지막 작업 결과부터 확인' } }
+    snapshot({ ...base, messages: [user, answer],
+      tasks: [{ ...task, assistantMessageId: answer.id, phase: 'incomplete', detail: reason,
+        liveReport: { plan, updates: [recovered] } }] })
+    expect(host.querySelector('.run-status-card')).toBeNull()
+    expect(host.textContent?.match(/어디까지 진행했는지 확인하지 못했어요/g)).toHaveLength(1)
+    expect(host.textContent).toContain('마지막으로 확인한 내용을 먼저 봐 주세요')
   })
 
   it('keeps the real wait and its resume control when the website still reports running', () => {
@@ -342,7 +372,7 @@ describe('native conversation', () => {
     expect(host.querySelector('.browser-login-status')?.textContent).toBe(active.browserLoginStatus)
     expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBeNull()
     openWork('run-a')
-    expect(host.querySelector('.work-sheet .work-steps li')?.textContent).toBe('로그인 화면 확인')
+    expect(host.querySelector('.work-sheet .work-timeline li')?.textContent).toBe('로그인 화면 확인')
     snapshot({ ...active, inlineLogin: false, tasks: [{ ...active.tasks[0], phase: 'paused' }] })
     expect(input().value).toBe('기존 초안')
     expect(host.querySelector('[role="progressbar"]')).toBeNull()
@@ -420,7 +450,7 @@ describe('native conversation', () => {
     expect(host.querySelector('.message--user + #work-run-a + .message--assistant')).not.toBeNull()
     expect(host.querySelector('#work-run-a [role="progressbar"]')).toBeNull()
     openWork('run-a')
-    expect(host.querySelector('.work-sheet .work-steps li')?.textContent).toBe('페이지 조회 결과 확인')
+    expect(host.querySelector('.work-sheet .work-timeline li')?.textContent).toBe('페이지 조회 결과 확인')
   })
 
   it('uses microphone actions scoped to this room and leaves recognized text unsent', () => {
@@ -766,8 +796,8 @@ describe('native conversation', () => {
     expect(host.querySelectorAll('.message')).toHaveLength(1)
     expect(Array.from(host.querySelectorAll('.rich-answer > p'), node => node.textContent).join('\n')).toBe(text)
     openWork('run-a')
-    expect(host.querySelector('.work-evidence p')?.textContent).toBe(text)
-    expect(host.querySelector('.message img, .work-evidence img, .message b')).toBeNull()
+    expect(host.querySelector('.work-timeline p')?.textContent).toBe(text)
+    expect(host.querySelector('.message img, .work-timeline img, .message b')).toBeNull()
     expect(postIntent(base, { action: 'copy', payload: { messageId: 'answer-a' } })).toBe(false)
     expect(host.querySelector('.work-card .work-state')?.textContent).toBe('승인 필요')
     click('답변 메뉴')
