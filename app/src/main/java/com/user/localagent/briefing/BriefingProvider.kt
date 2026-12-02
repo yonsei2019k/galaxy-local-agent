@@ -6,8 +6,11 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Binder
 import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.os.UserManager
 import android.util.Base64
 import com.user.localagent.LocalAgentApplication
+import com.user.localagent.diagnostics.HeadlessChatHistory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.first
@@ -16,6 +19,34 @@ import kotlinx.serialization.json.*
 /** Approved ADB developer companion only: DUMP permission AND exact shell UID, never a public app API. */
 class BriefingProvider:ContentProvider() {
     override fun onCreate()=true
+    /** The app's regular UID/database, with no Activity, instrumentation or intermediate file. */
+    override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
+        val ctx = checkNotNull(context)
+        if (Binder.getCallingUid() != 2000 || mode != "r") throw SecurityException("Developer read unavailable")
+        ctx.enforceCallingPermission(android.Manifest.permission.DUMP, "Developer read unavailable")
+        val users = ctx.getSystemService(UserManager::class.java)
+        if (!users.isSystemUser) throw SecurityException("Developer read unavailable")
+        return openPipeHelper(uri, "application/json", null, Unit) { output, _, _, _, _ ->
+            ParcelFileDescriptor.AutoCloseOutputStream(output).use { stream ->
+                val result = when {
+                    !users.isUserUnlocked -> HeadlessChatHistory.error("DEVICE_LOCKED")
+                    uri.query != null || uri.fragment != null -> HeadlessChatHistory.error("INVALID_REQUEST")
+                    !CHAT_READERS.tryAcquire() -> HeadlessChatHistory.error("BUSY")
+                    else -> try {
+                        val app = ctx.applicationContext as LocalAgentApplication
+                        runBlocking { app.container.repository.developerChatHistory.read(uri.pathSegments) }
+                    } catch (_: Exception) {
+                        // Exceptions from a DB or client must never put a row or SQL arguments in logs.
+                        HeadlessChatHistory.error("READ_FAILED")
+                    } finally {
+                        CHAT_READERS.release()
+                    }
+                }
+                try { stream.write(result.toString().toByteArray(Charsets.UTF_8)) }
+                catch (_: java.io.IOException) { /* An ADB reader can disconnect at any time. */ }
+            }
+        }
+    }
     override fun call(method:String,arg:String?,extras:Bundle?):Bundle {
         check(Binder.getCallingUid()==2000){"승인된 ADB 개발 연결만 사용할 수 있습니다."}
         return synchronized(CALL_LOCK) {
@@ -95,5 +126,8 @@ class BriefingProvider:ContentProvider() {
     override fun insert(uri:Uri,values:ContentValues?):Uri?=throw SecurityException()
     override fun delete(uri:Uri,selection:String?,selectionArgs:Array<out String>?):Int=throw SecurityException()
     override fun update(uri:Uri,values:ContentValues?,selection:String?,selectionArgs:Array<out String>?):Int=throw SecurityException()
-    companion object {private val CALL_LOCK=Any()}
+    companion object {
+        private val CALL_LOCK=Any()
+        private val CHAT_READERS=java.util.concurrent.Semaphore(2)
+    }
 }
