@@ -98,6 +98,19 @@ def fixture():
     return gateway, transport, clock
 
 
+class DirectGatewayTests(unittest.TestCase):
+    def test_phone_read_returns_a_typed_receipt_and_handles_one_pending_poll(self):
+        transport, clock = FakeTransport(), Clock()
+        transport.responses = [receipt("QUEUED"), receipt()]
+        gateway = mcp.DirectGateway(binding(), transport, clock.now, clock.now, clock.wait, lambda: CALL)
+        gateway.list_tools()
+        ok, observation = gateway.call_tool("read_note", {"id": "fixture"})
+        self.assertTrue(ok)
+        self.assertTrue(observation["effectVerified"])
+        self.assertEqual("PHONE_EXECUTOR", observation["evidenceSource"])
+        self.assertEqual(1, len(transport.submissions()))
+
+
 def rpc(method, params=None, identifier=1):
     return {"jsonrpc": "2.0", "id": identifier, "method": method,
             "params": {} if params is None else params}

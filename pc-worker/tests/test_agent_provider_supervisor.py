@@ -21,6 +21,31 @@ SID = "20000000-0000-4000-8000-000000000002"
 
 
 class ProviderSupervisorTests(unittest.TestCase):
+    def test_native_config_dispatches_a_transient_turn_without_granting_room_persistence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder).resolve()
+            cfg = dict(executable=str(home/"codex.exe"), executableSha256="a"*64,
+                       deviceGateway=str(home/"gateway.py"), deviceGatewaySha256="b"*64,
+                       roomCodexHome=str(home), runtimeDirectory=str(home), workspace=str(home))
+            path = home / "agent-provider.json"
+            path.write_text(json.dumps(cfg))
+            config = load_config(home)
+            self.assertTrue(config.direct_tools)
+            self.assertIsNone(config.python)
+            for invalid in ({**cfg, "mcpScript": str(home/"other")}, {**cfg, "roomCodexHome": None}):
+                path.write_text(json.dumps(invalid))
+                self.assertIsNone(load_config(home))
+            (home/".ziphap-room-runtime-v1").touch()
+            bridge, _ = self.fixture()
+            bridge.read_recovery_context.return_value = None
+            def transient(_cfg, _binding, _request, *, cancelled, **kwargs):
+                self.assertNotIn("room", kwargs)
+                self.assertFalse(cancelled.wait(.001))
+                return AgentReport("reported_done", "ok", "", 1, 0)
+            manager = AgentProviderSupervisor(bridge, config, room_runner=transient)
+            manager.launch(OWNER, SID, "phone", "synthetic")
+            self.assertEqual("ok", self.finished(manager)["report"]["answer"])
+
     def fixture(self, runner=None):
         bridge = Mock()
         bridge.authenticate_phone.return_value = {"revision": 1}

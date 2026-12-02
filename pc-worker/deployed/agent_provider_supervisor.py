@@ -43,11 +43,17 @@ def load_config(home, provider="codex"):
                 value[key] = item
             return value
         data = json.loads(source.read_text(encoding="utf-8"), object_pairs_hook=unique)
-        required = {"executable", "executableSha256", "python", "mcpScript", "mcpScriptSha256", "runtimeDirectory", "workspace"}
-        if type(data) is not dict or not required <= data.keys() or data.keys() - required - ({"model", "claudeConfigDir"} if provider == "claude" else {"model", "roomCodexHome"}):
+        if type(data) is not dict:
+            return None
+        direct = provider == "codex" and "deviceGateway" in data
+        gateway_key = "deviceGateway" if direct else "mcpScript"
+        required = {"executable", "executableSha256", gateway_key, gateway_key + "Sha256", "runtimeDirectory", "workspace",
+                    "roomCodexHome" if direct else "python"}
+        optional = {"model", "claudeConfigDir"} if provider == "claude" else {"model", "roomCodexHome"}
+        if not required <= data.keys() or data.keys() - required - optional:
             return None
         if any(type(data[key]) is not str or not Path(data[key]).is_absolute() for key in
-               ("executable", "python", "mcpScript", "runtimeDirectory", "workspace")):
+               ("executable", "roomCodexHome" if direct else "python", gateway_key, "runtimeDirectory", "workspace")):
             return None
         config_dir = data.get("claudeConfigDir")
         room_dir = data.get("roomCodexHome")
@@ -57,10 +63,10 @@ def load_config(home, provider="codex"):
             return None
         if provider == "claude" and Path(data["executable"]).name.lower() != "claude.exe":
             return None
-        return ProviderConfig(Path(data["executable"]), data["executableSha256"], Path(data["python"]),
-                              Path(data["mcpScript"]), data["mcpScriptSha256"], Path(data["runtimeDirectory"]),
+        return ProviderConfig(Path(data["executable"]), data["executableSha256"], None if direct else Path(data["python"]),
+                              Path(data[gateway_key]), data[gateway_key + "Sha256"], Path(data["runtimeDirectory"]),
                               Path(data["workspace"]), data.get("model"), orchestrate=True, config_dir=Path(config_dir) if config_dir else None,
-                              room_codex_home=Path(room_dir) if room_dir else None)
+                              room_codex_home=Path(room_dir) if room_dir else None, direct_tools=direct)
     except (OSError, ValueError, UnicodeError, TypeError):
         return None
 
@@ -100,6 +106,7 @@ class AgentProviderSupervisor:
         with self.lock:
             self._reconcile_revocations()
             return {"providerConfigured": self.providers["codex"][0] is not None,
+                    **({"codexDirectToolsVersion": 1} if getattr(self.providers["codex"][0], "direct_tools", False) is True else {}),
                     "cloudProviders": [name for name, (config, _) in self.providers.items() if config is not None],
                     "activeProviders": sum(child.state != "FINISHED" for child in self.children.values())}
 
@@ -187,9 +194,12 @@ class AgentProviderSupervisor:
         if type(provider) is not str or provider not in self.providers:
             raise BridgeError("PROVIDER_UNKNOWN", 400)
         config, runner = self.providers[provider]
+        direct = provider == "codex" and getattr(config, "direct_tools", False) is True
         if room is not None:
             if provider != "codex" or type(room) is not str or not ROOM_KEY.fullmatch(room):
                 raise BridgeError("ROOM_CODEX_SCOPE", 400)
+            runner = self.room_runner
+        elif direct:
             runner = self.room_runner
         try:
             valid_request = type(request) is str and request.strip() and len(request.encode("utf-8")) <= 48000
@@ -229,7 +239,7 @@ class AgentProviderSupervisor:
                 return self._public(existing)
             if config is None:
                 raise BridgeError("PROVIDER_NOT_CONFIGURED", 503)
-            if room is not None:
+            if room is not None or direct:
                 home, reason = inspect_room_home(config)
                 if home is None:
                     _event(reason)
@@ -266,6 +276,8 @@ class AgentProviderSupervisor:
         class AuthorityCancellation:
             def is_set(self):
                 return revoked()
+            def wait(self, seconds):
+                return child.cancel.wait(seconds) or revoked()
         try:
             extended = child.timeout_seconds > 300
             work_timeout = child.timeout_seconds - 60 if extended else child.timeout_seconds
@@ -281,6 +293,8 @@ class AgentProviderSupervisor:
             if self._supports_keyword(runner, "allowed_tools", variadic=False):
                 kwargs["allowed_tools"] = child.tool_names
             total_calls = total_ms = 0
+            if child.provider == "codex" and getattr(config, "direct_tools", False) is True:
+                _event("DIRECT_ROOM_START" if child.room is not None else "DIRECT_EPHEMERAL_START")
             for attempt in range(3):
                 started = time.monotonic()
                 try:

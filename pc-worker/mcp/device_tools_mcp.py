@@ -166,9 +166,10 @@ class WorkerTransport:
     POST failures stay ambiguous. The gateway may reread a known call's receipt.
     """
 
-    def __init__(self, binding, home=None):
+    def __init__(self, binding, home=None, *, config_loader=None):
         self.binding = binding
         self.home = Path(home or os.environ.get("ZIPHAP_COMPUTE_HOME", r"D:\ZipHap\Compute"))
+        self.config_loader = config_loader
         self._config = None
         self._opener = None
 
@@ -176,10 +177,13 @@ class WorkerTransport:
         if self._config is not None:
             return
         try:
-            os.environ["LOCALAPPDATA"] = str(self.home.parent.parent)
-            sys.path.insert(0, str(self.home / "worker"))
-            from security import load
-            config = load()
+            if self.config_loader is None:
+                os.environ["LOCALAPPDATA"] = str(self.home.parent.parent)
+                sys.path.insert(0, str(self.home / "worker"))
+                from security import load
+                config = load()
+            else:
+                config = self.config_loader()
             port, token = config["port"], config["token"]
             if (type(port) is not int or not 1 <= port <= 65535
                     or not isinstance(token, str) or not token
@@ -433,6 +437,14 @@ def validate_plan_arguments(arguments, catalog):
 
 
 class Gateway:
+    @staticmethod
+    def format_result(payload, failed=False):
+        text = (payload["error"] + ": " + payload["detail"] if "error" in payload
+                else json_bytes(payload, MAX_MESSAGE_BYTES - 1024).decode("utf-8"))
+        output = {"content": [{"type": "text", "text": text}], "isError": failed}
+        json_bytes(output, MAX_MESSAGE_BYTES - 1024)
+        return output
+
     def __init__(self, binding, transport, wall_clock=time.time, monotonic=time.monotonic,
                  wait=None, new_id=None):
         self.binding = binding
@@ -606,15 +618,15 @@ class Gateway:
                                               {"callId": call_id, "tool": name, "arguments": arguments})
             if name in PUBLIC_WEB_READS and response == {
                     "callId": call_id, "state": "SKIPPED", "reason": "PUBLIC_READ_REPEAT"}:
-                return {"content": [{"type": "text", "text":
-                        "PUBLIC_READ_REPEAT: This exact lookup already ran. Use any earlier verified result, "
-                        "choose a different query or source, or report what remains unverified."}], "isError": True}
+                return self.format_result({"error": "PUBLIC_READ_REPEAT", "detail":
+                    "This exact lookup already ran. Use any earlier verified result, "
+                    "choose a different query or source, or report what remains unverified."}, failed=True)
             if name in PUBLIC_WEB_READS | {"calculate", "date_calculate", "get_current_datetime",
                                           "search_notes", "read_note", "read_screen"} and response == {
                     "callId": call_id, "state": "SKIPPED", "reason": "RECOVERY_READ_REPEAT"}:
-                return {"content": [{"type": "text", "text":
-                        "RECOVERY_READ_REPEAT: Use the verified observation already returned for this lookup, "
-                        "or choose a different permitted target."}], "isError": True}
+                return self.format_result({"error": "RECOVERY_READ_REPEAT", "detail":
+                    "Use the verified observation already returned for this lookup, "
+                    "or choose a different permitted target."}, failed=True)
             sequence = None
             while True:
                 self._receipt_time_left(cancel, deadline)
@@ -685,9 +697,7 @@ class Gateway:
                     "planDigest": self.plan["planDigest"], "goal": self.plan["goal"],
                     "requiredTools": self.plan["requiredTools"], "constraints": self.plan["constraints"],
                     "evidenceSource": "PHONE_PLAN_ACK", "effectVerified": False}
-                output = {"content": [{"type": "text", "text": json_bytes(payload).decode("utf-8")}], "isError": False}
-                json_bytes(output, MAX_MESSAGE_BYTES - 1024)
-                return output
+                return self.format_result(payload)
             self.wait(cancel, min(POLL_SECONDS, max(0, deadline - self.monotonic())))
             if cancel.is_set():
                 raise BridgeError("PLAN_WAIT_CANCELLED")
@@ -733,16 +743,19 @@ class Gateway:
                    "evidenceSource": source,
                    "effectVerified": state == "COMPLETED" and result["success"] and result["verification"] == "VERIFIED"}
         # Refuse rather than silently clip source bodies or call a partial result complete.
-        raw = json_bytes(payload, MAX_MESSAGE_BYTES - 1024)
         settled_failure = (tool in FAILED_READS_HAVE_NO_EFFECT and not result["success"]
                            and result["verification"] == "FAILED")
         if (not payload["effectVerified"] and not result["effectNotApplied"]
                 and result["verification"] != "PREPARED" and not settled_failure):
             self.uncertain_call = call_id
-        output = {"content": [{"type": "text", "text": raw.decode("utf-8")}],
-                  "isError": state != "COMPLETED" or not result["success"]}
-        json_bytes(output, MAX_MESSAGE_BYTES - 1024)  # Include JSON string escaping and RPC envelope headroom.
-        return output, sequence
+        return self.format_result(payload, failed=not result["success"]), sequence
+
+
+class DirectGateway(Gateway):
+    @staticmethod
+    def format_result(payload, failed=False):
+        json_bytes(payload, MAX_MESSAGE_BYTES - 1024)
+        return not failed, payload
 
 
 def rpc_error(identifier, code, message):
