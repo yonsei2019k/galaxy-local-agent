@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from codex_agent_provider import ProviderError
-from codex_room_provider import DIRECT_MARKER, build_room_launch, room_home, run_room
+from codex_room_provider import build_room_launch, room_home, run_room
 
 
 APP_SERVER = r'''
@@ -53,7 +53,7 @@ for line in sys.stdin:
         if method == "thread/resume" and os.environ.get("FIXTURE_MODE") == "stale":
             emit({"id": message["id"], "error": {"code": -32602, "message": "fixture missing"}})
             continue
-        result = {"thread": {"id": thread, "ephemeral": False, "status": {"type": "idle"}}}
+        result = {"thread": {"id": thread, "ephemeral": params.get("ephemeral", False), "status": {"type": "idle"}}}
     if method == "turn/start":
         assert params["threadId"] == thread
         turn = str(uuid.uuid4())
@@ -106,7 +106,7 @@ class CodexRoomProviderTests(unittest.TestCase):
     def test_direct_room_uses_fresh_gateway_and_separate_native_thread(self):
         self.run_fixture()
         old_thread = self.message("turn/start")["threadId"]
-        (self.home / DIRECT_MARKER).touch()
+        self.config.direct_tools = True
         dispatched = []
         class FakeGateway:
             catalog = None
@@ -114,7 +114,7 @@ class CodexRoomProviderTests(unittest.TestCase):
                 self.catalog = {"calculate": {}}
             def call_tool(self, name, arguments, cancel):
                 dispatched.append((name, arguments, cancel.is_set()))
-                return {"isError": False, "content": [{"text": '{"effectVerified":true}'}]}
+                return True, {"effectVerified": True}
         with patch("codex_room_provider.open_direct_gateway", side_effect=lambda *_: (FakeGateway(), ValueError)) as opened:
             report = self.run_fixture(mode="direct")
             self.assertEqual("확인", report.answer)
@@ -143,6 +143,23 @@ class CodexRoomProviderTests(unittest.TestCase):
         self.assertFalse(any("mcp_servers." in argument for argument in args))
         self.assertNotIn("ZIPHAP_DEVICE_BRIDGE_BOOTSTRAP", env)
         self.assertIn("features.code_mode_host=true", args)
+
+    def test_unscoped_native_request_creates_only_ephemeral_threads(self):
+        self.config.direct_tools = True
+        with patch("codex_room_provider.open_direct_gateway", return_value=(object(), ValueError)):
+            for _ in range(2):
+                self.run_fixture(room=None)
+                self.assertTrue(self.message("thread/start")["ephemeral"])
+                self.assertIsNone(self.message("thread/resume"))
+                self.assertIn("이전 대화", self.message("turn/start")["input"][0]["text"])
+        self.assertFalse((self.home / "ziphap-room-index.sqlite3").exists())
+
+    def test_transport_migration_checks_legacy_account_before_forwarding_phone_history(self):
+        self.run_fixture()
+        self.config.direct_tools = True
+        with patch("codex_room_provider.open_direct_gateway", return_value=(object(), ValueError)):
+            self.run_fixture(account="another@example.invalid")
+        self.assertEqual("다음 단계", self.message("turn/start")["input"][0]["text"])
 
     def test_reopens_same_thread_without_copying_context_and_isolates_scope_and_account(self):
         self.assertEqual("확인", self.run_fixture().answer)

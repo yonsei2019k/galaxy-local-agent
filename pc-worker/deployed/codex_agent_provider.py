@@ -393,7 +393,7 @@ def instructions_for(context, read_recovery, office_persona=None, *, direct_tool
 class ProviderConfig:
     executable: Path
     executable_sha256: str
-    python: Path
+    python: Path | None
     mcp_script: Path
     mcp_script_sha256: str
     runtime_directory: Path
@@ -402,6 +402,7 @@ class ProviderConfig:
     orchestrate: bool = False
     config_dir: Path | None = None
     room_codex_home: Path | None = None
+    direct_tools: bool = False
 
 
 @dataclass(frozen=True)

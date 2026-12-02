@@ -91,7 +91,6 @@ def _native_id(value):
     return value
 
 
-DIRECT_MARKER = ".ziphap-room-direct-tools-v1"
 DIRECT_SCHEMAS = (
     {"type": "function", "name": "list_device_tools",
      "description": "Read the current request's approved tool names and argument schemas, including plan_task when required.",
@@ -113,7 +112,7 @@ def open_direct_gateway(config, bootstrap):
         module = runpy.run_path(path)
         binding = module["Binding"].from_environment({BOOTSTRAP_ENV: bootstrap_secret(bootstrap)})
         transport = module["WorkerTransport"](binding, HOME, config_loader=load)
-        return module["Gateway"](binding, transport), module["BridgeError"]
+        return module["DirectGateway"](binding, transport), module["BridgeError"]
     except (OSError, ImportError, KeyError, TypeError, ValueError):
         raise ProviderError("ROOM_CODEX_DIRECT_CONFIG") from None
 
@@ -317,14 +316,7 @@ class AppServer:
                 progress("tool_running", calls, tool)
                 if gateway.catalog is None:
                     gateway.list_tools()
-                result = gateway.call_tool(tool, args["arguments"], cancel=self)
-                raw = result["content"][0]["text"]
-                code, _, detail = raw.partition(": ")
-                if result["isError"] and code in {"PUBLIC_READ_REPEAT", "RECOVERY_READ_REPEAT"}:
-                    body = {"error": code, "detail": detail}
-                else:
-                    body = _parse(raw)
-                success = not result["isError"]
+                success, body = gateway.call_tool(tool, args["arguments"], cancel=self)
                 progress("tool_returned", calls + 1, tool)
             else:
                 raise bridge_error("INVALID_ARGUMENTS")
@@ -357,8 +349,17 @@ def _run_turn(rpc, index, room, run_id, owner_request, conversation_context, rea
     identity = [account["email"], account.get("workspaceName")]
     if type(identity[0]) is not str or (identity[1] is not None and type(identity[1]) is not str):
         raise ProviderError("ROOM_CODEX_PROTOCOL")
-    account_key = sha256(json.dumps([room, *identity], ensure_ascii=False).encode("utf-8")).hexdigest()
-    resume, seen_room = index.lookup(room, account_key)
+    resume, seen_room = None, False
+    if index is not None:
+        def account_for(scope):
+            return sha256(json.dumps([scope, *identity], ensure_ascii=False).encode("utf-8")).hexdigest()
+        if direct:
+            legacy_thread, legacy_seen = index.lookup(room, account_for(room))
+            room = sha256(("direct-tools-v1:" + room).encode("ascii")).hexdigest()
+            seen_room = legacy_seen and legacy_thread is None
+        account_key = account_for(room)
+        resume, native_seen = index.lookup(room, account_key)
+        seen_room = seen_room or native_seen
     model, effort = config.model, None
     if model is None and config.orchestrate:
         models = rpc.request("model/list", {"includeHidden": False, "limit": 100}).get("data", [])
@@ -370,7 +371,7 @@ def _run_turn(rpc, index, room, run_id, owner_request, conversation_context, rea
     if model is not None:
         common["model"] = model
     if resume is None:
-        start_thread = {**common, "ephemeral": False}
+        start_thread = {**common, "ephemeral": index is None}
         if direct:
             start_thread["dynamicTools"] = DIRECT_SCHEMAS
         result = rpc.request("thread/start", start_thread)
@@ -378,13 +379,13 @@ def _run_turn(rpc, index, room, run_id, owner_request, conversation_context, rea
         result = rpc.request("thread/resume", {**common, "threadId": resume, "excludeTurns": True},
                              "ROOM_CODEX_RESUME_FAILED")
     thread = result.get("thread")
-    if type(thread) is not dict or thread.get("ephemeral") is not False:
+    if type(thread) is not dict or thread.get("ephemeral") is not (index is None):
         raise ProviderError("ROOM_CODEX_PROTOCOL")
     thread_id = _native_id(thread.get("id"))
     status = thread.get("status")
     if resume is not None and (thread_id != resume or (type(status) is dict and status.get("type") == "active")):
         raise ProviderError("ROOM_CODEX_RESUME_FAILED")
-    if resume is None:
+    if index is not None and resume is None:
         index.bind(room, account_key, thread_id)  # Durable before admitting effects.
     if read_recovery is None:
         context = conversation_context if not seen_room else None
@@ -395,14 +396,17 @@ def _run_turn(rpc, index, room, run_id, owner_request, conversation_context, rea
                 context = {**conversation_context, "recentTurns": []}
         prompt = provider_input(owner_request, context)
     else:
-        prompt = json.dumps({"currentOwnerRequest": owner_request, "readRecovery": read_recovery},
-                            ensure_ascii=False, allow_nan=False)
+        recovery_input = {"currentOwnerRequest": owner_request, "readRecovery": read_recovery}
+        if index is None:
+            recovery_input["conversationContext"] = conversation_context
+        prompt = json.dumps(recovery_input, ensure_ascii=False, allow_nan=False)
     progress("planning", 0)
     start = {"threadId": thread_id, "input": [{"type": "text", "text": prompt, "text_elements": []}],
              "outputSchema": FINAL_SCHEMA}
     if effort is not None:
         start["effort"] = effort
-    index.admit_run(thread_id, run_id)
+    if index is not None:
+        index.admit_run(thread_id, run_id)
     try:
         turn = rpc.request("turn/start", start, "ROOM_CODEX_TURN_UNCONFIRMED").get("turn")
     except ProviderError as error:
@@ -414,9 +418,11 @@ def _run_turn(rpc, index, room, run_id, owner_request, conversation_context, rea
     return rpc.turn_result(thread_id, _native_id(turn.get("id")), started, progress)
 
 
-def run_room(config, bootstrap, owner_request, *, room, external_allowed=False, cancelled=None,
+def run_room(config, bootstrap, owner_request, *, room=None, external_allowed=False, cancelled=None,
              timeout=300, progress=None, conversation_context=None, read_recovery=None, allowed_tools=(), office_persona=None):
-    if not external_allowed or not isinstance(room, str) or not ROOM_KEY.fullmatch(room):
+    direct = getattr(config, "direct_tools", False) is True
+    if (external_allowed is not True or (room is None and not direct) or
+            (room is not None and (not isinstance(room, str) or not ROOM_KEY.fullmatch(room)))):
         raise ProviderError("ROOM_CODEX_SCOPE")
     home = room_home(config)
     if home is None:
@@ -429,11 +435,8 @@ def run_room(config, bootstrap, owner_request, *, room, external_allowed=False, 
     cwd.mkdir(exist_ok=True)
     if cwd.resolve().parent != home or any(cwd.iterdir()):
         raise ProviderError("PROVIDER_CONFIGURATION")
-    direct = (home / DIRECT_MARKER).is_file()
     if direct:
         gateway = open_direct_gateway(config, bootstrap)
-        # Persisted App Server threads have a fixed dynamic-tool registration.
-        room = sha256(("direct-tools-v1:" + room).encode("ascii")).hexdigest()
         args, env = build_room_launch(config, bootstrap, home, direct=True)
     else:
         gateway = None
@@ -454,7 +457,8 @@ def run_room(config, bootstrap, owner_request, *, room, external_allowed=False, 
     try:
         tree = _ProcessTree(child)
         rpc = AppServer(child, stop, started + timeout, gateway)
-        result = _run_turn(rpc, RoomIndex(home), room, bootstrap["parentRunId"], owner_request, conversation_context, read_recovery,
+        index = RoomIndex(home) if room is not None else None
+        result = _run_turn(rpc, index, room, bootstrap["parentRunId"], owner_request, conversation_context, read_recovery,
                            instructions, cwd, config, allowed_tools, started, emit)
         rpc.check_live()
         child.stdin.close()
