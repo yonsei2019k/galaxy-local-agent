@@ -40,6 +40,8 @@ class PcExternalAgentProviderTest {
         var expectedRoom:String?=null
         var busyLaunches=0
         var beforeSupportReply:suspend ()->Unit={}
+        var personaTimeout=false
+        var retryAuthority:(Boolean)->Boolean={true}
         val calls=mutableListOf<Triple<String,JsonObject?,String?>>()
         fun offer(){
             val goal="현재 시각을 조회";val tools=listOf("get_current_datetime");val constraints=listOf("원문 보존")
@@ -92,6 +94,7 @@ class PcExternalAgentProviderTest {
                 }
                 path.endsWith("/persona-capabilities")->{
                     check(method=="GET"&&body==null)
+                    if(personaTimeout)throw PcAgentBridgeTimeout("SYNTHETIC_TIMEOUT",java.net.SocketTimeoutException())
                     val support=personaSupport?:throw IllegalStateException("SYNTHETIC_HTTP_404")
                     buildJsonObject {put("officePersonaVersions",buildJsonArray{if(support)add(1)});put("maxOfficePersonaChars",6000)}.toString()
                 }
@@ -116,6 +119,7 @@ class PcExternalAgentProviderTest {
             }
         }
         override fun cancelNetwork(){}
+        override suspend fun permitsReadRetry(sessionStatus:Boolean)=retryAuthority(sessionStatus)
     }
     @Test fun roomSelectorIsSentOnlyAfterCurrentPhoneRoleNegotiatesSupport()=runBlocking {
         val key="a".repeat(64)
@@ -232,6 +236,26 @@ class PcExternalAgentProviderTest {
         assertEquals(launches+1,wire.calls.count{it.first.endsWith("/launch")})
         assertFalse(wire.calls.last().second!!.containsKey("officePersona"))
         assertEquals(request,wire.calls.last().second!!.getValue("ownerRequest").jsonPrimitive.content)
+    }
+
+    @Test fun optionalPersonaDoesNotTurnRevocationOrCancellationIntoProviderLaunch()=runBlocking {
+        for(cancel in listOf(false,true)) {
+            val c=capture()
+            val wire=Wire(c)
+            wire.personaTimeout=true
+            wire.retryAuthority={sessionStatus ->
+                assertFalse(sessionStatus)
+                if(cancel)throw kotlinx.coroutines.CancellationException("synthetic cancellation")
+                false
+            }
+            val client=PcExternalAgentClient(c,wire)
+            client.register(c)
+            val error=runCatching {client.launchProvider(request,officePersona="합성 안내")}.exceptionOrNull()
+            if(cancel)assertTrue(error is kotlinx.coroutines.CancellationException)
+            else assertEquals("BRIDGE_AUTHORITY_CHANGED",error?.message)
+            assertEquals(1,wire.calls.count {it.first.endsWith("/persona-capabilities")})
+            assertFalse(wire.calls.any {it.first.endsWith("/launch")})
+        }
     }
     @Test fun contextIsNegotiatedWithoutChangingTheCurrentOwnerRequest()=runBlocking {
         val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)

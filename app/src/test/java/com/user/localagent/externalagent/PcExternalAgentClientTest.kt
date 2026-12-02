@@ -1,6 +1,10 @@
 package com.user.localagent.externalagent
 
 import com.user.localagent.core.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
@@ -32,6 +36,8 @@ class PcExternalAgentClientTest {
         var extra:Pair<String,JsonElement>?=null
         var lastResult:JsonObject?=null
         var timeoutPath:String?=null
+        var beforeExchange:(String,String)->Unit={_,_->}
+        var allowRetry:(Boolean)->Boolean={true}
         fun snapshot(add:Map<String,JsonElement> = emptyMap()):String=buildJsonObject {
             put("sessionId",session);put("revision",revision);put("state","ACTIVE")
             put("expiresAtEpochMs",100_000);put("lastSequence",lastSequence)
@@ -51,6 +57,7 @@ class PcExternalAgentClientTest {
         }
         override suspend fun exchange(path:String,method:String,body:JsonObject?,phoneCapability:String?):String {
             calls+=Triple(path,body,phoneCapability)
+            beforeExchange(path,method)
             if(path==timeoutPath){
                 timeoutPath=null
                 throw PcAgentBridgeTimeout("SYNTHETIC_TIMEOUT",java.net.SocketTimeoutException())
@@ -81,6 +88,7 @@ class PcExternalAgentClientTest {
             }
         }
         override fun cancelNetwork(){}
+        override suspend fun permitsReadRetry(sessionStatus:Boolean)=allowRetry(sessionStatus)
     }
     @Test fun launchRejectionsUseOnlyKnownCodesOrHttpStatus() {
         assertEquals("PROVIDER_NOT_STARTED",PcAgentBridgeTransport.rejectionCode(404,
@@ -116,6 +124,115 @@ class PcExternalAgentClientTest {
         val all=ExternalAgentCapture(owner,"thread","branch","project","workspace",4,"a".repeat(64),tools,allowExternalAgent=true)
         val wire=Wire(all);val client=PcExternalAgentClient(all,wire)
         client.register(all);assertEquals(0,client.poll().lastSequence)
+    }
+
+    @Test fun resetDuringMidRunStatusReadContinuesTheOriginalClaimExactlyOnce()=runBlocking {
+        val wire=Wire()
+        val client=PcExternalAgentClient(capture,wire)
+        val route="/v1/agent/sessions/$session"
+        val live=ExternalAgentLiveAuthority(owner,"thread","branch","project","workspace",4,true,capture.phoneTools)
+        var executions=0
+        val receipts=mutableListOf<String>()
+        val controller=ExternalAgentController(capture,client,{live},{ tool ->
+            executions++
+            ToolResult(tool.id,true,"12:00",VerificationState.VERIFIED)
+        },{ receipts+=it.result.id })
+        controller.start()
+        wire.offer()
+        var lost=true
+        wire.beforeExchange={ path,method ->
+            if(path==route && method=="GET" && lost) {
+                lost=false
+                throw java.net.SocketException("synthetic connection reset")
+            }
+        }
+        assertEquals(ExternalAgentController.Pump.EXECUTED,controller.pumpOnce())
+        assertEquals(ExternalAgentController.Pump.IDLE,controller.pumpOnce())
+        assertEquals(1,executions)
+        assertEquals(listOf(call),receipts)
+        assertEquals(1,wire.calls.count { it.first=="/v1/agent/sessions" })
+        assertEquals(1,wire.calls.count { it.first=="$route/claim" })
+        assertEquals(1,wire.calls.count { it.first=="$route/result" })
+        assertTrue(wire.calls.drop(1).all { it.third==wire.capability })
+    }
+
+    @Test fun connectionRefusedOrNoRouteAllowsOnlyOneAdditionalStatusRead()=runBlocking {
+        for(fault in listOf(java.net.ConnectException(),java.net.NoRouteToHostException())) {
+            val wire=Wire()
+            val client=PcExternalAgentClient(capture,wire)
+            client.register(capture)
+            wire.beforeExchange={_,_->throw fault}
+            assertSame(fault,runCatching {client.providerStatus()}.exceptionOrNull())
+            assertEquals(2,wire.calls.count { it.first.endsWith("/provider") })
+        }
+    }
+
+    @Test fun httpRejectionTlsAndMalformedResponsesDoNotRetry()=runBlocking {
+        for(fault in listOf(PcAgentBridgeRejected("SESSION_NOT_FOUND"),
+            javax.net.ssl.SSLHandshakeException("synthetic certificate change"),
+            java.io.IOException("synthetic unknown failure"))) {
+            val wire=Wire()
+            val client=PcExternalAgentClient(capture,wire)
+            client.register(capture)
+            wire.beforeExchange={_,_->throw fault}
+            assertSame(fault,runCatching {client.poll()}.exceptionOrNull())
+            assertEquals(2,wire.calls.size)
+        }
+        val wire=Wire()
+        val client=PcExternalAgentClient(capture,wire)
+        client.register(capture)
+        wire.extra="unrecognized" to JsonPrimitive(true)
+        assertTrue(runCatching {client.poll()}.isFailure)
+        assertEquals(2,wire.calls.size)
+    }
+
+    @Test fun resetDuringClaimOrResultNeverReposts()=runBlocking {
+        for(lost in listOf("claim","result")) {
+            val wire=Wire()
+            val client=PcExternalAgentClient(capture,wire)
+            client.register(capture)
+            wire.offer()
+            val status=client.poll()
+            val fault=java.net.SocketException("synthetic dropped response")
+            wire.beforeExchange={ path,method -> if(method=="POST" && path.endsWith("/$lost"))throw fault }
+            assertSame(fault,runCatching {
+                val claim=client.claim(proposal(),status.revision)
+                client.report(proposal(),ToolResult(call,true,"12:00",VerificationState.VERIFIED),claim.snapshot.revision)
+            }.exceptionOrNull())
+            assertEquals(1,wire.calls.count { it.first.endsWith("/$lost") })
+        }
+    }
+
+    @Test fun retryChecksAuthorityAfterTheFaultAndPropagatesCancellation()=runBlocking {
+        for(stop in listOf("revocation","network-cancel","coroutine-cancel")) {
+            val wire=Wire()
+            val client=PcExternalAgentClient(capture,wire)
+            client.register(capture)
+            val failed=CompletableDeferred<Unit>()
+            var permitted=true
+            wire.beforeExchange={ _,_ ->
+                failed.complete(Unit)
+                throw java.net.ConnectException()
+            }
+            wire.allowRetry={sessionStatus ->
+                assertTrue(sessionStatus)
+                permitted
+            }
+            val read=async { runCatching {client.poll()}.exceptionOrNull() }
+            failed.await()
+            when(stop) {
+                "revocation" -> {
+                    permitted=false
+                    assertEquals("BRIDGE_AUTHORITY_CHANGED",read.await()?.message)
+                }
+                "network-cancel" -> {
+                    client.cancelNetwork()
+                    assertTrue(read.await() is CancellationException)
+                }
+                else -> read.cancelAndJoin()
+            }
+            assertEquals(2,wire.calls.size)
+        }
     }
     @Test fun phoneRoleCapabilityIsSeparateAndResultAckBindsTheExactActualContent()=runBlocking {
         val wire=Wire();val client=PcExternalAgentClient(capture,wire)

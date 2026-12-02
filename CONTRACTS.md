@@ -1,5 +1,11 @@
 # Galaxy Local Agent implementation contracts
 
+## Ordinary queue and session recovery
+
+- For an ordinary tool-enabled chat that never started, queue admission may reattach a missing foreground-service receipt to the original run after process loss. It checks the saved submission, thread, branch and project before tracking. Existing denials and runs with execution history keep their own recovery rules.
+- An authenticated Android session or provider status read, or an evidence read, may repeat once after a socket interruption. The retry keeps the same session and phone capability and rechecks live authority. A PC MCP client waiting for a submitted call may retry only that call's receipt GET on a transient transport failure, up to twice within the original deadline and expiry. An ambiguous submission remains unresolved.
+- The PC broker includes the immutable registered `maxToolCalls` in agent-role status and plan responses. The MCP validates both session sequence and receipts against that limit. Older brokers default to 18, and only a plan-required session may have an extended limit up to 128. Phone-role response schemas stay compatible.
+
 ## Autonomous goal recovery
 
 - A settled model quota stop may schedule another wait after the first two retries only when the original cloud grant is present and the native journal shows zero calls before any plan or observed step. A wait alone cannot renew the segment, tool or active-time budget. Existing cancellation, scope and wait deadlines apply.
