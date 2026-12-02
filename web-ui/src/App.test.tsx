@@ -488,11 +488,23 @@ describe('native conversation', () => {
     expect(host.querySelector('.bottom-nav')).toBeNull()
   })
 
+  it('keeps plain conversation and memory lookup free of a running task card', () => {
+    mount()
+    const message: Snapshot['messages'][number] = { id: 'recall-request', role: 'user', text: '우리 가족은 몇 명이야?' }
+    const task = { id: 'run-a', messageId: message.id, phase: 'running', label: '답하는 중', detail: '', canCancel: true }
+    snapshot(running({ messages: [message], tasks: [task] }))
+    expect(host.querySelector('#work-run-a')).toBeNull()
+    snapshot(running({ messages: [message], tasks: [{ ...task, evidence: [{ id: 'recall', kind: 'action',
+      label: '개인 기억 검색', detail: '', state: 'running' }] }] }))
+    expect(host.querySelector('#work-run-a')).toBeNull()
+  })
+
   it('places a running browser task below its request and keeps the same card with its result', () => {
     mount()
     const message: Snapshot['messages'][number] = { id: 'web-request', role: 'user', text: '사이트 진도를 확인해줘.' }
     const task = { id: 'run-a', messageId: message.id, phase: 'running', label: '웹 작업', detail: '사이트 읽는 중', canCancel: true }
-    snapshot({ ...running(), singleConversation: true, messages: [message], tasks: [task] })
+    snapshot({ ...running(), singleConversation: true, messages: [message],
+      tasks: [{ ...task, progress: { done: 0, total: 2, unit: 'lecture' } }] })
     expect(host.querySelector('.message--user + #work-run-a [role="progressbar"]')).not.toBeNull()
     expect(host.querySelectorAll('#work-run-a')).toHaveLength(1)
     snapshot({ ...base, singleConversation: true, messages: [message, { id: 'web-result', role: 'assistant', text: '진도를 확인했어요.' }],
@@ -1339,7 +1351,7 @@ describe('native conversation', () => {
       mount()
       snapshot({ ...running(), singleConversation: true, messages: [message], tasks: [
         { id: 'run-a', phase: 'running', label: '온라인 교육', detail: '영상 재생 중', canCancel: true,
-          startedAt: new Date('2026-11-24T12:00:00Z').getTime() },
+          startedAt: new Date('2026-11-24T12:00:00Z').getTime(), progress: { done: 0, total: 1, unit: 'lecture' } },
         { id: 'older', phase: 'completed', label: '이전 작업', detail: '', canCancel: false },
       ] })
       expect(host.querySelector('.header-work')?.textContent).toContain('0:30')

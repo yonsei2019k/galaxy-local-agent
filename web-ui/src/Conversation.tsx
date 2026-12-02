@@ -426,8 +426,10 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const reportTasks = tasks.filter(task => {
     if (task.phase === 'waiting_input' && !task.liveReport) return false
     const answer = answerFor(task)
+    const report = runReport(task, answer)
+    if (task.phase === 'running' && !report.hasWork && !report.additionalEvidence.length) return false
     return !(task.phase === 'completed' && answer?.text.trim() && !answer.executionReport?.length &&
-      !runReport(task, answer).hasWork && !task.evidence?.some(row => !row.kind && row.detail.trim()))
+      !report.hasWork && !task.evidence?.some(row => !row.kind && row.detail.trim()))
   })
   for (const task of reportTasks) {
     const answer = answerFor(task)
