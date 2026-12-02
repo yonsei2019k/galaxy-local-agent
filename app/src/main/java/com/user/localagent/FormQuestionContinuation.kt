@@ -2,6 +2,7 @@ package com.user.localagent
 
 import com.user.localagent.compute.PC_FORM_DRAFT_OBSERVED
 import com.user.localagent.compute.respondentFormId
+import com.user.localagent.core.GoalToolCatalog
 import com.user.localagent.core.PcBrowserToolCatalog
 import com.user.localagent.core.SkillToolCatalog
 import com.user.localagent.core.VerificationState
@@ -53,8 +54,9 @@ internal fun resumableFormId(evidence:JsonObject,actual:Collection<PhoneAgentExe
             continue
         }
         if(!result.success||result.verification!=VerificationState.VERIFIED||result.effectNotApplied)return null
-        // A mail or document lookup can lead to this form without changing the browser or the service.
-        if(p.tool in SkillToolCatalog.names || ConnectionCatalog.tools[p.tool]?.writes==false)continue
+        // These reads can supply context without changing the survey or the goal.
+        if(p.tool in SkillToolCatalog.names || p.tool in GoalToolCatalog.contextReadNames ||
+            ConnectionCatalog.tools[p.tool]?.writes==false)continue
         if(p.tool!=PcBrowserToolCatalog.READ&&p.tool!=PcBrowserToolCatalog.OPEN&&
             !(p.tool==PcBrowserToolCatalog.ACTION&&(result.verificationSummary==PC_FORM_DRAFT_OBSERVED||
                 p.arguments["action"]==JsonPrimitive("scroll"))))return null

@@ -89,6 +89,17 @@ class FormQuestionContinuationTest {
         assertNull(resume(execution(1,"create_gmail_draft","saved"),document,open,next))
         assertNull(resume(execution(1,"read_unknown_extension","read"),document,open,next))
     }
+    @Test fun aVerifiedGoalReadDoesNotPreventReplyingToTheObservedSurvey(){
+        val open=execution(2,PcBrowserToolCatalog.OPEN,"opened")
+        val actions=(3..6).map {execution(it,PcBrowserToolCatalog.ACTION,PC_FORM_DRAFT_OBSERVED)}
+        val read=execution(7,PcBrowserToolCatalog.READ,"read")
+        val goal=execution(1,GoalToolCatalog.GET,"goal read")
+        val calls=listOf(goal,open)+actions+read
+        assertEquals("sample",resumableFormId(evidence(*calls.toTypedArray()),calls))
+        val mutation=listOf(execution(1,GoalToolCatalog.UPDATE,"goal changed"))+calls.drop(1)
+        assertNull(resumableFormId(evidence(*mutation.toTypedArray()),mutation))
+        assertNull(resumableFormId(evidence(goal),listOf(goal)))
+    }
     @Test fun replyKeepsItsOwnRoomAndBrowserAcrossQueueRestore(){
         val parent=QueuedChatRequest(root,"room","branch",null,"test",ExternalAgentSettings.MODEL_ID,false,emptyList(),"message",
             capturedPcRevision=1L,allowExternalAgent=true,externalAgentRevision=3L)
