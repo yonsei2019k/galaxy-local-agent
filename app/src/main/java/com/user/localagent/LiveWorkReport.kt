@@ -107,7 +107,10 @@ internal fun liveWorkReport(events:List<UiRunActivityEvent>,goal:String?=null):J
         .map{visibleActivityText(it.reportDetail,240)}.filter(String::isNotBlank).distinct().take(8)
     // The host supplies trace sequence order. A tool's displayed start time may predate its result.
     val rows = events.filter { event ->
-        (event.kind == UiWorkEventKind.TOOL && event.evidence != UiWorkEvidence.NONE) ||
+        (event.kind == UiWorkEventKind.TOOL && event.evidence != UiWorkEvidence.NONE &&
+            com.user.localagent.externalagent.CloudAgentFinals.quietRecallTools.none {
+                ToolReportLabels.label(it)==event.label.substringBefore(" · ")
+            }) ||
             (event.kind == UiWorkEventKind.FILE && event.evidence == UiWorkEvidence.VERIFIED)
     }.distinctBy { it.id }
     val distinctRows=rows.asReversed().distinctBy { event ->

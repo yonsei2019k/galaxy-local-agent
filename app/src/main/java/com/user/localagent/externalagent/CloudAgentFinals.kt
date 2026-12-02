@@ -13,6 +13,9 @@ import kotlinx.serialization.json.*
 
 /** Owner-facing endings of a cloud phone-agent run that are decided without new authority. */
 object CloudAgentFinals {
+    internal val quietRecallTools=setOf("search_memories","search_conversation_history")
+    internal fun isQuietRecall(tools:Set<String>):Boolean =
+        tools.isNotEmpty()&&quietRecallTools.containsAll(tools)
     const val PREPARED_PAUSE="작성 화면 열어 둠 · 보냈는지 저장했는지는 아직 모름"
     private const val LEGACY_TOOL_FREE_PREFIX="휴대폰 도구로 확인하지 않고 클라우드 모델이 생성한 답변입니다. 기기 자료나 현재 시각을 조회한 근거는 없습니다."
 

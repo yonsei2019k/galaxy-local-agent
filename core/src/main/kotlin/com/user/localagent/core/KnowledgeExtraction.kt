@@ -9,6 +9,9 @@ object KnowledgeExtraction {
     private val reported=Regex("라고(?:했|하|말|적|쓰)|라는(?:말|문장|내용)|메시지내용|메일내용|문자내용|다음(?:문장|텍스트|문서|내용)|아래(?:문장|텍스트|문서|내용)|선택한문서|가져온문서")
     private val relations="아들|딸|아내|남편|배우자|어머니|아버지|엄마|아빠"
     private val count=Regex("^(?:나는|난|저는|전|내게는|나에게는|저에게는)\\s*(아들|딸)(?:이|은|는)?\\s*(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|[1-9][0-9]?)\\s*명(?:이|은|는)?\\s*(?:있어|있어요|있다|있습니다|이야|입니다)$")
+    private val householdSize=Regex("^(?:우리|저희|내|제)\\s*(?:집|가족)(?:\\s*(?:구성원|인원))?(?:은|는|이|가)?\\s*(?:모두|총)?\\s*(한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|[1-9][0-9]?)\\s*(?:명|인\\s*가족)(?:이야|예요|이에요|입니다|이다|이어요)$")
+    private val koreanCounts=mapOf("한" to 1,"두" to 2,"세" to 3,"네" to 4,"다섯" to 5,
+        "여섯" to 6,"일곱" to 7,"여덟" to 8,"아홉" to 9,"열" to 10)
     private val presence=Regex("^(?:나는|난|저는|전|내게는|나에게는|저에게는)\\s*($relations)(?:이|가|은|는)?\\s*(있어|있어요|있다|있습니다|없어|없어요|없다|없습니다)$")
     private val name=Regex("^(?:내|제|나의|저의|우리)\\s*($relations)(?:의)?\\s*이름(?:은|는)\\s*([가-힣A-Za-z][가-힣A-Za-z· ]{0,30}?)(?:이야|야|예요|이에요|입니다|이다)$")
     private val preference=Regex("^(?:나는|난|저는|전)\\s*(.{1,100}?)(?:을|를)?\\s*(좋아해|좋아해요|좋아한다|좋아합니다|선호해|선호해요|선호한다|선호합니다|싫어해|싫어해요|싫어한다|싫어합니다)$")
@@ -35,10 +38,16 @@ object KnowledgeExtraction {
             if(sentence.isBlank()||reported.containsMatchIn(compact)||sensitive.containsMatchIn(compact)||authority.containsMatchIn(compact))continue
             if(Regex("아니야|아니에요|아닙니다|아닌|안좋아|안선호|좋아하지|선호하지").containsMatchIn(compact))continue
             fun add(predicate:String,value:String,tag:String){facts+=ExtractedKnowledgeFact(predicate,value,sentence.take(200),true,1.0,listOf("owner_direct",tag,"assertion_only"))}
+            val household=householdSize.matchEntire(sentence)
+            if(household!=null){
+                val number=household.groupValues[1]
+                val amount=koreanCounts[number]?:number.toInt()
+                if(amount in 1..20)add("family.size",amount.toString(),"family")
+                continue
+            }
             val counted=count.matchEntire(sentence)
             if(counted!=null){
-                val numbers=mapOf("한" to 1,"두" to 2,"세" to 3,"네" to 4,"다섯" to 5,"여섯" to 6,"일곱" to 7,"여덟" to 8,"아홉" to 9,"열" to 10)
-                val amount=numbers[counted.groupValues[2]]?:counted.groupValues[2].toInt()
+                val amount=koreanCounts[counted.groupValues[2]]?:counted.groupValues[2].toInt()
                 if(amount in 1..20)add("family.${if(counted.groupValues[1]=="아들")"sons" else "daughters"}.count",amount.toString(),"family")
                 continue
             }

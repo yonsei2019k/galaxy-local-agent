@@ -4,6 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class KnowledgeExtractionTest {
+    @Test fun recordsExplicitHouseholdSizeWithoutTreatingAQuestionOrChildCountAsTheTotal() {
+        for(text in listOf("우리 가족은 네 명이에요.", "우리집은 총 4인 가족이야.")) {
+            val fact=KnowledgeExtraction.directOwnerStatements(text).single()
+            assertEquals("family.size",fact.predicate)
+            assertEquals("4",fact.value)
+        }
+        assertTrue(KnowledgeExtraction.directOwnerStatements("우리 가족은 몇 명이에요?").isEmpty())
+        assertTrue(KnowledgeExtraction.directOwnerStatements("친구 가족은 네 명이에요.").isEmpty())
+        assertTrue(KnowledgeExtraction.directOwnerStatements("나는 아들이 두 명 있어.").none {it.predicate=="family.size"})
+    }
     @Test fun explicitFirstPersonSonAndDaughterCountsAreRecordedWithoutGuesses(){
         val facts=KnowledgeExtraction.directOwnerStatements("나는 아들이 두 명 있어. 저는 딸이 한 명 있어요.")
         assertEquals(listOf("family.sons.count","family.daughters.count"),facts.map {it.predicate})

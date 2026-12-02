@@ -24,6 +24,20 @@ class CloudConversationContextTest {
         assertNull(build(listOf(turn(1).copy(sourceConfirmed=false))))
     }
 
+    @Test fun olderScopedOwnerStatementFitsWithoutDisplacingTheLatestTurn(){
+        val old=turn(1,text="우리 가족은 네 명이에요.").copy(relevantOwnerStatement=true)
+        val otherRoom=turn(2,text="다른 대화의 개인 정보").let {
+            it.copy(binding=it.binding.copy(threadId="other"),relevantOwnerStatement=true)
+        }
+        val latest=turn(30,text="정정 네 명 중 한 명은 따로 살아요.")
+        val rows=turns(checkNotNull(build(listOf(old,otherRoom)+(3..16).map {turn(it)}+latest)))
+        val bodies=rows.map {it.getValue("text").jsonPrimitive.content}
+        assertTrue(old.text in bodies)
+        assertEquals(latest.text,bodies.last())
+        assertFalse(otherRoom.text in bodies)
+        assertTrue("가족" in CloudConversationContext.recallTerms("우리가족구성원 몇 명이야?"))
+    }
+
     @Test fun exactWireShapePreservesTextAndOriginalMessageOrder(){
         val result=checkNotNull(build(listOf(turn(1,text="한 줄\n두  칸 😀"),turn(1,"assistant","확인한 결과"))))
         assertEquals(setOf("version","recentTurns","previousTask"),result.keys)

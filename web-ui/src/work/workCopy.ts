@@ -1,7 +1,7 @@
 import type { LiveWorkReport } from '../bridge'
 import { friendlyStep } from './workPresentation'
 
-const internal = /^(?:모델 추론|후속 조건 검증 기록|답변 구간 저장 확인|개인 기억 검색|필요한 자료 챙기기|준비 단계|생각하는 중|생각 끝|답 쓰는 중|답 저장함)$/
+const internal = /^(?:모델 추론|후속 조건 검증 기록|답변 구간 저장 확인|개인 기억 검색|집합 대화 기록 조회|필요한 자료 챙기기|준비 단계|생각하는 중|생각 끝|답 쓰는 중|답 저장함)$/
 const browserStep = /^(?:사이트 조작|사이트 열기|사이트 화면 확인|사이트 화면을 읽었어요|웹페이지 열기|웹페이지 읽기|웹페이지를 읽었어요)$/
 
 export function sameWorkCopy(a: string, b: string): boolean {

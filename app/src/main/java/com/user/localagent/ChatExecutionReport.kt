@@ -104,6 +104,7 @@ internal object ChatExecutionReport {
         val (call,result)=observed
         if(result.id!=call.id||call.name !in ToolRegistry.definitions)return history
         val tool=call.name
+        if(tool in com.user.localagent.externalagent.CloudAgentFinals.quietRecallTools)return history
         val label=ToolReportLabels.label(tool)
         if(!result.success || result.effectNotApplied || result.verification!=VerificationState.VERIFIED){
             val auth=tool in browser && result.verificationSummary in setOf("PHONE_BROWSER_AUTH_REQUIRED","PC_BROWSER_AUTH_REQUIRED")

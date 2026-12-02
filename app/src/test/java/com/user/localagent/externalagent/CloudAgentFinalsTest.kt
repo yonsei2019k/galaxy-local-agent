@@ -7,6 +7,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CloudAgentFinalsTest {
+    @Test fun onlyReadOnlyMemoryWorkGetsTheQuietPresentation() {
+        assertTrue(CloudAgentFinals.isQuietRecall(setOf("search_memories","search_conversation_history")))
+        assertFalse(CloudAgentFinals.isQuietRecall(emptySet()))
+        assertFalse(CloudAgentFinals.isQuietRecall(setOf("search_memories","save_memory")))
+        assertFalse(CloudAgentFinals.isQuietRecall(setOf("search_memories","get_current_datetime")))
+    }
     private fun observation(sequence:Int,tool:String,success:Boolean,state:VerificationState,
         withheld:Boolean=false,noEffect:Boolean=false):PhoneAgentExecution {
         val id="10000000-0000-4000-8000-"+sequence.toString().padStart(12,'0')

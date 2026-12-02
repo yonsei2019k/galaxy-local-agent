@@ -144,6 +144,7 @@ class ChatConverters {
         SELECT m.* FROM messages m
         JOIN chat_branch_messages b ON b.messageId = m.id
         WHERE b.branchId = :branchId AND m.threadId = :threadId
+          AND (:ownerTerm IS NULL OR (m.role = 'user' AND instr(lower(m.text), lower(:ownerTerm)) > 0))
           AND b.position < (
               SELECT a.position FROM chat_branch_messages a
               JOIN messages anchor ON anchor.id = a.messageId
@@ -152,7 +153,7 @@ class ChatConverters {
           )
         ORDER BY b.position DESC LIMIT :limit
     """)
-    suspend fun messagesBeforeUserAnchor(threadId: String, branchId: String, anchorMessageId: String, limit: Int): List<MessageRecord>
+    suspend fun messagesBeforeUserAnchor(threadId: String, branchId: String, anchorMessageId: String, limit: Int, ownerTerm: String?): List<MessageRecord>
     @Query("""SELECT EXISTS(SELECT 1 FROM messages m JOIN chat_branch_messages b ON b.messageId=m.id
         JOIN chat_threads t ON t.id=m.threadId AND t.activeBranchId=b.branchId
         WHERE t.id=:threadId AND t.deletedAt IS NULL AND b.branchId=:branchId AND m.id=:messageId)""")
@@ -1212,11 +1213,12 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
 
     /** Capture the bounded history before the queued request, in branch order. */
     internal suspend fun contextBeforeUserMessage(
-        threadId: String, branchId: String, anchorMessageId: String, limit: Int,
+        threadId: String, branchId: String, anchorMessageId: String, limit: Int, ownerTerm: String? = null,
     ): List<MessageRecord> = database.withTransaction {
         require(limit in 1..32)
         activeBranch(threadId, branchId)
-        dao.messagesBeforeUserAnchor(threadId, branchId, anchorMessageId, limit).asReversed()
+        require(ownerTerm == null || ownerTerm.length in 2..32)
+        dao.messagesBeforeUserAnchor(threadId, branchId, anchorMessageId, limit, ownerTerm).asReversed()
             .map { message -> message.copy(text = fullMessageText(message.id)) }
     }
     /** UTF-8 complete branch history. Caller selects an explicit export destination. */

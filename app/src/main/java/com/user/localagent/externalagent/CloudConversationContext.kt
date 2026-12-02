@@ -30,7 +30,7 @@ object CloudConversationContext {
     )
     data class Turn(
         val binding:Binding,val role:String,val text:String,
-        val sourceConfirmed:Boolean,val deleted:Boolean=false,
+        val sourceConfirmed:Boolean,val deleted:Boolean=false,val relevantOwnerStatement:Boolean=false,
     )
     data class PreviousTask(
         val binding:Binding,val status:String,val ownerRequest:String,val goal:String,
@@ -90,8 +90,12 @@ object CloudConversationContext {
                 fits(priority.map{priorityRow(it,limit)})
             }
             priority.forEach{selected[it]=priorityRow(it,turnLimit)}
-            val older = eligibleTurns.indices.reversed().asSequence()
+            val olderByRecency = eligibleTurns.indices.reversed().asSequence()
                 .filterNot(selected::containsKey)
+            val recalled = olderByRecency.filter { index ->
+                eligibleTurns[index].role=="user" && eligibleTurns[index].relevantOwnerStatement
+            }.take(2).toList()
+            val older = (recalled.asSequence()+olderByRecency.filterNot {it in recalled})
                 .take(MAX_TURNS - selected.size)
                 .map { index -> index to turnJson(eligibleTurns[index], MAX_TURN_CHARS) }
                 .toList()
@@ -124,6 +128,15 @@ object CloudConversationContext {
             goalLimit=largestFitting(MIN_GOAL_CHARS,MAX_GOAL_CHARS){fits(selected.values.toList(),goal=it)}
         }
         return envelope(selected.values.toList(),taskValue()).also {check(bytes(it)<=MAX_UTF8_BYTES)}
+    }
+
+    /** Lookup terms only. They don't choose a tool, task type, or answer. */
+    internal fun recallTerms(request:String):List<String> {
+        if(request.length !in 2..300)return emptyList()
+        val words=Regex("[\\p{L}\\p{N}]{2,32}").findAll(request).take(8).map {it.value}.toList()
+        val koreanParts=words.filter {it.length>=3&&it.all {c->c in '가'..'힣'}}
+            .flatMap {token->listOf(token.take(2),token.takeLast(2))+token.windowed(2).drop(1)}
+        return (words+koreanParts).distinct().take(12)
     }
 
     private fun cloudCapture(binding:Binding):Boolean =
