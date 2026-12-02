@@ -159,9 +159,10 @@ class WorkerTransport:
     There is no retry after an ambiguous HTTP failure, including a POST timeout.
     """
 
-    def __init__(self, binding, home=None):
+    def __init__(self, binding, home=None, *, config_loader=None):
         self.binding = binding
         self.home = Path(home or os.environ.get("ZIPHAP_COMPUTE_HOME", r"D:\ZipHap\Compute"))
+        self.config_loader = config_loader
         self._config = None
         self._opener = None
 
@@ -169,10 +170,13 @@ class WorkerTransport:
         if self._config is not None:
             return
         try:
-            os.environ["LOCALAPPDATA"] = str(self.home.parent.parent)
-            sys.path.insert(0, str(self.home / "worker"))
-            from security import load
-            config = load()
+            if self.config_loader is None:
+                os.environ["LOCALAPPDATA"] = str(self.home.parent.parent)
+                sys.path.insert(0, str(self.home / "worker"))
+                from security import load
+                config = load()
+            else:
+                config = self.config_loader()
             port, token = config["port"], config["token"]
             if (type(port) is not int or not 1 <= port <= 65535
                     or not isinstance(token, str) or not token

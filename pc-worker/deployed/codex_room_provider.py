@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import runpy
 import sqlite3
 import subprocess
 import threading
@@ -90,11 +91,35 @@ def _native_id(value):
     return value
 
 
-def build_room_launch(config, bootstrap, home):
+DIRECT_MARKER = ".ziphap-room-direct-tools-v1"
+DIRECT_SCHEMAS = (
+    {"type": "function", "name": "list_device_tools",
+     "description": "Read the current request's approved tool names and argument schemas, including plan_task when required.",
+     "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    {"type": "function", "name": "call_device_tool",
+     "description": "Call one approved ZipHap tool by name using the JSON object described by list_device_tools.",
+     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"},
+                     "arguments": {"type": "object", "additionalProperties": True}},
+                     "required": ["name", "arguments"], "additionalProperties": False}},
+)
+
+
+def open_direct_gateway(config, bootstrap):
+    # The configured gateway is already pinned for the MCP route. Reuse its validation
+    # and broker calls in the worker, without launching its stdio server.
+    path = _pin(config.mcp_script, config.mcp_script_sha256)
+    try:
+        from security import HOME, load
+        module = runpy.run_path(path)
+        binding = module["Binding"].from_environment({BOOTSTRAP_ENV: bootstrap_secret(bootstrap)})
+        transport = module["WorkerTransport"](binding, HOME, config_loader=load)
+        return module["Gateway"](binding, transport), module["BridgeError"]
+    except (OSError, ImportError, KeyError, TypeError, ValueError):
+        raise ProviderError("ROOM_CODEX_DIRECT_CONFIG") from None
+
+
+def build_room_launch(config, bootstrap, home, *, direct=False):
     exe = _pin(config.executable, config.executable_sha256)
-    script = _pin(config.mcp_script, config.mcp_script_sha256)
-    if not config.python.is_absolute() or not config.python.is_file():
-        raise ProviderError("PROVIDER_CONFIGURATION")
     args = [exe, "app-server", "--listen", "stdio://"]
     for feature in DISABLED_FEATURES:
         args.extend(["--disable", feature])
@@ -103,14 +128,21 @@ def build_room_launch(config, bootstrap, home):
     settings = {
         "approval_policy": "never", "sandbox_mode": "read-only", "web_search": "disabled",
         "project_doc_max_bytes": 0, "model_provider": "openai", "forced_login_method": "chatgpt",
+        # App Server uses this host for native dynamic callbacks, even without MCP.
         "history.persistence": "none", "features.code_mode_host": True,
-        "mcp_servers.ziphap_device.command": str(config.python),
-        "mcp_servers.ziphap_device.args": ["-I", "-B", script],
-        "mcp_servers.ziphap_device.env_vars": [BOOTSTRAP_ENV],
-        "mcp_servers.ziphap_device.required": True,
-        "mcp_servers.ziphap_device.tool_timeout_sec": 180,
-        "mcp_servers.ziphap_device.default_tools_approval_mode": "approve",
     }
+    if not direct:
+        script = _pin(config.mcp_script, config.mcp_script_sha256)
+        if not config.python.is_absolute() or not config.python.is_file():
+            raise ProviderError("PROVIDER_CONFIGURATION")
+        settings.update({
+            "mcp_servers.ziphap_device.command": str(config.python),
+            "mcp_servers.ziphap_device.args": ["-I", "-B", script],
+            "mcp_servers.ziphap_device.env_vars": [BOOTSTRAP_ENV],
+            "mcp_servers.ziphap_device.required": True,
+            "mcp_servers.ziphap_device.tool_timeout_sec": 180,
+            "mcp_servers.ziphap_device.default_tools_approval_mode": "approve",
+        })
     for key, value in settings.items():
         args.extend(["-c", key + "=" + json.dumps(value, ensure_ascii=False)])
     env = subscription_environment()
@@ -118,16 +150,20 @@ def build_room_launch(config, bootstrap, home):
                  "CODEX_CONFIG", "CODEX_HOME", "CODEX_SQLITE_HOME"):
         env.pop(name, None)
     env.update(CODEX_HOME=str(home), CODEX_SQLITE_HOME=str(home), RUST_LOG="off")
-    env[BOOTSTRAP_ENV] = bootstrap_secret(bootstrap)
+    if direct:
+        env.pop(BOOTSTRAP_ENV, None)
+    else:
+        env[BOOTSTRAP_ENV] = bootstrap_secret(bootstrap)
     return args, env
 
 
 class AppServer:
-    """One owned process and one turn, using a fresh MCP grant for this phone run."""
-    def __init__(self, child, cancelled, deadline):
+    """One owned process and one turn, using a fresh scoped grant for this phone run."""
+    def __init__(self, child, cancelled, deadline, direct_gateway=None):
         self.child = child
         self.cancelled = cancelled
         self.deadline = deadline
+        self.direct_gateway = direct_gateway
         self.incoming = queue.Queue(maxsize=24)
         self.events = deque()
         self.stopped = threading.Event()
@@ -193,6 +229,8 @@ class AppServer:
             if type(message) is not dict:
                 raise ProviderError("ROOM_CODEX_PROTOCOL")
             if "method" in message and "id" in message:
+                if self.direct_gateway is not None and message["method"] == "item/tool/call":
+                    return message
                 # Android approvals travel through the existing broker. This RPC channel
                 # never grants native shell, file, login or permission escalation requests.
                 self.send({"id": message["id"], "error": {"code": -32601, "message": "Use scoped phone tools"}})
@@ -205,11 +243,11 @@ class AppServer:
         self.send({"id": request_id, "method": method, "params": params})
         while True:
             message = self.receive()
-            if message.get("id") == request_id:
+            if "method" not in message and message.get("id") == request_id:
                 if "error" in message or type(message.get("result")) is not dict:
                     raise ProviderError(failure)
                 return message["result"]
-            if message.get("method") in ("item/started", "item/completed", "turn/completed"):
+            if message.get("method") in ("item/started", "item/completed", "turn/completed", "item/tool/call"):
                 if len(self.events) >= 256:
                     raise ProviderError("PROVIDER_OUTPUT_BOUND")
                 self.events.append(message)
@@ -217,10 +255,14 @@ class AppServer:
     def turn_result(self, thread, turn, started, progress):
         answer = None
         calls = 0
+        seen_direct_calls = set()
         while True:
             event = self.events.popleft() if self.events else self.receive()
             method = event.get("method")
             params = event.get("params")
+            if method == "item/tool/call" and self.direct_gateway is not None:
+                calls += self.handle_direct_call(event, thread, turn, seen_direct_calls, calls, progress)
+                continue
             if type(params) is not dict or params.get("threadId") != thread:
                 continue
             if method == "turn/completed":
@@ -236,10 +278,12 @@ class AppServer:
             if type(item) is not dict:
                 raise ProviderError("ROOM_CODEX_PROTOCOL")
             kind = item.get("type")
-            if kind in ("commandExecution", "webSearch", "fileChange", "dynamicToolCall", "imageGeneration"):
+            if kind in ("commandExecution", "webSearch", "fileChange", "imageGeneration"):
+                raise ProviderError("UNEXPECTED_AGENT_TOOL")
+            if kind == "dynamicToolCall" and self.direct_gateway is None:
                 raise ProviderError("UNEXPECTED_AGENT_TOOL")
             if kind == "mcpServerToolCall":
-                if item.get("server") != "ziphap_device":
+                if self.direct_gateway is not None or item.get("server") != "ziphap_device":
                     raise ProviderError("UNEXPECTED_AGENT_TOOL")
                 complete = method == "item/completed"
                 calls += int(complete)
@@ -248,10 +292,64 @@ class AppServer:
                 answer = item.get("text")
                 progress("answering", calls)
 
+    def handle_direct_call(self, event, thread, turn, seen, calls, progress):
+        params = event.get("params")
+        if (type(params) is not dict or params.get("threadId") != thread or params.get("turnId") != turn
+                or params.get("namespace") is not None):
+            raise ProviderError("ROOM_CODEX_PROTOCOL")
+        call_id = _native_id(params.get("callId"))
+        if call_id in seen or len(seen) >= 128:
+            raise ProviderError("ROOM_CODEX_PROTOCOL")
+        seen.add(call_id)
+        gateway, bridge_error = self.direct_gateway
+        name, args = params.get("tool"), params.get("arguments")
+        tool = None
+        success = False
+        try:
+            if name == "list_device_tools" and args == {}:
+                body = gateway.list_tools()
+                success = True
+            elif (name == "call_device_tool" and type(args) is dict and args.keys() == {"name", "arguments"}
+                  and isinstance(args["name"], str) and re.fullmatch(r"[a-z][a-z0-9_]{0,79}", args["name"])):
+                # Allow a model to reuse a known tool name from the prior turn. The
+                # current broker grant still supplies the schema and validates it.
+                tool = args["name"]
+                progress("tool_running", calls, tool)
+                if gateway.catalog is None:
+                    gateway.list_tools()
+                result = gateway.call_tool(tool, args["arguments"], cancel=self)
+                raw = result["content"][0]["text"]
+                code, _, detail = raw.partition(": ")
+                if result["isError"] and code in {"PUBLIC_READ_REPEAT", "RECOVERY_READ_REPEAT"}:
+                    body = {"error": code, "detail": detail}
+                else:
+                    body = _parse(raw)
+                success = not result["isError"]
+                progress("tool_returned", calls + 1, tool)
+            else:
+                raise bridge_error("INVALID_ARGUMENTS")
+        except bridge_error as error:
+            body = {"error": error.code, "detail": error.detail}
+            if tool is not None:
+                progress("tool_returned", calls + 1, tool)
+        self.send({"id": event["id"], "result": {"success": success, "contentItems": [
+            {"type": "inputText", "text": json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))}]}})
+        return int(tool is not None)
+
+    def is_set(self):
+        return self.cancelled.is_set() or time.monotonic() >= self.deadline
+
+    def wait(self, seconds):
+        return self.cancelled.wait(max(0, min(seconds, self.deadline - time.monotonic()))) or self.is_set()
+
 
 def _run_turn(rpc, index, room, run_id, owner_request, conversation_context, read_recovery, instructions,
               cwd, config, allowed_tools, started, progress):
-    rpc.request("initialize", {"clientInfo": {"name": "ziphap_room_agent", "version": "1"}})
+    direct = rpc.direct_gateway is not None
+    init = {"clientInfo": {"name": "ziphap_room_agent", "version": "1"}}
+    if direct:
+        init["capabilities"] = {"experimentalApi": True}
+    rpc.request("initialize", init)
     rpc.send({"method": "initialized"})
     account = rpc.request("account/read", {"refreshToken": False}).get("account")
     if type(account) is not dict or account.get("type") != "chatgpt" or not account.get("email"):
@@ -272,7 +370,10 @@ def _run_turn(rpc, index, room, run_id, owner_request, conversation_context, rea
     if model is not None:
         common["model"] = model
     if resume is None:
-        result = rpc.request("thread/start", {**common, "ephemeral": False})
+        start_thread = {**common, "ephemeral": False}
+        if direct:
+            start_thread["dynamicTools"] = DIRECT_SCHEMAS
+        result = rpc.request("thread/start", start_thread)
     else:
         result = rpc.request("thread/resume", {**common, "threadId": resume, "excludeTurns": True},
                              "ROOM_CODEX_RESUME_FAILED")
@@ -328,8 +429,16 @@ def run_room(config, bootstrap, owner_request, *, room, external_allowed=False, 
     cwd.mkdir(exist_ok=True)
     if cwd.resolve().parent != home or any(cwd.iterdir()):
         raise ProviderError("PROVIDER_CONFIGURATION")
-    args, env = build_room_launch(config, bootstrap, home)
-    instructions = instructions_for(conversation_context, read_recovery, office_persona)
+    direct = (home / DIRECT_MARKER).is_file()
+    if direct:
+        gateway = open_direct_gateway(config, bootstrap)
+        # Persisted App Server threads have a fixed dynamic-tool registration.
+        room = sha256(("direct-tools-v1:" + room).encode("ascii")).hexdigest()
+        args, env = build_room_launch(config, bootstrap, home, direct=True)
+    else:
+        gateway = None
+        args, env = build_room_launch(config, bootstrap, home)
+    instructions = instructions_for(conversation_context, read_recovery, office_persona, direct_tools=direct)
     if config.orchestrate:
         instructions += "\n\n" + skill_body()
     def emit(stage, calls, tool=None):
@@ -344,7 +453,7 @@ def run_room(config, bootstrap, owner_request, *, room, external_allowed=False, 
     tree = rpc = None
     try:
         tree = _ProcessTree(child)
-        rpc = AppServer(child, stop, started + timeout)
+        rpc = AppServer(child, stop, started + timeout, gateway)
         result = _run_turn(rpc, RoomIndex(home), room, bootstrap["parentRunId"], owner_request, conversation_context, read_recovery,
                            instructions, cwd, config, allowed_tools, started, emit)
         rpc.check_live()
