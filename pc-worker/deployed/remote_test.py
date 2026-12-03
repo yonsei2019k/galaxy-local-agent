@@ -13,6 +13,7 @@ MAX_TEXT = 2000
 MAX_PENDING = 8
 MAX_KEPT = 32
 CLAIM_TTL_S = 30 * 60
+PICKUP_REPLAY_S = 60
 KEEP_S = 6 * 3600
 MODEL = re.compile(r'[A-Za-z0-9][A-Za-z0-9._:-]{0,95}')
 STATES = {'completed', 'failed', 'cancelled', 'interrupted', 'paused', 'waiting_approval', 'rejected', 'timeout'}
@@ -105,20 +106,38 @@ class RemoteTestQueue:
                 previous['followed'] = request_id
             return {'requestId': request_id, 'state': 'pending'}
 
-    def claim(self):
+    def claim(self, pickup_id=None):
+        if pickup_id is not None:
+            if not isinstance(pickup_id, str) or not re.fullmatch(
+                    r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', pickup_id):
+                raise RemoteTestError('PICKUP_ID')
+        response = {'request': None, 'receiptVersion': 2, 'conversationVersion': 1}
         with self.lock:
             self._prune()
             self.poll_count += 1
+            if pickup_id is not None:
+                prior = next((item for item in self.items.values() if item.get('pickupId') == pickup_id), None)
+                if prior is not None:
+                    if prior['state'] == 'claimed' and self.monotonic() < prior['pickupReplayUntil']:
+                        response['request'] = self._pickup_payload(prior)
+                    return response
             pending = sorted((i for i in self.items.values() if i['state'] == 'pending'), key=lambda i: i['createdAt'])
             if not pending:
-                return {'request': None, 'receiptVersion': 2, 'conversationVersion': 1}
+                return response
             item = pending[0]
             item['state'] = 'claimed'
             item['claimedAt'] = self.clock()
             item['pollsWhilePending'] = self.poll_count - item['pollsAtEnqueue']
-            fields = ('requestId', 'text', 'model', 'afterRequestId', 'publicResearchOnly')
-            return {'request': {key: item[key] for key in fields if key in item},
-                    'receiptVersion': 2, 'conversationVersion': 1}
+            if pickup_id is not None:
+                item['pickupId'] = pickup_id
+                item['pickupReplayUntil'] = self.monotonic() + PICKUP_REPLAY_S
+            response['request'] = self._pickup_payload(item)
+            return response
+
+    @staticmethod
+    def _pickup_payload(item):
+        fields = ('requestId', 'text', 'model', 'afterRequestId', 'publicResearchOnly')
+        return {key: item[key] for key in fields if key in item}
 
     def report(self, request_id, body):
         request_id = str(uuid.UUID(request_id))

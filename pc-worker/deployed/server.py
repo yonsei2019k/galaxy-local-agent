@@ -156,7 +156,7 @@ class Handler(BaseHTTPRequestHandler):
    self.reply(value,status);return
   if path=='/v1/health' and self.headers.get_all('X-ZipHap-Agent-Capability',[]):
    self.reply({'error':'HEALTH_HOST_ONLY'},403);return
-  if self.command=='GET' and path=='/v1/health':self.reply(MEDIA.health(ENGINE.health())|{'naverPublicSearch':naver_search.configured(),'kopisPublicSearch':kopis_search.configured(),'tagoPublicSearch':travel_public_search.configured(),'seoulReservationSearch':True,'serverId':CONFIG['server_id'],'deviceToolBridge':{'version':1,'publicReadFailureRecovery':1,'restartPolicy':'RAM_ONLY_RESTART_REVOKES','bootstrapLoopbackOnly':True}|AGENT_PROVIDER.health()}|overlay()|resident(self.headers.get('X-ZipHap-Compute-Owner')));return
+  if self.command=='GET' and path=='/v1/health':self.reply(MEDIA.health(ENGINE.health())|{'naverPublicSearch':naver_search.configured(),'kopisPublicSearch':kopis_search.configured(),'tagoPublicSearch':travel_public_search.configured(),'seoulReservationSearch':True,'remotePickupReplay':1,'serverId':CONFIG['server_id'],'deviceToolBridge':{'version':1,'publicReadFailureRecovery':1,'restartPolicy':'RAM_ONLY_RESTART_REVOKES','bootstrapLoopbackOnly':True}|AGENT_PROVIDER.health()}|overlay()|resident(self.headers.get('X-ZipHap-Compute-Owner')));return
   owners=self.headers.get_all('X-ZipHap-Compute-Owner',[])
   if len(owners)>1:raise ValueError('DUPLICATE_OWNER')
   owner=owner_value(owners[0] if owners else None)
@@ -187,8 +187,10 @@ class Handler(BaseHTTPRequestHandler):
      self.reply(REMOTE_TESTS.enqueue(self.body(8192)),201);return
     if self.command=='POST' and path=='/v1/remote/next':
      # Phone side: the owner's time-limited switch decides whether it polls at all.
-     if self.body(64)!={}:raise ValueError('NEXT_SHAPE')
-     self.reply(REMOTE_TESTS.claim());return
+     request=self.body(64)
+     if request=={}:self.reply(REMOTE_TESTS.claim());return
+     if not isinstance(request,dict) or set(request)!={'pickupId'} or request['pickupId'] is None:raise RemoteTestError('NEXT_SHAPE')
+     self.reply(REMOTE_TESTS.claim(request['pickupId']));return
     if item and self.command=='POST' and item[2]:self.reply(REMOTE_TESTS.report(item[1],self.body(65536)));return
     if item and self.command=='GET' and not item[2]:
      if not local:self.reply({'error':'LOCAL_CONTROL_ONLY'},403);return

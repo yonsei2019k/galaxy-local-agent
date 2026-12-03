@@ -38,6 +38,17 @@ class RemoteTestQueueTests(unittest.TestCase):
         with self.assertRaisesRegex(remote.RemoteTestError, 'FOLLOW_UP_UNAVAILABLE'):
             queue.enqueue(follow)
 
+    def test_expired_pickup_replay_does_not_claim_the_next_request(self):
+        queue = remote.RemoteTestQueue(clock=self.clock, monotonic=self.clock)
+        pickup = '7146259e-3c6f-4028-a654-68aac8424278'
+        first = queue.enqueue({'text': 'first'})['requestId']
+        second = queue.enqueue({'text': 'second'})['requestId']
+        self.assertEqual(first, queue.claim(pickup)['request']['requestId'])
+        self.clock.now += remote.PICKUP_REPLAY_S
+        self.assertIsNone(queue.claim(pickup)['request'])
+        self.assertEqual('claimed', queue.status(first)['state'])
+        self.assertEqual('pending', queue.status(second)['state'])
+
     def test_pickup_window_is_typed_and_optional(self):
         for value in (False, 0, 2.5, None, remote.CLAIM_TTL_S + 1):
             with self.assertRaisesRegex(remote.RemoteTestError, 'CLAIM_WINDOW'):

@@ -223,8 +223,8 @@ class ServerAgentAdapterTests(unittest.TestCase):
         request_id = queue.enqueue({'text': 'synthetic'})['requestId']
         path = '/v1/remote/requests/' + request_id
 
-        def dispatch(path, peer, method, authorized=True):
-            ns, _, request, responses, _ = self.make(path, peer=peer, authorized=authorized, body={})
+        def dispatch(path, peer, method, authorized=True, body=None):
+            ns, _, request, responses, _ = self.make(path, peer=peer, authorized=authorized, body=body or {})
             ns.update(REMOTE_TESTS=queue, RemoteTestError=RemoteTestError)
             request.command = method
             ns['Handler'].dispatch(request)
@@ -238,6 +238,22 @@ class ServerAgentAdapterTests(unittest.TestCase):
         self.assertNotIn('pollsWhilePending', payload)
         self.assertEqual(403, dispatch(path, '192.0.2.1', 'GET')[0])
         self.assertEqual(1, dispatch(path, '127.0.0.1', 'GET')[1]['pollsWhilePending'])
+
+        queued = queue.enqueue({'text': 'assignment whose response is lost'})['requestId']
+        waiting = queue.enqueue({'text': 'separate assignment'})['requestId']
+        next_path = '/v1/remote/next'
+        pickup = {'pickupId': '7146259e-3c6f-4028-a654-68aac8424278'}
+        self.assertEqual(400, dispatch(next_path, '192.0.2.1', 'POST', body={'pickupId': None})[0])
+        self.assertEqual(400, dispatch(next_path, '192.0.2.1', 'POST', body={'pickupId': 'invalid'})[0])
+        self.assertEqual(401, dispatch(next_path, '192.0.2.1', 'POST', False, pickup)[0])
+        assigned = dispatch(next_path, '192.0.2.1', 'POST', body=pickup)
+        self.assertEqual(200, assigned[0])
+        self.assertEqual(queued, assigned[1]['request']['requestId'])
+        self.assertEqual(assigned, dispatch(next_path, '192.0.2.1', 'POST', body=pickup))
+        self.assertEqual('pending', queue.status(waiting)['state'])
+        queue.report(queued, {'state': 'completed'})
+        self.assertIsNone(dispatch(next_path, '192.0.2.1', 'POST', body=pickup)[1]['request'])
+        self.assertEqual(waiting, dispatch(next_path, '192.0.2.1', 'POST')[1]['request']['requestId'])
 
     def test_owner_login_routes_require_native_pairing_and_the_existing_work_session(self):
         from browser_agent import BrowserAgent, BrowserError, BrowserWorkSessions

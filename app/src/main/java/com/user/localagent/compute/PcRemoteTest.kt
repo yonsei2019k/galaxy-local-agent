@@ -86,7 +86,7 @@ class PcRemoteTestInbox(private val context:Context,private val app:AppContainer
                 val epoch=settings.epoch
                 val config=runCatching{transport.available()}.getOrNull()
                 if(config==null){delay(20_000);continue}
-                val next=runCatching{transport.json(config,"/v1/remote/next","POST",buildJsonObject{},timeout=10_000)}.getOrNull()
+                val next=claim(config,epoch)
                 val request=next?.get("request") as? JsonObject
                 if(request==null){delay(8_000);continue}
                 val receiptSupported=PcRemoteTestRequest.supportsReceipt(next)
@@ -97,6 +97,20 @@ class PcRemoteTestInbox(private val context:Context,private val app:AppContainer
                 }
             }
         }
+    }
+
+    private suspend fun claim(config:PcConnection,epoch:Long):JsonObject? {
+        val supportsReplay=transport.lastHealth?.get("remotePickupReplay")
+            ?.let{it as? JsonPrimitive}?.let{!it.isString&&it.intOrNull==1}==true
+        val body=buildJsonObject{if(supportsReplay)put("pickupId",UUID.randomUUID().toString())}
+        repeat(if(supportsReplay)2 else 1){
+            if(!settings.enabled()||settings.epoch!=epoch||pairing.snapshot()?.samePair(config)!=true)return null
+            try {
+                return transport.json(config,"/v1/remote/next","POST",body,timeout=10_000)
+            }catch(error:CancellationException){throw error}
+            catch(_:Exception){/* A replay-capable worker can return the same assignment once more. */}
+        }
+        return null
     }
 
     private suspend fun handle(config:PcConnection,raw:JsonObject,receiptSupported:Boolean,conversationSupported:Boolean,epoch:Long){
