@@ -130,7 +130,7 @@ internal fun goalOutcomeProof(call:ToolCall,result:ToolResult):String? {
     val actual=runCatching {Json.parseToJsonElement(result.content).jsonObject}.getOrNull()?:return null
     connectorGoalProof(call,actual)?.let {return goalOutcomeDigest(it)}
     if(call.name!=PcBrowserToolCatalog.READ) {
-        val sha=actual["sha256"]?.jsonPrimitive?.contentOrNull
+        val sha=(actual["sha256"] as? JsonPrimitive)?.takeIf {it.isString}?.content
         if(sha==null||!sha.matches(Regex("[a-f0-9]{64}")))return null
     }
     val proof=when(call.name) {
@@ -157,6 +157,13 @@ internal fun goalOutcomeProof(call:ToolCall,result:ToolResult):String? {
             val target=call.arguments.getValue("url").jsonPrimitive.content
             if(actual["sourceUrl"]!=JsonPrimitive(target))return null
             GoalProofTarget(GoalProofKind.PUBLIC_PDF_SOURCE,target)
+        }
+        "read_project_file" -> {
+            val path=(call.arguments["path"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
+            val text=(actual["text"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
+            if(actual["path"]!=JsonPrimitive(path)||actual["truncated"]!=JsonPrimitive(false)||
+                actual["sha256"]!=JsonPrimitive(goalDigest(text)))return null
+            GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,path)
         }
         "write_project_file"-> {
             val path=actual["path"]?.jsonPrimitive?.contentOrNull?:return null
@@ -201,6 +208,9 @@ internal fun goalCriterionMatches(criterion:GoalCriterion,step:HarnessStep,goal:
             goal!=null && it==it.reviewedDraft(goal) && criterion.text==it.connectorCriterion()) &&
         (it.kind !in setOf(GoalProofKind.GMAIL_SENT,GoalProofKind.CALENDAR_EVENT,GoalProofKind.KAIRB_CERTIFICATE)||criterion.text==it.connectorCriterion())&&
         (it.kind!=GoalProofKind.PROJECT_FILE||criterion.text==it.projectFileCriterion())&&
+        (it.kind!=GoalProofKind.PROJECT_FILE_READ||step.tool=="read_project_file" &&
+            step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied &&
+            criterion.text==it.projectFileReadCriterion())&&
         (it.kind!=GoalProofKind.KAIRB_COMPLETED_COURSE||criterion.text==it.courseListCriterion())&&
             (it.kind!=GoalProofKind.BROWSER_PDF_SOURCE||criterion.text==it.browserPdfCriterion())&&
             (it.kind!=GoalProofKind.BROWSER_PLAYBACK_ENDED||criterion.text==it.playbackCriterion())&&
@@ -219,7 +229,7 @@ internal fun goalMilestoneKey(step:HarnessStep):String? =
         goalProgressKey(step)
     else null
 
-internal fun goalCriterionEvidenceTool(tool:String):Boolean=tool in setOf("prepare_email","save_public_pdf","save_browser_pdf","write_project_file",PcBrowserToolCatalog.READ,"send_gmail_message","create_google_calendar_event")
+internal fun goalCriterionEvidenceTool(tool:String):Boolean=tool in setOf("prepare_email","save_public_pdf","save_browser_pdf","write_project_file","read_project_file",PcBrowserToolCatalog.READ,"send_gmail_message","create_google_calendar_event")
 
 internal fun goalCriterionEvidence(request:QueuedChatRequest,current:List<HarnessStep>):Map<String,HarnessStep> =
     (request.goalLedger.map {it.step}+current).mapNotNull {step->

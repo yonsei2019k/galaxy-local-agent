@@ -76,7 +76,7 @@ enum class GoalStatus {
 }
 
 @Serializable
-enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED }
+enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, PROJECT_FILE_READ, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED }
 
 @Serializable
 data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
@@ -96,6 +96,11 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
     fun projectFileCriterion():String {
         require(kind==GoalProofKind.PROJECT_FILE)
         return "프로젝트 파일 「$target」 저장 확인"
+    }
+
+    fun projectFileReadCriterion():String {
+        require(kind==GoalProofKind.PROJECT_FILE_READ)
+        return "프로젝트 파일 「$target」 내용 읽기 확인"
     }
 
     fun connectorCriterion():String {
@@ -174,7 +179,7 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
                 require(java.time.OffsetDateTime.parse(fields[3]).isAfter(java.time.OffsetDateTime.parse(fields[2])))
             }
             GoalProofKind.PUBLIC_PDF_SOURCE,GoalProofKind.BROWSER_PDF_SOURCE,GoalProofKind.BROWSER_PLAYBACK_ENDED->require(WebAgentPolicy.urlAllowed(target)&&target.startsWith("https://")&&'#' !in target)
-            GoalProofKind.PROJECT_FILE->require(ProjectPaths.segments(target).joinToString("/")==target)
+            GoalProofKind.PROJECT_FILE,GoalProofKind.PROJECT_FILE_READ->require(ProjectPaths.segments(target).joinToString("/")==target)
             GoalProofKind.KAIRB_COMPLETED_COURSE->require(target.length in 1..240&&target==target.trim()&&target.none(Char::isISOControl))
         }
         val maxTarget=if(kind==GoalProofKind.PDF_EMAIL_DRAFT && connectorFields().size==3)570 else 500

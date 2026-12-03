@@ -265,6 +265,35 @@ class GoalSegmentAutopilotTest {
         assertFalse(goalCriterionEvidenceTool(GoalProgressToolCatalog.VERIFY))
     }
 
+    @Test fun onlyACompleteReadOfTheExactProjectFileProvesItsReadCriterion() {
+        val path="fixtures/result.txt"
+        val body="확인 코드 QA"
+        val call=ToolCall("file-read","read_project_file",buildJsonObject {put("path",path)})
+        val content=buildJsonObject {
+            put("path",path);put("text",body);put("sha256",goalDigest(body));put("truncated",false)
+        }
+        val result=ToolResult(call.id,true,content.toString(),VerificationState.VERIFIED,"Read")
+        val proof=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,path)
+        val criterion=GoalCriterion("read",proof.projectFileReadCriterion(),proofTarget=proof)
+        val step=HarnessStep(call,StepEvidence(call.name,VerificationState.VERIFIED,"Read",
+            auditId="proof-read",outcomeProof=goalOutcomeProof(call,result)))
+        assertEquals(goalOutcomeDigest(proof),step.evidence.outcomeProof)
+        assertTrue(goalCriterionMatches(criterion,step))
+
+        val writeProof=GoalProofTarget(GoalProofKind.PROJECT_FILE,path)
+        assertFalse(goalCriterionMatches(criterion.copy(text=writeProof.projectFileCriterion(),proofTarget=writeProof),step))
+        assertFalse(goalCriterionMatches(criterion.copy(text="분석 완료"),step))
+        for((field,value) in listOf(
+            "path" to JsonPrimitive("other/result.txt"),
+            "text" to JsonPrimitive("partial"),
+            "sha256" to JsonPrimitive("a".repeat(64)),
+            "truncated" to JsonPrimitive(true)
+        )) {
+            assertNull(goalOutcomeProof(call,result.copy(content=JsonObject(content+(field to value)).toString())))
+        }
+        assertNull(goalOutcomeProof(call,result.copy(verification=VerificationState.UNVERIFIED)))
+    }
+
     @Test fun knownPendingFileReadbackQueuesOnlyTheBoundReadWithoutDroppingPriorMutation() {
         val mutation=HarnessStep("write_project_file",buildJsonObject {put("path","result.txt");put("content","QA")},
             StepEvidence("write_project_file",VerificationState.VERIFIED,"Saved file"))

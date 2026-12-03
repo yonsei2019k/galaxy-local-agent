@@ -45,7 +45,7 @@ class LiveGoalRegisterRecoveryCanary {
         val tag="qa-goal-reconnect-"+UUID.randomUUID()
         val file="fixture.txt"
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
-        val allowed=setOf("read_project_file")
+        val allowed=setOf("read_project_file",GoalToolCatalog.GET,GoalProgressToolCatalog.READ,GoalProgressToolCatalog.VERIFY)
         val settings=ProjectSettings(modelId=model,useOwnerMemory=false,learnOwnerFacts=false,disabledTools=ToolRegistry.definitions.keys-allowed)
         val project=chat.createProject(tag,settings)
         val room=chat.createThread(project.id,tag)
@@ -56,11 +56,12 @@ class LiveGoalRegisterRecoveryCanary {
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
             workspace.write(file,secret)
-            val text="현재 프로젝트에서 read_project_file로 fixture.txt 파일을 정확히 한 번 읽고 파일에 실제로 적힌 확인 코드를 답하세요. 파일을 변경하지 마세요."
+            val proof=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
+            val text="현재 프로젝트에서 fixture.txt 파일을 정확히 한 번 읽고 실제 확인 코드를 답하세요. 파일은 변경하지 마세요. 목표의 파일 읽기 확인은 get_goal과 read_goal_progress에서 확인한 기록을 verify_goal_criterion에 연결해 마쳐 주세요."
             val user=chat.addMessage(room.id,room.activeBranchId,"user",text)
             val parent=chat.createRun(room.id,room.activeBranchId,user.id,model)
             val goal=coordinator.goals.saveGuarded(access,GoalDefinition(threadId=room.id,projectId=project.id,outcome=text,
-                criteria=listOf(GoalCriterion(text="파일에서 실제로 읽은 확인 코드 제시")),status=GoalStatus.ACTIVE,linkedRunIds=listOf(parent.id)))
+                criteria=listOf(GoalCriterion(text=proof.projectFileReadCriterion(),proofTarget=proof)),status=GoalStatus.ACTIVE,linkedRunIds=listOf(parent.id)))
             val segment=GoalSegmentBinding(goal.id,goal.updatedAt,goalWorkDigest(goal),access.scopeKey,access.threadRevision,
                 access.useOwnerMemory,access.memoryEnabled,parent.id,null,null,1,System.currentTimeMillis(),0,0)
             val request=QueuedChatRequest(parent.id,room.id,room.activeBranchId,project.id,text,model,false,emptyList(),user.id,
@@ -95,7 +96,7 @@ class LiveGoalRegisterRecoveryCanary {
                 val originalJob=jobs().single().id
                 status("one_retry_registered")
                 var lastProgress=""
-                withTimeout(if(headless)150_000L else 420_000L) {
+                withTimeout(if(headless)220_000L else 420_000L) {
                     while(true) {
                         val (liveGoal,rows)=coordinator.goalMutation.withLock {
                             checkNotNull(coordinator.goals.loadGuarded(access)) to chat.runsForThread(room.id).associateBy {it.id}
@@ -117,7 +118,9 @@ class LiveGoalRegisterRecoveryCanary {
                             }
                             val fresh=child.previousSteps.drop(child.goalReadbackSeedCount)
                             for(step in fresh) {
-                                check(step.tool in allowed && step.arguments["path"]==JsonPrimitive(file))
+                                check(step.tool in allowed)
+                                if(step.tool!="read_project_file")continue
+                                check(step.arguments["path"]==JsonPrimitive(file))
                                 if(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied) {
                                     check(readSource==null) { "Fixture was read more than once" }
                                     readSource=id
@@ -141,7 +144,11 @@ class LiveGoalRegisterRecoveryCanary {
                                 completedRun=id
                             }
                         }
-                        if(completedRun!=null) {
+                        check(chain.size<=2) { "Verified file read should not queue another goal segment" }
+                        if(completedRun!=null && liveGoal.status==GoalStatus.COMPLETE) {
+                            check(chain==listOf(parent.id,completedRun))
+                            val completed=requireGoalRunBinding(liveGoal,rows.getValue(completedRun))
+                            check(goalCompletionProofsMatch(completed,liveGoal))
                             val state=jobs().single().state
                             if(state.isFinished) {
                                 check(state==WorkInfo.State.SUCCEEDED)
@@ -150,7 +157,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
                             }
-                        } else {
+                        } else if(completedRun==null) {
                             val tip=rows.getValue(chain.last())
                             check(!headless || app.goalWaits.store.get(goal.id)?.foregroundRetry!=true) {
                                 "Android requires the app to be foregrounded for this retry"

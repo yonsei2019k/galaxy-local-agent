@@ -38,6 +38,27 @@ class ScopedGoalToolsTest {
         val result=checkNotNull(tools.execute(create));assertEquals(VerificationState.VERIFIED,result.verification)
         assertEquals(GoalStatus.DRAFT,store.value!!.status);assertTrue(store.value!!.criteria.all {it.status==GoalCriterionStatus.PENDING})
     }
+    @Test fun projectReadProofIsTiedToTheExplicitOwnerPath()=runBlocking {
+        val proof=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,"fixtures/result.txt")
+        val create=ToolCall("read-goal",GoalToolCatalog.CREATE,buildJsonObject {
+            put("outcome","지정된 파일 확인")
+            put("criteria",buildJsonArray {add(proof.projectFileReadCriterion())})
+            put("proofTargets",buildJsonArray {add(buildJsonObject {
+                put("criterionIndex",0);put("kind",proof.kind.name);put("target",proof.target)
+            })})
+        })
+        for((instruction,expected) in listOf(
+            "fixtures/result.txt 파일을 읽어 줘" to proof,
+            "archive/fixtures/result.txt 파일을 읽어 줘" to null,
+            "fixtures/result.txt.bak 파일을 읽어 줘" to null
+        )) {
+            val store=MemoryStore(scope)
+            val tools=ScopedGoalTools(scope,store,{GoalToolCatalog.names},"caller",
+                GoalToolLifecycle {error("lifecycle must not run")},ownerInstruction=instruction)
+            tools.execute(create)
+            assertEquals(expected,store.value!!.criteria.single().proofTarget)
+        }
+    }
     @Test fun staleVersionAndChangedFullAccessCannotMutateOrQuiesce()=runBlocking {
         val store=MemoryStore(scope,goal().copy(updatedAt=2))
         assertTrue(runCatching {tools(store).execute(call(GoalToolCatalog.CLEAR))}.isFailure)
