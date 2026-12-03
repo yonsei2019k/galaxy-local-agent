@@ -100,6 +100,22 @@ class FormQuestionContinuationTest {
         assertNull(resumableFormId(evidence(*mutation.toTypedArray()),mutation))
         assertNull(resumableFormId(evidence(goal),listOf(goal)))
     }
+    @Test fun recoveredPublicLookupKeepsTheVerifiedDraftEligibleForAnAnswer(){
+        val missing=execution(1,"read_webpage","HTTP_STATUS_404")
+        val failed=PhoneAgentExecution(root,"binding",3,missing.proposal,
+            missing.result.copy(success=false,verification=VerificationState.FAILED,effectNotApplied=true))
+        val alternate=execution(2,"search_web","public result")
+        val open=execution(3,PcBrowserToolCatalog.OPEN,"opened")
+        val draft=execution(4,PcBrowserToolCatalog.READ,"read")
+        fun resume(vararg calls:PhoneAgentExecution)=resumableFormId(evidence(*calls),calls.toList())
+        assertEquals("sample",resume(failed,alternate,open,draft))
+        assertNull(resume(failed,alternate))
+        val unclear=PhoneAgentExecution(root,"binding",3,missing.proposal,failed.result.copy(effectNotApplied=false))
+        assertNull(resume(unclear,alternate,open,draft))
+        val changedScope=PhoneAgentExecution(root,"binding",4,missing.proposal,failed.result)
+        assertNull(resume(changedScope,alternate,open,draft))
+    }
+
     @Test fun replyKeepsItsOwnRoomAndBrowserAcrossQueueRestore(){
         val parent=QueuedChatRequest(root,"room","branch",null,"test",ExternalAgentSettings.MODEL_ID,false,emptyList(),"message",
             capturedPcRevision=1L,allowExternalAgent=true,externalAgentRevision=3L)
@@ -112,10 +128,10 @@ class FormQuestionContinuationTest {
     }
     @Test fun anExpiredSessionReopensOnlyItsVerifiedPublicEntry(){
         val original=QueuedChatRequest(root,"room","branch",null,"test","auto",false,emptyList(),"message")
-        fun reopen(entry:String,state:VerificationState=VerificationState.VERIFIED):String? {
-            val step=HarnessStep(PcBrowserToolCatalog.OPEN,buildJsonObject {put("url",entry)},StepEvidence(PcBrowserToolCatalog.OPEN,state,"open"))
-            return formReopenUrl(original.copy(previousSteps=listOf(step)),"sample")
-        }
+        fun step(entry:String,state:VerificationState=VerificationState.VERIFIED)=
+            HarnessStep(PcBrowserToolCatalog.OPEN,buildJsonObject {put("url",entry)},StepEvidence(PcBrowserToolCatalog.OPEN,state,"open"))
+        fun reopen(entry:String,state:VerificationState=VerificationState.VERIFIED)=
+            formReopenUrl(original.copy(previousSteps=listOf(step(entry,state))),"sample")
         val entry=url.replace("formResponse","viewform")
         assertEquals(entry,reopen(entry))
         assertEquals("https://forms.gle/synthetic",reopen("https://forms.gle/synthetic"))
@@ -123,5 +139,8 @@ class FormQuestionContinuationTest {
         assertNull(reopen(url))
         assertNull(reopen(entry.replace("/sample/","/other/")))
         assertNull(reopen(entry,VerificationState.UNVERIFIED))
+        assertEquals(entry,formReopenUrl(original.copy(previousSteps=listOf(step(entry),step(entry))),"sample"))
+        assertNull(formReopenUrl(original.copy(previousSteps=listOf(step(entry),step(url))),"sample"))
+        assertNull(formReopenUrl(original.copy(previousSteps=listOf(step(entry),step(entry,VerificationState.UNVERIFIED))),"sample"))
     }
 }

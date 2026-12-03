@@ -12,13 +12,17 @@ import kotlinx.serialization.json.*
 import java.net.URI
 
 internal const val FORM_OWNER_INPUT="form_owner_input"
+private val PUBLIC_FORM_CONTEXT_READS=setOf("read_webpage","search_web")
 
 /** Only revisit the original public entry URL. Edit-response or prefilled links must
  * not silently turn into a different blank response after an expired browser session. */
 internal fun formReopenUrl(root:QueuedChatRequest,formId:String):String? {
-    val open=root.previousSteps.singleOrNull {it.tool==PcBrowserToolCatalog.OPEN}?:return null
-    if(open.evidence.state!=VerificationState.VERIFIED||open.evidence.effectNotApplied)return null
-    val url=(open.arguments["url"] as? JsonPrimitive)?.contentOrNull?:return null
+    val entries=root.previousSteps.filter {it.tool==PcBrowserToolCatalog.OPEN}
+    val urls=entries.map {open->
+        if(open.evidence.state!=VerificationState.VERIFIED||open.evidence.effectNotApplied)return null
+        (open.arguments["url"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
+    }
+    val url=urls.distinct().singleOrNull()?:return null
     val uri=runCatching {URI(url)}.getOrNull()?:return null
     if(uri.scheme!="https"||uri.port !in setOf(-1,443)||uri.rawUserInfo!=null||uri.rawFragment!=null||
         uri.rawQuery!=null&&!Regex("usp=[A-Za-z0-9_-]+").matches(uri.rawQuery))return null
@@ -53,9 +57,13 @@ internal fun resumableFormId(evidence:JsonObject,actual:Collection<PhoneAgentExe
             currentDraftObserved=false
             continue
         }
+        // A public lookup can supply background or fail without changing the browser draft.
+        if(p.tool in PUBLIC_FORM_CONTEXT_READS&&!result.success&&
+            result.verification==VerificationState.FAILED&&result.effectNotApplied)continue
         if(!result.success||result.verification!=VerificationState.VERIFIED||result.effectNotApplied)return null
         // These reads can supply context without changing the survey or the goal.
         if(p.tool in SkillToolCatalog.names || p.tool in GoalToolCatalog.contextReadNames ||
+            p.tool in PUBLIC_FORM_CONTEXT_READS ||
             ConnectionCatalog.tools[p.tool]?.writes==false)continue
         if(p.tool!=PcBrowserToolCatalog.READ&&p.tool!=PcBrowserToolCatalog.OPEN&&
             !(p.tool==PcBrowserToolCatalog.ACTION&&(result.verificationSummary==PC_FORM_DRAFT_OBSERVED||
