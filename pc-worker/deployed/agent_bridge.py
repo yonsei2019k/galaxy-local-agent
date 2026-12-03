@@ -849,14 +849,15 @@ class AgentBridge:
 
     def _completed_pc_browser_reads(self, session):
         plan = session.plan
-        tools = {PC_BROWSER_OPEN, PC_BROWSER_READ}
         required = set(plan["requiredTools"]) if plan else set()
-        if (session.profile != "phone-only" or not session.require_plan or not plan
-                or plan["state"] != "ACCEPTED" or not tools <= required or not required <= tools | PUBLIC_WEB_READS
+        if (session.profile != "phone-only" or not session.require_plan or not plan or plan["state"] != "ACCEPTED"
+                or PC_BROWSER_OPEN not in required or not required & {PC_BROWSER_READ, PC_BROWSER_ACTION}
+                or not required <= PC_BROWSER_TOOLS | PUBLIC_WEB_READS
                 or session.active is not None or session.finalize_reads_only):
             return None
         observed, current_url, waiting_for_read = [], None, False
-        public_reads_verified = set()
+        current_snapshot = None
+        verified_tools = set()
         for call in session.calls.values():
             if (call.tool not in required or call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result):
                 return None
@@ -866,8 +867,8 @@ class AgentBridge:
                 continue  # A different lookup may already have supplied a verified receipt for this tool.
             if not result["success"] or result["verification"] != "VERIFIED" or result["effectNotApplied"]:
                 return None
+            verified_tools.add(call.tool)
             if public_read:
-                public_reads_verified.add(call.tool)
                 observed.append({"tool": call.tool, "arguments": call.arguments, "result": result["content"]})
                 continue
             page = self._public_browser_snapshot(call)
@@ -879,11 +880,24 @@ class AgentBridge:
                     return None
                 current_url, waiting_for_read = url, True
             else:
-                if url != current_url:
+                if call.tool == PC_BROWSER_ACTION:
+                    if (not current_snapshot or call.arguments.get("snapshotId") != current_snapshot
+                            or call.arguments.get("action") != "click" or "approvalId" in call.arguments
+                            or page.get("publicNavigationReadback") is not True or page["snapshotId"] == current_snapshot
+                            or url == current_url or not isinstance(page.get("text"), str) or not page["text"].strip()):
+                        return None
+                    current_url = url
+                elif url != current_url:
                     return None
                 waiting_for_read = False
                 observed.append({"tool": call.tool, "arguments": {}, "result": result["content"]})
-        if waiting_for_read or current_url is None or public_reads_verified != required - tools:
+            current_snapshot = page["snapshotId"]
+        missing = required - verified_tools
+        # Android completion accepts this destination observation in place of a separate read
+        # for a public web plan. The original plan and the phone's actual receipts remain intact.
+        link_replaces_read = (missing == {PC_BROWSER_READ} and PC_BROWSER_ACTION in verified_tools
+                              and required <= PC_BROWSER_TOOLS | {"search_web", "read_webpage"})
+        if waiting_for_read or current_url is None or (missing and not link_replaces_read):
             return None
         context = _recovery_observations({"planAccepted": True, "acceptedTools": [],
                                           "browserObservationComplete": True, "failedReads": []}, observed)

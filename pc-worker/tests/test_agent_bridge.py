@@ -905,6 +905,58 @@ class AgentBridgePlanTests(unittest.TestCase):
                 self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(read)[1])
                 self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(opened)[1])
 
+    def test_verified_public_navigation_can_finish_the_answer_without_replaying_a_click(self):
+        opened, read, action = "open_pc_browser_page", "read_pc_browser_page", "act_on_pc_browser_page"
+        first, destination = "https://source.example.invalid/", "https://source.example.invalid/detail"
+        self.grant["phoneTools"] = [clock_tool() | {"name": tool} for tool in (opened, read)] + [{
+            "name": action, "description": "fixture click",
+            "inputSchema": {"type": "object", "properties": {
+                key: {"type": "string"} for key in ("action", "snapshotId", "approvalId")},
+                "additionalProperties": False},
+        }]
+        cases = [
+            ({}, {}, False, True),
+            ({}, {}, True, True),
+            ({"action": "type"}, {}, False, False),
+            ({"approvalId": "owner-approved"}, {}, False, False),
+            ({"snapshotId": "other"}, {}, False, False),
+            ({}, {"snapshotId": "before"}, False, False),
+            ({}, {"publicNavigationReadback": False}, False, False),
+            ({}, {"text": " "}, False, False),
+            ({}, {"loginRequired": True}, False, False),
+        ]
+        for arguments, changes, explicit_read, recover in cases:
+            with self.subTest(arguments=arguments, changes=changes, explicit_read=explicit_read):
+                self.grant["parentRunId"] = self.owner = uid()
+                self._register()
+                self.accept(self.plan([opened, action, read]))
+
+                def observe(tool, args, page):
+                    call, (status, _) = self.propose(tool, args)
+                    self.assertEqual(202, status)
+                    _, receipt = self.claim(call)
+                    self.assertEqual(200, self.post_result(call, receipt, verified(json.dumps(page)))[1][0])
+
+                observe(opened, {}, {"url": first, "snapshotId": "before", "loginRequired": False})
+                observe(action, {"action": "click", "snapshotId": "before"} | arguments, {
+                    "url": destination, "snapshotId": "after", "loginRequired": False,
+                    "publicNavigationReadback": True, "text": "Verified destination",
+                } | changes)
+                if explicit_read:
+                    observe(read, {}, {"url": destination, "snapshotId": "read", "loginRequired": False,
+                                       "text": "Verified final read"})
+                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, settled_only=True)
+                if not recover:
+                    self.assertIsNone(context)
+                    continue
+                self.assertTrue(context["browserObservationComplete"])
+                self.assertEqual([], context["acceptedTools"])
+                self.assertEqual([action, read] if explicit_read else [action],
+                                 [row["tool"] for row in context["observedReads"]])
+                self.assertTrue(all(json.loads(row["result"])["url"] == destination for row in context["observedReads"]))
+                self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}),
+                                 self.propose(action, {"action": "click", "snapshotId": "after"})[1])
+
     def test_pc_browser_and_public_api_receipts_jointly_complete_after_provider_exit(self):
         opened, read, search = "open_pc_browser_page", "read_pc_browser_page", "search_shopping"
         page = '{"url":"https://source.example.invalid/offer","snapshotId":"quote","loginRequired":false}'
