@@ -3346,7 +3346,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                             val timestamp=state.getValue("events").jsonArray.last().jsonObject.getValue("timestampMs").jsonPrimitive.long
                             val checkpoint=com.user.localagent.engine.RustExecutionJournal(
                                 goalJournalBinding(request,access.scopeKey).toString(),localGoalJournalProfile(request),state.toString(),{timestamp}
-                            ).use {journal->journal.outcome(result);Json.parseToJsonElement(journal.sealCheckpoint())}
+                            ).use {journal->Json.parseToJsonElement(journal.settleRestoredProjectWrite(call.id))}
                             val steps=InterruptedGoalFileCheck.verifiedSteps(request,call,count,result)
                             val stepJson=Json.parseToJsonElement(request.copy(previousSteps=steps).toJson()).jsonObject.getValue("previousSteps")
                             val local=saved["localGoalJournal"]?.let {
@@ -3364,7 +3364,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 }
             }
         }catch(cancel:CancellationException){throw cancel}
-        catch(_:Exception){ /* An optional local observation leaves the uncertain result intact. */ }
+        catch(error:Exception){FailureLog.record(context,"goal_file_readback",error,"GOAL_FILE_READBACK_UNSETTLED")}
         if(reconciled)withContext(Dispatchers.Main.immediate) {
             try {
                 recoverGoalForThread(request.threadId,backgroundRecovery=!com.user.localagent.voice.AgentRunService.appOnScreen())

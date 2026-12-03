@@ -26,6 +26,11 @@ internal class RustExecutionJournal(binding:String,profile:String,checkpoint:Str
             nowMs().toULong(),
         )
     }
+    /** Only the interrupted-file recovery path can supply a host-confirmed matching file. */
+    fun settleRestoredProjectWrite(callId:String):String {
+        native.settleRestoredProjectWrite(callId,nowMs().toULong())
+        return native.checkpoint()
+    }
     fun snapshot():String=native.events(0u)
     override fun checkpoint():String=native.checkpoint()
     override fun sealCheckpoint():String { native.close(nowMs().toULong());return native.checkpoint() }

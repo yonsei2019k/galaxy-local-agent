@@ -177,6 +177,7 @@ struct State {
     in_flight: Option<String>,
     in_flight_tool: Option<String>,
     uncertain: bool,
+    restored_project_write: bool,
     closed: bool,
     budget: usize,
     started_at_ms: u64,
@@ -209,7 +210,7 @@ impl NativeRunJournal {
         journal.append(EventKind::Created, now_ms)?;
         journal.append(EventKind::Started, now_ms)?;
         Ok(Arc::new(Self { state: Mutex::new(State { journal, calls: BTreeSet::new(), in_flight: None, in_flight_tool:None,
-            uncertain: false, closed: false, budget: profile.max_tool_calls as usize,
+            uncertain: false, restored_project_write: false, closed: false, budget: profile.max_tool_calls as usize,
             started_at_ms: now_ms, deadline_at_ms }) }))
     }
 
@@ -246,8 +247,10 @@ impl NativeRunJournal {
         }
         if journal.latest_sequence()<2||replay_calls!=calls||replay_flight.as_ref().map(|v|&v.0)!=c.in_flight.as_ref()||
             replay_flight.as_ref().map(|v|&v.1)!=c.in_flight_tool.as_ref(){return Err(EngineError::Rejected)}
+        let restored_project_write = !c.closed && !c.uncertain && !replay_uncertain
+            && c.in_flight_tool.as_deref() == Some("write_project_file");
         Ok(Arc::new(Self{state:Mutex::new(State{journal,calls,in_flight:c.in_flight.clone(),in_flight_tool:c.in_flight_tool,
-            uncertain:c.uncertain||replay_uncertain||c.in_flight.is_some(),closed:c.closed,budget:c.budget,
+            uncertain:c.uncertain||replay_uncertain||c.in_flight.is_some(),restored_project_write,closed:c.closed,budget:c.budget,
             started_at_ms:c.started_at_ms,deadline_at_ms:c.deadline_at_ms})}))
     }
 
@@ -296,7 +299,28 @@ impl NativeRunJournal {
             _ => return Err(EngineError::Rejected),
         };
         s.journal.append(EventKind::ToolFinished { effect_id: receipt_id, state }, now_ms)?;
-        s.uncertain |= state == EffectState::Unknown||pending_owner; s.in_flight = None;s.in_flight_tool=None; Ok(())
+        s.uncertain |= state == EffectState::Unknown||pending_owner; s.in_flight = None;s.in_flight_tool=None;
+        s.restored_project_write=false;
+        Ok(())
+    }
+
+    /// Settles only the restored project-file write after the Android host checks its bound
+    /// path, digest and size. The journal closes without opening another dispatch window.
+    pub fn settle_restored_project_write(&self, receipt_id: String, now_ms: u64) -> Result<(), EngineError> {
+        let mut s = self.state.lock().map_err(|_| EngineError::Unavailable)?;
+        if !s.restored_project_write || s.closed || s.in_flight.as_ref() != Some(&receipt_id) {
+            return Err(EngineError::Rejected);
+        }
+        s.journal.append(
+            EventKind::ToolFinished { effect_id: receipt_id, state: EffectState::Verified },
+            now_ms,
+        )?;
+        s.in_flight = None;
+        s.in_flight_tool = None;
+        s.uncertain = false;
+        s.restored_project_write = false;
+        s.closed = true;
+        Ok(())
     }
 
     pub fn events(&self, after_sequence: u64) -> Result<String, EngineError> {
@@ -384,6 +408,29 @@ mod tests {
         assert!(events.contains("uncertain"));
         assert!(!events.contains("completed"));
     }
+    #[test]
+    fn file_readback_settles_only_the_original_restored_write_and_closes_dispatch() {
+        let ledger = native();
+        ledger.begin_call(binding(), "save".into(), "write_project_file".into(), 101).unwrap();
+        assert!(ledger.settle_restored_project_write("save".into(), 102).is_err());
+        let pending = NativeRunJournal::restore(binding(), ledger.checkpoint().unwrap()).unwrap();
+        assert!(pending.settle_restored_project_write("other".into(), 102).is_err());
+        pending.settle_restored_project_write("save".into(), 102).unwrap();
+        let checkpoint: Checkpoint = serde_json::from_str(&pending.checkpoint().unwrap()).unwrap();
+        assert!(checkpoint.closed && !checkpoint.uncertain && checkpoint.in_flight.is_none());
+        assert!(pending.settle_restored_project_write("save".into(), 103).is_err());
+        assert!(pending.begin_call(binding(), "new".into(), "write_project_file".into(), 104).is_err());
+
+        let other = native();
+        other.begin_call(binding(), "note".into(), "save_note".into(), 101).unwrap();
+        let restored = NativeRunJournal::restore(binding(), other.checkpoint().unwrap()).unwrap();
+        assert!(restored.settle_restored_project_write("note".into(), 102).is_err());
+
+        ledger.close(102).unwrap();
+        let closed = NativeRunJournal::restore(binding(), ledger.checkpoint().unwrap()).unwrap();
+        assert!(closed.settle_restored_project_write("save".into(), 103).is_err());
+    }
+
     #[test]
     fn restore_rejects_new_dispatch_after_uncertainty_marker() {
         let ledger = native();
