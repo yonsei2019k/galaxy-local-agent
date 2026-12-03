@@ -19,7 +19,10 @@ def run_turn(text, version, previous=None):
     while time.monotonic() < deadline:
         item = call('/v1/remote/requests/' + key, timeout=5)
         if item.get('state') == 'expired_unclaimed':
-            raise RuntimeError('The phone did not pick up the test within 30 seconds. No turn was started.')
+            polls = item.get('pollsWhilePending')
+            if type(polls) is int and polls >= 0:
+                raise RuntimeError(f'The test expired before pickup. Authenticated mailbox polls during pickup window: {polls}.')
+            raise RuntimeError('The test expired before pickup. This worker does not report mailbox poll counts.')
         result = item.get('result')
         if result is not None:
             receipt = result.get('receipt') or {}

@@ -46,6 +46,27 @@ class RemoteTestQueueTests(unittest.TestCase):
         self.clock.now += 300
         self.assertEqual(legacy, self.queue.claim()['request']['requestId'])
 
+    def test_pickup_diagnostics_count_only_polls_while_the_request_is_pending(self):
+        queue = remote.RemoteTestQueue(clock=self.clock, monotonic=self.clock)
+        queue.claim()
+        older = queue.enqueue({'text': 'older'})['requestId']
+        target = queue.enqueue({'text': 'target', 'claimWithinSeconds': 30})['requestId']
+        self.assertEqual(0, queue.status(target)['pollsWhilePending'])
+        self.assertEqual(older, queue.claim()['request']['requestId'])
+        self.assertEqual(1, queue.status(target)['pollsWhilePending'])
+        self.clock.now += 30
+        self.assertIsNone(queue.claim()['request'])
+        self.assertEqual('expired_unclaimed', queue.status(target)['state'])
+        self.assertEqual(1, queue.status(target)['pollsWhilePending'])
+        self.assertEqual(1, queue.status(older)['pollsWhilePending'])
+
+    def test_first_poll_at_expiration_is_not_counted_for_the_expired_request(self):
+        queue = remote.RemoteTestQueue(clock=self.clock, monotonic=self.clock)
+        target = queue.enqueue({'text': 'target', 'claimWithinSeconds': 30})['requestId']
+        self.clock.now += 30
+        self.assertIsNone(queue.claim()['request'])
+        self.assertEqual(0, queue.status(target)['pollsWhilePending'])
+
     def test_public_research_scope_is_typed_and_a_successor_cannot_widen_it(self):
         queue = remote.RemoteTestQueue(Clock())
         with self.assertRaises(remote.RemoteTestError):

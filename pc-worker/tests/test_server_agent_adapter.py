@@ -46,6 +46,29 @@ def subject():
 
 
 class ServerAgentAdapterTests(unittest.TestCase):
+    def test_remote_poll_diagnostics_stay_in_authenticated_local_status(self):
+        from remote_test import RemoteTestError, RemoteTestQueue
+
+        queue = RemoteTestQueue()
+        request_id = queue.enqueue({'text': 'synthetic'})['requestId']
+        path = '/v1/remote/requests/' + request_id
+
+        def dispatch(path, peer, method, authorized=True):
+            ns, _, request, responses, _ = self.make(path, peer=peer, authorized=authorized, body={})
+            ns.update(REMOTE_TESTS=queue, RemoteTestError=RemoteTestError)
+            request.command = method
+            ns['Handler'].dispatch(request)
+            return responses[0]
+
+        self.assertEqual(401, dispatch('/v1/remote/next', '192.0.2.1', 'POST', False)[0])
+        self.assertEqual(0, dispatch(path, '127.0.0.1', 'GET')[1]['pollsWhilePending'])
+        status, payload = dispatch('/v1/remote/next', '192.0.2.1', 'POST')
+        self.assertEqual(200, status)
+        self.assertEqual(request_id, payload['request']['requestId'])
+        self.assertNotIn('pollsWhilePending', payload)
+        self.assertEqual(403, dispatch(path, '192.0.2.1', 'GET')[0])
+        self.assertEqual(1, dispatch(path, '127.0.0.1', 'GET')[1]['pollsWhilePending'])
+
     def test_owner_login_routes_require_native_pairing_and_the_existing_work_session(self):
         from browser_agent import BrowserAgent, BrowserError, BrowserWorkSessions
 

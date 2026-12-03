@@ -34,6 +34,8 @@ python scripts/evaluate-agent-scenarios.py --qualify-field CANDIDATE_VERSION --r
 
 세 과제 각각 다섯 회의 실제 결과와 사용자에게 전달된 완료 보고를 확인한다. 버전은 지정한 후보와 일치해야 하고 모델·추론 설정은 전체 회차에서 같아야 한다. 종료 코드 0은 이 세 과제의 통과, 1은 증거 부족 또는 기준 미달, 2는 잘못된 입력을 뜻한다. 전체 출시 판정에는 별도로 [최초 설치 및 시범 운영 기준](commercial-readiness-2026-11-14.ko.md)이 적용된다.
 
+읽기 전용 원격 시험이 수신 전에 만료되면 PC의 `pollsWhilePending`에서 대기 중 인증된 수신함 조회 횟수를 확인한다. 0회는 작업기가 그 시간 동안 수신함 조회를 받지 못했다는 뜻이다. 1회 이상이면 다른 대기 건이 먼저 전달됐는지 확인할 수 있다. 실제 수신 시각과 만료 시각 이후의 조회는 완료된 진단 수치를 바꾸지 않는다. 수치는 로컬 PC 조회 응답에만 포함하며 전화나 시험 요청의 식별 정보를 로그에 추가하지 않는다.
+
 ### 적용한 공개 연구
 
 - 환경에 남은 결과와 에이전트의 보고를 대조하고 첫 시도와 연속 통과를 함께 측정한다. [Anthropic의 에이전트 평가](https://www.anthropic.com/research/demystifying-evals-for-ai-agents), [τ-bench](https://github.com/sierra-research/tau-bench)

@@ -42,6 +42,7 @@ class RemoteTestQueue:
         self.monotonic = monotonic
         self.lock = threading.Lock()
         self.items = {}
+        self.poll_count = 0
 
     def _prune(self):
         now = self.clock()
@@ -51,6 +52,7 @@ class RemoteTestQueue:
             elif (item['state'] == 'pending' and 'claimDeadline' in item
                     and self.monotonic() >= item['claimDeadline']):
                 item['state'] = 'expired_unclaimed'
+                item['pollsWhilePending'] = self.poll_count - item['pollsAtEnqueue']
                 parent = self.items.get(item.get('afterRequestId'))
                 if parent and parent.get('followed') == key:
                     del parent['followed']
@@ -92,7 +94,8 @@ class RemoteTestQueue:
                 del self.items[oldest['requestId']]
             request_id = str(uuid.uuid4())
             self.items[request_id] = {'requestId': request_id, 'text': text, 'model': model, 'state': 'pending',
-                                      'createdAt': self.clock(), 'claimedAt': None, 'result': None}
+                                      'createdAt': self.clock(), 'claimedAt': None, 'result': None,
+                                      'pollsAtEnqueue': self.poll_count}
             if public_only:
                 self.items[request_id]['publicResearchOnly'] = True
             if claim_within is not None:
@@ -105,12 +108,14 @@ class RemoteTestQueue:
     def claim(self):
         with self.lock:
             self._prune()
+            self.poll_count += 1
             pending = sorted((i for i in self.items.values() if i['state'] == 'pending'), key=lambda i: i['createdAt'])
             if not pending:
                 return {'request': None, 'receiptVersion': 2, 'conversationVersion': 1}
             item = pending[0]
             item['state'] = 'claimed'
             item['claimedAt'] = self.clock()
+            item['pollsWhilePending'] = self.poll_count - item['pollsAtEnqueue']
             fields = ('requestId', 'text', 'model', 'afterRequestId', 'publicResearchOnly')
             return {'request': {key: item[key] for key in fields if key in item},
                     'receiptVersion': 2, 'conversationVersion': 1}
@@ -170,4 +175,6 @@ class RemoteTestQueue:
             item = self.items.get(request_id)
             if item is None:
                 raise RemoteTestError('UNKNOWN', 404)
-            return {key: item[key] for key in ('requestId', 'state', 'model', 'createdAt', 'claimedAt', 'result')}
+            result = {key: item[key] for key in ('requestId', 'state', 'model', 'createdAt', 'claimedAt', 'result')}
+            result['pollsWhilePending'] = item.get('pollsWhilePending', self.poll_count - item['pollsAtEnqueue'])
+            return result
