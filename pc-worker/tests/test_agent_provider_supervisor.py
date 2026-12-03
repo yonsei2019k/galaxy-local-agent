@@ -485,26 +485,40 @@ class ProviderSupervisorTests(unittest.TestCase):
 
     def test_provider_crash_after_pc_page_open_only_recovers_the_authorized_read(self):
         opened, read = "open_pc_browser_page", "read_pc_browser_page"
-        for login_required in (False, True):
-            with self.subTest(login_required=login_required):
+        search = "search_shopping"
+        for login_required, alternate_search in ((False, False), (False, True), (True, True)):
+            with self.subTest(login_required=login_required, alternate_search=alternate_search):
                 fixture = bridge_fixtures.AgentBridgePlanTests()
                 fixture.setUp()
                 fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
                 fixture.grant["phoneTools"] = [bridge_fixtures.clock_tool() | {"name": name} for name in (opened, read)]
+                plan_tools = [opened, read]
+                if alternate_search:
+                    fixture.grant["phoneTools"].append(bridge_fixtures.note_tool() | {"name": search})
+                    plan_tools.insert(0, search)
                 fixture._register()
-                fixture.accept(fixture.plan([opened, read]))
+                fixture.accept(fixture.plan(plan_tools))
                 attempts = []
 
-                def observe(tool, page):
-                    proposal, (status, _) = fixture.propose(tool)
+                def settle(tool, args, result):
+                    proposal, (status, _) = fixture.propose(tool, args)
                     self.assertEqual(202, status)
                     _, claim = fixture.claim(proposal)
-                    _, (status, _) = fixture.post_result(proposal, claim, bridge_fixtures.verified(json.dumps(page)))
+                    _, (status, _) = fixture.post_result(proposal, claim, result)
                     self.assertEqual(200, status)
+
+                def observe(tool, page):
+                    settle(tool, {}, bridge_fixtures.verified(json.dumps(page)))
 
                 def runner(config, bootstrap, request, *, read_recovery=None, **kwargs):
                     attempts.append((bootstrap["sessionId"], request))
                     if read_recovery is None:
+                        if alternate_search:
+                            settle(search, {"content": "primary source"}, {
+                                "success": False, "verification": "FAILED", "effectNotApplied": True,
+                                "content": "unavailable",
+                            })
+                            settle(search, {"content": "alternate source"}, bridge_fixtures.verified('{"total":120000}'))
                         observe(opened, {"snapshotId": "synthetic-page", "loginRequired": login_required})
                         raise ProviderError("PROVIDER_RUN_FAILED")
                     self.assertTrue(read_recovery["finishBrowserReadback"])
@@ -530,7 +544,8 @@ class ProviderSupervisorTests(unittest.TestCase):
                     self.assertEqual("Verified", state["report"]["answer"])
                     self.assertEqual([(fixture.sid, fixture.owner_text)] * 2, attempts)
                     evidence = fixture.broker.task_evidence(*binding)
-                    self.assertEqual([opened, read], [row["tool"] for row in evidence["phoneCalls"]])
+                    expected_tools = ([search, search] if alternate_search else []) + [opened, read]
+                    self.assertEqual(expected_tools, [row["tool"] for row in evidence["phoneCalls"]])
                     self.assertEqual([], evidence["unresolvedCalls"])
 
     def test_only_explicit_partial_requests_alternate_target_recovery(self):

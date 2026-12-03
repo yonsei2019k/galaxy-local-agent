@@ -904,13 +904,20 @@ class AgentBridge:
         if not {PC_BROWSER_OPEN, PC_BROWSER_READ} <= required or not required <= PC_BROWSER_TOOLS | PUBLIC_WEB_READS:
             return None
         calls = list(session.calls.values())
-        if {call.tool for call in calls} - {PC_BROWSER_READ} != required - {PC_BROWSER_READ}:
+        verified_calls = []
+        for call in calls:
+            if (call.tool not in required or call.state != "COMPLETED"
+                    or call.source != "PHONE_EXECUTOR" or not call.result):
+                return None
+            result = call.result
+            if result["success"] and result["verification"] == "VERIFIED" and not result["effectNotApplied"]:
+                verified_calls.append(call)
+            elif not (call.tool in PUBLIC_WEB_READS and not result["success"]
+                      and result["verification"] == "FAILED" and result["effectNotApplied"]):
+                return None
+        if {call.tool for call in verified_calls} - {PC_BROWSER_READ} != required - {PC_BROWSER_READ}:
             return None
-        if any(call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result
-               or not call.result["success"] or call.result["verification"] != "VERIFIED"
-               or call.result["effectNotApplied"] for call in calls):
-            return None
-        browser_calls = [call for call in calls if call.tool in PC_BROWSER_TOOLS]
+        browser_calls = [call for call in verified_calls if call.tool in PC_BROWSER_TOOLS]
         last_step = PC_BROWSER_ACTION if PC_BROWSER_ACTION in required else PC_BROWSER_OPEN
         if browser_calls[-1].tool != last_step:
             return None
@@ -922,8 +929,9 @@ class AgentBridge:
             return None
         context = {"planAccepted": True, "acceptedTools": [PC_BROWSER_READ], "finishBrowserReadback": True,
                    "remainingReads": [PC_BROWSER_READ], "failedReads": [], "observedReads": []}
-        for call in reversed(browser_calls):
-            entry = {"tool": call.tool, "arguments": {}, "result": call.result["content"]}
+        for call in reversed(verified_calls):
+            arguments = call.arguments if call.tool in PUBLIC_WEB_READS else {}
+            entry = {"tool": call.tool, "arguments": arguments, "result": call.result["content"]}
             context["observedReads"].insert(0, entry)
             if len(canonical(context)) > 16384:
                 context["observedReads"].pop(0)

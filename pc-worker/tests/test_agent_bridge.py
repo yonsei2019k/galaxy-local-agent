@@ -829,6 +829,48 @@ class AgentBridgePlanTests(unittest.TestCase):
                 self.assertEqual(403, self.propose(read)[1][0])
                 self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
 
+    def test_pc_readback_preserves_a_verified_alternate_search_after_a_failure(self):
+        opened, read, search = "open_pc_browser_page", "read_pc_browser_page", "search_shopping"
+        page = '{"url":"https://source.example.invalid/offer","snapshotId":"quote","loginRequired":false}'
+        self.grant["phoneTools"] = [clock_tool() | {"name": name} for name in (opened, read)] + [
+            note_tool() | {"name": search}]
+        for safe_failure, alternate_verified in ((True, True), (True, False), (False, True)):
+            with self.subTest(safe_failure=safe_failure, alternate_verified=alternate_verified):
+                self.grant["parentRunId"] = self.owner = uid()
+                self._register()
+                self.accept(self.plan([search, opened, read]))
+
+                def settle(tool, args, result):
+                    call, (status, _) = self.propose(tool, args)
+                    self.assertEqual(202, status)
+                    _, receipt = self.claim(call)
+                    self.assertEqual(200, self.post_result(call, receipt, result)[1][0])
+
+                if not safe_failure:
+                    settle(search, {"content": "alternate source"}, verified('{"total":120000}'))
+                    settle(opened, {}, verified(page))
+                settle(search, {"content": "primary source"}, {
+                    "success": False, "verification": "FAILED" if safe_failure else "UNVERIFIED",
+                    "effectNotApplied": safe_failure, "content": "unavailable",
+                })
+                if safe_failure and alternate_verified:
+                    settle(search, {"content": "alternate source"}, verified('{"total":120000}'))
+                if safe_failure:
+                    settle(opened, {}, verified(page))
+
+                recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
+                if not (safe_failure and alternate_verified):
+                    self.assertIsNone(recovery)
+                    continue
+                self.assertTrue(recovery["finishBrowserReadback"])
+                self.assertEqual([read], recovery["acceptedTools"])
+                self.assertEqual([search, opened], [item["tool"] for item in recovery["observedReads"]])
+                self.assertEqual({"content": "alternate source"}, recovery["observedReads"][0]["arguments"])
+                self.assertEqual(403, self.propose(opened)[1][0])
+                self.assertEqual(403, self.propose(search, {"content": "another source"})[1][0])
+                settle(read, {}, verified(page))
+                self.assertEqual(403, self.propose(read)[1][0])
+
     def test_completed_public_pc_reads_can_finish_only_the_answer_after_a_provider_exit(self):
         opened, read = "open_pc_browser_page", "read_pc_browser_page"
         first, second = "https://first.example.invalid/", "https://second.example.invalid/"
