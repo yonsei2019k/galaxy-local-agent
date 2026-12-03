@@ -9,7 +9,9 @@ permissions:
 env:
   # Run 53 published 2102. Local signed upgrades reserved 2103 through 2106.
   # Signed S26 canaries reserved 2150, 2152, 2154 and 2156. The next OTA starts at 2157.
-  RELEASE_VERSION_OFFSET: 2057
+  # Run 118 built 2175. Locally signed pilot builds reached 2178.
+  RELEASE_VERSION_OFFSET: 2060
+  LAST_LOCAL_PILOT_CODE: 2178
   RELEASE_TRAIN_START_CODE: 2102
   ZIPHAP_OUTLOOK_CLIENT_ID: ${{ vars.ZIPHAP_OUTLOOK_CLIENT_ID }}
   ZIPHAP_OUTLOOK_TENANT: ${{ vars.ZIPHAP_OUTLOOK_TENANT }}
@@ -172,6 +174,14 @@ jobs:
         with:
           name: unsigned-apk
           path: unsigned
+      - name: Check that the release upgrades signed pilot installations
+        shell: bash
+        run: |
+          set -euo pipefail
+          if (( RELEASE_VERSION_CODE <= LAST_LOCAL_PILOT_CODE )); then
+            echo "::error::Release version code must be higher than the last locally signed pilot ($LAST_LOCAL_PILOT_CODE)."
+            exit 1
+          fi
       - name: Install signing dependencies
         run: |
           bash scripts/setup-android.sh 'build-tools;37.0.0'
