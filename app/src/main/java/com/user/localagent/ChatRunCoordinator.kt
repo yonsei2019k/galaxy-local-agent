@@ -5274,6 +5274,14 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }.onFailure{if(it is CancellationException) throw it}.getOrDefault(false)
     }
 
+    /** The previous worker must leave its goal mutation before a clock change can replace the wake ID. */
+    internal suspend fun rebaseTimedGoalWake(record: GoalWaitRecord): GoalWaitRecord? = withContext(Dispatchers.Main.immediate) {
+        goalMutation.withLock {
+            if (pendingGoalStops.containsKey(record.threadId)) return@withLock null
+            app.goalWaits.store.rebaseTimedWake(record, UUID.randomUUID().toString())
+        }
+    }
+
     /** Normalize only the durable parent named by the worker before sampling or waking its wait. */
     internal suspend fun prepareScheduledGoalWait(record:GoalWaitRecord):Unit = withContext(Dispatchers.Main.immediate) {
         goalMutation.withLock {

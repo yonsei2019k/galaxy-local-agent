@@ -1,7 +1,9 @@
 package com.user.localagent.scheduling
 
+import com.user.localagent.core.GoalWaitPolicy
 import com.user.localagent.core.GoalWaitRecord
 import com.user.localagent.core.GoalWaitStopReason
+import com.user.localagent.core.WaitCondition
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.builtins.ListSerializer
@@ -34,6 +36,14 @@ internal class GoalWaitStore(private val load: () -> String?, private val save: 
             it.threadId==threadId&&it.branchId==branchId}==true
 
     fun atCapacity(): Boolean = synchronized(lock) { read().size >= MAX_RECORDS }
+
+    fun rebaseTimedWake(expected: GoalWaitRecord, nextId: String): GoalWaitRecord? {
+        val condition = expected.condition as? WaitCondition.AtTime ?: return null
+        if (condition.needsPlayback || expected.ordinaryBrowserAuth || expected.foregroundRetry || expected.stopReason != null ||
+            GoalWaitPolicy.dueAt(expected) == null || nextId == expected.id) return null
+        val next = expected.copy(id = nextId)
+        return next.takeIf { replace(it, expected) }
+    }
 
     fun markOwnerStopped(expected:GoalWaitRecord,newId:String):Pair<GoalWaitRecord,GoalWaitRecord>? = synchronized(lock) {
         val records=read()

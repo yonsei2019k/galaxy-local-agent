@@ -24,6 +24,38 @@ class GoalWaitStoreTest {
         assertEquals(listOf(next),store().all())
     }
 
+    @Test fun clockRebasePreservesTheOriginalGoalDeadlineAndRetryAfterProcessRestart() {
+        var data: String? = null
+        fun store() = GoalWaitStore({ data }, { data = it })
+        val pending = first.copy(pcRetries = 2, retryAt = 55_000, observedEvent = WakeEvent.TIME_REACHED)
+        assertTrue(store().replace(pending, null))
+        val rearmed = checkNotNull(store().rebaseTimedWake(pending, "rebased"))
+
+        assertEquals(pending.copy(id = "rebased"), rearmed)
+        assertEquals(rearmed, store().get(first.goalId))
+        assertEquals(55_000L, GoalWaitPolicy.dueAt(rearmed))
+        assertNull(store().rebaseTimedWake(pending, "late-clock-change"))
+        assertFalse(store().replace(pending.copy(resumedOnceFor = pending.id), pending))
+    }
+
+    @Test fun clockRebaseCannotReplaceConsumedCancelledOrInteractiveWaits() {
+        val protectedWaits = listOf(
+            first.copy(resumedOnceFor = first.id),
+            first.copy(stopReason = GoalWaitStopReason.OWNER_CANCELLED),
+            first.copy(condition = WaitCondition.OwnerAuth("handoff"), observedEvent = WakeEvent.OWNER_AUTH_DONE),
+            first.copy(condition = WaitCondition.MediaEnd("https://example.invalid/", "player", "ledger")),
+            first.copy(condition = WaitCondition.AtTime(50_000, true)),
+            first.copy(foregroundRetry = true, observedEvent = WakeEvent.CONDITIONS_UNMET),
+        )
+        for (wait in protectedWaits) {
+            var data: String? = null
+            val store = GoalWaitStore({ data }, { data = it })
+            assertTrue(store.replace(wait, null))
+            assertNull(store.rebaseTimedWake(wait, "rebased"))
+            assertEquals(wait, store.get(wait.goalId))
+        }
+    }
+
     @Test fun foregroundRecoverySurvivesReloadAndDisappearsWhenConsumed() {
         var data:String?=null
         fun store()=GoalWaitStore({data},{data=it})

@@ -147,7 +147,7 @@ class RestoreWorker(context: Context, parameters: WorkerParameters) : CoroutineW
         val rebaseClock = inputData.getBoolean(REBASE_CLOCK, false)
         val steps = listOf<suspend () -> Boolean>(
             { app.scheduledReads.restore(rebaseClock) },
-            { app.goalWaits.restore(reportRearmed = !dueOnly) },
+            { app.goalWaits.restore(reportRearmed = !dueOnly, rebaseClock = rebaseClock) },
             { app.scheduler.restorePending(dueOnly) },
         )
         var success = true

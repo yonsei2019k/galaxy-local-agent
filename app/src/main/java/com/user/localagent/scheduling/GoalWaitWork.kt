@@ -61,7 +61,7 @@ internal class GoalWaitWork(private val context: Context) {
         if (store.get(record.goalId) != record) return@withLock false
         val time = GoalWaitPolicy.dueAt(record) ?: return@withLock false
         val manager = WorkManager.getInstance(context)
-        val key = "goal-wait-"+record.id
+        val key = workName(record)
         val request = OneTimeWorkRequestBuilder<GoalWaitWorker>()
             .setInputData(workDataOf("goalId" to record.goalId, "waitId" to record.id))
             .setInitialDelay((time - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
@@ -108,7 +108,7 @@ internal class GoalWaitWork(private val context: Context) {
         val recorded = store.replace(record.copy(resumedOnceFor=record.id),record)
         val current = store.get(record.goalId)
         if (recorded || current == null || current.id != record.id || GoalWaitPolicy.dueAt(current) == null) {
-            WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+record.id).await()
+            WorkManager.getInstance(context).cancelUniqueWork(workName(record)).await()
         }
     }
 
@@ -120,16 +120,23 @@ internal class GoalWaitWork(private val context: Context) {
         }
     }
 
-    suspend fun restore(reportRearmed: Boolean = true): Boolean {
+    suspend fun restore(reportRearmed: Boolean = true, rebaseClock: Boolean = false): Boolean {
         val app=(context.applicationContext as LocalAgentApplication).container
         return restoreScheduledEntries(store.all(), { record ->
-            val armed = withTimeoutOrNull(5_000) { arm(record) }
+            val successor = if (rebaseClock) app.scopedRuns.rebaseTimedGoalWake(record) else null
+            val current = successor ?: record
+            val armed = withTimeoutOrNull(5_000) { arm(current) }
             check(armed != null) { "goal_wait_arm_timeout" }
-            if (armed && reportRearmed) app.scopedRuns.reportRearmedGoalWait(record)
+            if (armed) {
+                if (successor != null) WorkManager.getInstance(context).cancelUniqueWork(workName(record)).await()
+                if (reportRearmed) app.scopedRuns.reportRearmedGoalWait(current)
+            }
         }) { error ->
             FailureLog.record(context,"goal_wait_restore",error)
         }
     }
+
+    private fun workName(record: GoalWaitRecord) = "goal-wait-" + record.id
 
     suspend fun resumeVisibleGoalWait(threadId:String,parentRunId:String,branchId:String?=null) {
         val record=store.all().singleOrNull {
