@@ -483,11 +483,20 @@ class ProviderSupervisorTests(unittest.TestCase):
         call = next(row for row in bridge.task_evidence(owner, sid, phone)["phoneCalls"] if row["callId"] == call_id)
         self.assertEqual("CANCELLED", call["state"])
 
-    def test_provider_crash_after_pc_page_open_only_recovers_the_authorized_read(self):
+    def test_provider_stop_after_pc_page_open_only_recovers_the_authorized_read(self):
         opened, read = "open_pc_browser_page", "read_pc_browser_page"
         search = "search_shopping"
-        for login_required, alternate_search in ((False, False), (False, True), (True, True)):
-            with self.subTest(login_required=login_required, alternate_search=alternate_search):
+        cases = [
+            (False, False, False, False, True),
+            (False, True, False, False, True),
+            (True, True, False, False, False),
+            (False, True, True, True, True),
+            (True, True, True, True, False),
+            (False, True, True, False, False),
+        ]
+        for login_required, alternate_search, timeout, extended, recover in cases:
+            with self.subTest(login_required=login_required, alternate_search=alternate_search,
+                              timeout=timeout, extended=extended):
                 fixture = bridge_fixtures.AgentBridgePlanTests()
                 fixture.setUp()
                 fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
@@ -496,9 +505,10 @@ class ProviderSupervisorTests(unittest.TestCase):
                 if alternate_search:
                     fixture.grant["phoneTools"].append(bridge_fixtures.note_tool() | {"name": search})
                     plan_tools.insert(0, search)
-                fixture._register()
+                fixture._register(max_calls=bridge_fixtures.MAX_EXTENDED_CALLS if extended else bridge_fixtures.MAX_CALLS)
                 fixture.accept(fixture.plan(plan_tools))
                 attempts = []
+                failure = "PROVIDER_TIMEOUT" if timeout else "PROVIDER_RUN_FAILED"
 
                 def settle(tool, args, result):
                     proposal, (status, _) = fixture.propose(tool, args)
@@ -520,7 +530,7 @@ class ProviderSupervisorTests(unittest.TestCase):
                             })
                             settle(search, {"content": "alternate source"}, bridge_fixtures.verified('{"total":120000}'))
                         observe(opened, {"snapshotId": "synthetic-page", "loginRequired": login_required})
-                        raise ProviderError("PROVIDER_RUN_FAILED")
+                        raise ProviderError(failure)
                     self.assertTrue(read_recovery["finishBrowserReadback"])
                     self.assertEqual([read], read_recovery["remainingReads"])
                     self.assertEqual(403, fixture.propose(opened)[1][0])
@@ -536,8 +546,8 @@ class ProviderSupervisorTests(unittest.TestCase):
                         break
                     threading.Event().wait(.005)
                 self.assertEqual("FINISHED", state["state"])
-                if login_required:
-                    self.assertEqual("PROVIDER_RUN_FAILED", state["errorCode"])
+                if not recover:
+                    self.assertEqual(failure, state["errorCode"])
                     self.assertEqual([(fixture.sid, fixture.owner_text)], attempts)
                 else:
                     self.assertIsNone(state["errorCode"])

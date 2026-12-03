@@ -301,7 +301,7 @@ class AgentProviderSupervisor:
                     result = runner(config, bootstrap, request, **kwargs)
                 except ProviderError as error:
                     # The runner has unwound its process tree. Only a terminal response failure
-                    # with settled observations can earn the existing single recovery attempt.
+                    # with settled observations or a fenced final read can earn one recovery attempt.
                     timed_out = extended and error.code == "PROVIDER_TIMEOUT"
                     if (attempt or (not timed_out and error.code not in {"PROVIDER_RUN_FAILED", "PROVIDER_FINAL_FORMAT"})
                             or not self._supports_keyword(runner, "read_recovery", variadic=False) or revoked()):
@@ -310,14 +310,16 @@ class AgentProviderSupervisor:
                     if remaining <= 0:
                         raise
                     recovery = self.bridge.read_recovery_context(owner, sid, capability, settled_only=True)
-                    if recovery is None and not timed_out:
-                        # The provider may have exited after a verified page open but before
-                        # its planned readback. The broker only admits the outstanding reads.
-                        recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
+                    if recovery is None:
+                        if timed_out:
+                            recovery = self.bridge.read_recovery_context(owner, sid, capability, browser_readback_only=True)
+                        else:
+                            recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
                     if recovery is None:
                         raise
                     if timed_out and not (recovery.get("readObservationsComplete") is True or
-                                          recovery.get("browserObservationComplete") is True):
+                                          recovery.get("browserObservationComplete") is True or
+                                          recovery.get("finishBrowserReadback") is True):
                         raise
                     total_ms += round((time.monotonic() - started) * 1000)
                     kwargs.update(read_recovery=recovery, timeout=remaining)

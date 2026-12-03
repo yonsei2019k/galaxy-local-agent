@@ -698,7 +698,7 @@ class AgentBridge:
             return False
 
     def read_recovery_context(self, owner, session_id, capability, *, before_plan=False, settled_only=False,
-                              continue_partial_reads=False, finish_public_gap=False):
+                              continue_partial_reads=False, finish_public_gap=False, browser_readback_only=False):
         """Reconsider safe reads, or finish a planned browser observation without navigating again."""
         with self._lock:
             session, _ = self._session(owner, session_id)
@@ -709,9 +709,9 @@ class AgentBridge:
                 completed_browser = self._completed_pc_browser_reads(session)
                 if completed_browser is not None:
                     return completed_browser
-            if finish_public_gap:
+            if finish_public_gap or browser_readback_only:
                 readback = self._pc_browser_readback_gap(session)
-                if readback is not None:
+                if readback is not None or browser_readback_only:
                     return readback
                 if (session.profile != "phone-only" or plan is None
                         or not set(plan["requiredTools"]) <= PUBLIC_WEB_READS):
