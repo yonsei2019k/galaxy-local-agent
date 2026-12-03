@@ -207,6 +207,7 @@ class AgentBridgeTests(unittest.TestCase):
         claim, ack = self.claim(proposal)
         self.assertEqual(claim["revision"] + 1, ack["revision"])
         self.assertEqual(ack["revision"], ack["pendingCall"]["claimRevision"])
+        self.assertEqual(ack, self.phone_request("GET")[1])
         result, (status, final) = self.post_result(proposal, ack, verified("persisted synthetic note readback"))
         self.assertEqual(200, status)
         self.assertIsNone(final["pendingCall"])

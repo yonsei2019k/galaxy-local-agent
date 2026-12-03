@@ -136,13 +136,24 @@ class PcExternalAgentClient(
     }
     override suspend fun claim(proposal:ExternalAgentProposal,revision:Long):AgentClaimAck {
         proposal.checkedCall(captured);require(proposal.state==AgentPhoneCallState.QUEUED&&!claims.containsKey(proposal.callId))
-        val root=call("POST","/claim",buildJsonObject{
+        val body=buildJsonObject {
             put("callId",proposal.callId);put("sequence",proposal.sequence);put("revision",revision)
-        })
-        val value=snapshot(root);val pending=checkNotNull(value.pending)
-        require(value.state==AgentSessionState.ACTIVE&&pending.state==AgentPhoneCallState.CLAIMED&&
-            pending.fingerprint()==proposal.fingerprint()&&value.revision>revision&&pending.claimRevision==value.revision){"BRIDGE_CLAIM_RECEIPT"}
-        claims[proposal.callId]=checkNotNull(pending.claimRevision)
+        }
+        fun provesClaim(value:AgentSessionSnapshot):Boolean {
+            val pending=value.pending?:return false
+            return value.state==AgentSessionState.ACTIVE&&pending.state==AgentPhoneCallState.CLAIMED&&
+                pending.fingerprint()==proposal.fingerprint()&&value.revision>revision&&pending.claimRevision==value.revision
+        }
+        val value=try {
+            snapshot(call("POST","/claim",body))
+        }catch(error:IOException){
+            val restored=snapshot(readStateAfterLostReply(error,"PC_BRIDGE_CLAIM_RECEIPT_READ"))
+            // The broker increases the revision once when assigning the current call to this phone.
+            if(restored.revision-1!=revision||!provesClaim(restored))throw error
+            restored
+        }
+        require(provesClaim(value)){"BRIDGE_CLAIM_RECEIPT"}
+        claims[proposal.callId]=value.revision
         return AgentClaimAck(value,proposal.callId,proposal.sequence)
     }
     override suspend fun report(proposal:ExternalAgentProposal,result:ToolResult,revision:Long):AgentResultAck {

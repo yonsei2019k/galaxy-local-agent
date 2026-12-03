@@ -268,7 +268,7 @@ class ExternalAgentController(
         fence()
         val entry=Entry(proposal,proposal.fingerprint())
         entries[proposal.callId]=entry;highestPhoneSequence=proposal.sequence
-        // Claim transport failure is uncertain; no execution/reclaim retry is permitted here.
+        // Wait for proof of the original claim before executing, including after a lost reply.
         phase=Phase.UNKNOWN
         val claim=client.claim(proposal,snapshot.revision)
         require(claim.callId==proposal.callId&&claim.sequence==proposal.sequence){"BRIDGE_CLAIM_ACK"}

@@ -40,6 +40,7 @@ class PcExternalAgentClientTest {
         var allowRetry:(Boolean)->Boolean={true}
         var prepareRetry:(Boolean)->Boolean={true}
         var lastAck:JsonObject?=null
+        var afterClaim:()->Unit={}
         var afterReport:()->Unit={}
         fun snapshot(add:Map<String,JsonElement> = emptyMap()):String=buildJsonObject {
             put("sessionId",session);put("revision",revision);put("state","ACTIVE")
@@ -75,6 +76,7 @@ class PcExternalAgentClientTest {
                     check(body!!.keys==setOf("callId","sequence","revision"))
                     check(body.getValue("revision").jsonPrimitive.long==revision)
                     revision++;pending=JsonObject(pending.jsonObject+mapOf("state" to JsonPrimitive("CLAIMED"),"claimRevision" to JsonPrimitive(revision)))
+                    afterClaim()
                     snapshot()
                 }
                 path.endsWith("/result")->{
@@ -209,7 +211,7 @@ class PcExternalAgentClientTest {
                 client.report(proposal(),ToolResult(call,true,"12:00",VerificationState.VERIFIED),claim.snapshot.revision)
             }.exceptionOrNull())
             assertEquals(1,wire.calls.count { it.first.endsWith("/$lost") })
-            assertEquals(if(lost=="result")1 else 0,receiptReads)
+            assertEquals(1,receiptReads)
         }
     }
 
@@ -229,6 +231,38 @@ class PcExternalAgentClientTest {
             else assertEquals(if(mode=="revoked")"BRIDGE_AUTHORITY_CHANGED" else "BRIDGE_RESULT_DIGEST_ACK",outcome.exceptionOrNull()?.message)
             assertEquals(1,wire.calls.count {it.first.endsWith("/result")})
             assertEquals(if(mode=="revoked")1 else 2,wire.calls.count {it.first=="/v1/agent/sessions/$session"})
+        }
+    }
+
+    @Test fun lostClaimReplyExecutesExactlyOnceOnlyForTheCurrentAssignment()=runBlocking {
+        for (mode in listOf("matches","another call","changed revision","revoked")) {
+            val wire=Wire()
+            val client=PcExternalAgentClient(capture,wire)
+            val authority=ExternalAgentLiveAuthority(capture.parentRunId,capture.threadId,capture.branchId,
+                capture.projectId,capture.projectBinding,capture.authorityRevision,capture.allowExternalAgent,capture.phoneTools)
+            var executions=0
+            val controller=ExternalAgentController(capture,client,{authority},{tool->
+                executions++;ToolResult(tool.id,true,"observed",VerificationState.VERIFIED)
+            },{},{1})
+            controller.start()
+            wire.offer()
+            val fault=java.net.SocketException("synthetic dropped claim reply")
+            wire.afterClaim={
+                if(mode=="another call")wire.pending=JsonObject(wire.pending.jsonObject+
+                    ("callId" to JsonPrimitive("00000000-0000-4000-8000-000000000099")))
+                if(mode=="changed revision")wire.revision++
+                throw fault
+            }
+            wire.allowRetry={assertFalse(it);mode!="revoked"}
+            val outcome=runCatching {controller.pumpOnce()}
+            if(mode=="matches"){
+                assertEquals(ExternalAgentController.Pump.EXECUTED,outcome.getOrThrow())
+                assertEquals(ExternalAgentController.Pump.IDLE,controller.pumpOnce())
+            }else if(mode=="revoked")assertEquals("BRIDGE_AUTHORITY_CHANGED",outcome.exceptionOrNull()?.message)
+            else assertSame(fault,outcome.exceptionOrNull())
+            assertEquals(if(mode=="matches")1 else 0,executions)
+            assertEquals(1,wire.calls.count {it.first.endsWith("/claim")})
+            assertEquals(executions,wire.calls.count {it.first.endsWith("/result")})
         }
     }
 
