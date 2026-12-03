@@ -19,6 +19,43 @@ class PublicWebClientTest {
     private val timestamp="2030-01-01T00:00:00Z"
     private fun response(url:String,body:String,type:String="text/html")=PublicWebResponse(200,url,type,body.toByteArray())
     private fun client(transport:PublicWebTransport)=PublicWebClient(transport){Instant.parse(timestamp)}
+    @Test fun publicReadFindsAnAnchoredDefinitionAfterThePagePreviewLimit()=runBlocking {
+        val url="https://docs.example.com/library/reference.html"
+        val body="<title>Reference</title><main><p>"+"Introduction. ".repeat(1700)+
+            "</p><dl><dt id='other'>OTHER_DEFINITION</dt><dd>OTHER_DESCRIPTION</dd>"+
+            "<dt id='Example.backup'>backup()</dt><dd>Works while other clients use the database.</dd>"+
+            "<dd>Progress reports the status and page counts.</dd><dt id='next'>NEXT_DEFINITION</dt></dl></main>"
+        val public=client { requested,_->assertEquals(url,requested);response(url,body) }
+        val result=public.readToolResult("fixture","$url#Example.backup")
+        val content=Json.parseToJsonElement(result.content).jsonObject
+        assertEquals(VerificationState.VERIFIED,result.verification)
+        assertEquals(JsonPrimitive(url),content["url"])
+        val text=content.getValue("text").jsonPrimitive.content
+        assertTrue(text.contains("Works while other clients use the database."))
+        assertTrue(text.contains("Progress reports the status and page counts."))
+        assertFalse(text.contains("Introduction"))
+        assertFalse(text.contains("OTHER_"))
+        assertFalse(text.contains("NEXT_"))
+    }
+
+    @Test fun anchoredReadUsesVisibleContentOnlyAndHonorsHeadingBoundaries()=runBlocking {
+        val url="https://docs.example.com/reference.html"
+        val body="<main><p>GENERAL_INTRODUCTION</p><h2 id='operation'>Operation</h2>"+
+            "<p>EXPECTED_TEXT</p><p hidden>HIDDEN_TEXT</p><h3>Details</h3><p>DETAILS</p>"+
+            "<h2>Next section</h2><p>UNRELATED</p><section hidden id='private'>PRIVATE_FIXTURE</section></main>"
+        val public=client { _,_->response(url,body) }
+        val selected=public.fetchPage("$url#operation").text
+        assertTrue(selected.contains("EXPECTED_TEXT"))
+        assertTrue(selected.contains("DETAILS"))
+        assertFalse(selected.contains("UNRELATED"))
+        assertFalse(selected.contains("HIDDEN_TEXT"))
+        val hidden=public.fetchPage("$url#private").text
+        assertTrue(hidden.contains("GENERAL_INTRODUCTION"))
+        assertFalse(hidden.contains("PRIVATE_FIXTURE"))
+        val redirected=client{_,_->response("https://redirect.example.com/reference.html",body)}
+        assertTrue(redirected.fetchPage("$url#operation").text.contains("GENERAL_INTRODUCTION"))
+    }
+
     @Test fun campgroundSourceExportsTheOfficialLayoutWithoutReadingInventory()=runBlocking {
         val page="https://m.thankqcamping.com/resv/view.hbb?cseq=987654&path=RP"
         val mapPath="/file/2030/01/01/layout.jpg"

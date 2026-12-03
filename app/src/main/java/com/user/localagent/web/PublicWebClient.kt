@@ -270,9 +270,10 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
     }
 
     suspend fun fetchPage(url:String):WebPage {
-        PublicWebSafety.requireHttps(url)
-        val response=transport.get(url,MAX_BYTES)
-        PublicWebSafety.requireHttps(response.finalUrl)
+        val requested=PublicWebSafety.requireHttps(url)
+        val fragment=URI(url).rawFragment?.takeIf {it.matches(SECTION_ID)}
+        val response=transport.get(requested.toString(),MAX_BYTES)
+        val finalUrl=PublicWebSafety.requireHttps(response.finalUrl)
         if (response.statusCode != 200) throw PublicPageReadException(PublicPageReadReason.HTTP_STATUS, response.statusCode)
         if (response.body.size > MAX_BYTES) throw PublicPageReadException(PublicPageReadReason.BODY_LIMIT)
         val type=response.contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
@@ -296,6 +297,11 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
             val content = document.selectFirst("main, [role=main], #content, #contents, .subContents")
             val body = content?.takeIf { it.hasText() } ?: document.body()
             val bodyText = body.text()
+            val sectionText=fragment?.takeIf {requested.host.equals(finalUrl.host,true)}
+                ?.let {visibleSection(body,it)}
+                ?.takeIf {!com.user.localagent.core.ConversationPrivacy.sensitiveText(it)&&
+                    com.user.localagent.core.CredentialRedaction.redact(it).count==0}
+                ?.take(MAX_SECTION_TEXT)
             // Keep related labels and values together. A partial public read never exports a
             // credential-bearing document, form values, attributes, or substrings of a rejected block.
             if (bodyText.length <= MAX_TEXT && com.user.localagent.core.ConversationPrivacy.sensitiveText(bodyText) &&
@@ -310,9 +316,31 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
                     !com.user.localagent.core.ConversationPrivacy.sensitiveText(it) &&
                     com.user.localagent.core.CredentialRedaction.redact(it).count == 0 }
             }
-            bodyText.take(MAX_TEXT)
+            sectionText ?: bodyText.take(MAX_TEXT)
         } else pageText
         return WebPage(response.finalUrl, title, text, extractOffers(html, response.finalUrl, stamp), stamp, publicExcerpt=publicExcerpt,campMap=campMap)
+    }
+
+    private fun visibleSection(body:org.jsoup.nodes.Element,id:String):String? {
+        val target=body.getElementById(id)?:return null
+        val heading=target.normalName().takeIf { it in HEADINGS }
+        val text=when {
+            target.normalName()=="dt"&&target.parent()?.normalName()=="dl" -> listOf(target.text(),
+                generateSequence(target.nextElementSibling()){it.nextElementSibling()}
+                    .takeWhile {it.normalName()=="dd"}.joinToString(" "){it.text()}).joinToString(" ")
+            heading!=null -> buildString {
+                append(target.text())
+                var sibling=target.nextElementSibling()
+                while(sibling!=null&&length<MAX_SECTION_TEXT){
+                    val tag=sibling.normalName()
+                    if(tag in HEADINGS&&tag<=heading)break
+                    append(' ').append(sibling.text())
+                    sibling=sibling.nextElementSibling()
+                }
+            }
+            else -> target.text()
+        }
+        return text.trim().takeIf {it.isNotBlank()}
     }
 
     private fun parseRss(body:String,stamp:String):List<WebSearchResult> {
@@ -401,6 +429,9 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
     companion object {
         const val MAX_BYTES=2*1024*1024
         const val MAX_TEXT=20_000
+        private const val MAX_SECTION_TEXT=4000
+        private val SECTION_ID=Regex("[A-Za-z][A-Za-z0-9_.:-]{0,127}")
+        private val HEADINGS=setOf("h1","h2","h3","h4","h5","h6")
         private val AMAZON_DOMAINS=setOf("amazon.com","amazon.co.jp","amazon.co.uk","amazon.de","amazon.fr","amazon.it","amazon.es","amazon.ca","amazon.com.au","amazon.in","amazon.com.br","amazon.com.mx","amazon.sg","amazon.nl","amazon.se","amazon.pl","amazon.com.tr","amazon.ae","amazon.sa","amazon.eg","amazon.com.be","amazon.ie","amazon.co.za")
         private val QUERY_STOPWORDS=setOf("쿠팡","네이버","다나와","가장","최저가","최저","저렴한","저렴하게","가성비","상품","제품","제품링크","상품중에","상품중","링크","하나","하나만","다른","좋은","좋은것","것도","좀","찾아줘","찾아주고","추천해줘","가격","구매","그리고","추천","해줘","해주세요","구입","중에","중에서","저렴","최신","순위","비교")
         fun validateQuery(query:String,maxChars:Int=300):String { require(maxChars in 2..500)
