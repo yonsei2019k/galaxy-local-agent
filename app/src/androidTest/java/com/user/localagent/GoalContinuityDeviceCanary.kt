@@ -107,6 +107,93 @@ class GoalContinuityDeviceCanary {
         marker.writeText(processIdentity())
     }
 
+    @Test fun seedSettledPublicCheckpoint() = runBlocking(Dispatchers.IO) {
+        check(!context.getDatabasePath(databaseName).exists() && marker.createNewFile())
+        val db = openFixture()
+        try {
+            val repo = LocalRepository(db)
+            val project = repo.chat.createProject("Synthetic public sources",
+                ProjectSettings(useOwnerMemory = false, disabledTools = ToolRegistry.definitions.keys - "read_webpage"))
+            val room = repo.chat.createThread(project.id, "Synthetic public sources")
+            val access = repo.chat.accessScope(room.id)
+            val user = repo.chat.addMessage(room.id, room.activeBranchId, "user", "Verify two synthetic public sources")
+            val run = repo.chat.createRun(room.id, room.activeBranchId, user.id, "synthetic-local", runId = "c090-public-partial")
+            val goal = ChatGoalStore(repo).saveGuarded(access, GoalDefinition(
+                threadId = room.id, projectId = project.id, outcome = user.text,
+                criteria = listOf(GoalCriterion(text = "Confirm the second synthetic source")),
+                status = GoalStatus.ACTIVE, linkedRunIds = listOf(run.id)))
+            val segment = GoalSegmentBinding(goal.id, goal.updatedAt, goalWorkDigest(goal), access.scopeKey,
+                access.threadRevision, access.useOwnerMemory, access.memoryEnabled, run.id, null, null, 1,
+                System.currentTimeMillis(), 0, 0)
+            var request = QueuedChatRequest(run.id, room.id, room.activeBranchId, project.id, user.text, run.modelId,
+                false, emptyList(), user.id, goal = goal, goalSegment = segment,
+                workspaceBinding = ProjectWorkspace(fixtureContext(), project.workspaceKey).bindingFingerprint())
+            repo.chat.updateRunContext(run.id, request.toJson())
+            repo.chat.startRun(run.id)
+            val clock = GoalActiveClock()
+            val binding = goalJournalBinding(request, access.scopeKey).toString()
+            val journal = RustExecutionJournal(binding, localGoalJournalProfile(request))
+            fun checkpoint(payload: String) = JsonObject(Json.parseToJsonElement(request.toJson()).jsonObject +
+                mapOf("sharedEngineState" to Json.parseToJsonElement(payload), "goalActiveMs" to JsonPrimitive(clock.activeMs()))).toString()
+            GoalEffectRecorder(journal, { binding }) { payload ->
+                repo.chat.checkpointRun(run.id, checkpoint(payload))
+            }.use { recorder ->
+                for (source in listOf("first", "unavailable")) {
+                    val call = ToolRegistry.validate(ToolCall("read-$source", "read_webpage", buildJsonObject {
+                        put("url", "https://example.org/$source")
+                    }))
+                    assertTrue(recorder.begin(call))
+                    val result = if (source == "first") ToolResult(call.id, true, "First synthetic source contents",
+                        VerificationState.VERIFIED, "Public body verified")
+                    else ToolResult(call.id, false, "Synthetic access failure", VerificationState.FAILED,
+                        "HTTP_STATUS_403", effectNotApplied = true)
+                    val evidence = StepEvidence(call.name, result.verification, result.verificationSummary,
+                        effectNotApplied = result.effectNotApplied)
+                    request = request.copy(previousSteps = request.previousSteps + HarnessStep(call, evidence),
+                        goalWorkObservations = GoalWorkContext.capture(request.goalWorkObservations, run.id,
+                            ObservedToolOutcome(call, result)))
+                    recorder.finish(result)
+                }
+                repo.chat.updateRun(run.id, "paused", PARTIAL_SETTLED_CHECKPOINT, checkpoint(recorder.sealCheckpoint()))
+            }
+        } finally {
+            db.close()
+        }
+        marker.writeText(processIdentity())
+    }
+
+    @Test fun verifySettledPublicCheckpointAfterProcessRestart() = runBlocking(Dispatchers.IO) {
+        check(marker.isFile && context.getDatabasePath(databaseName).isFile)
+        assertNotEquals("Start this phase in a new instrumentation process", marker.readText(), processIdentity())
+        val db = openFixture()
+        try {
+            val repo = LocalRepository(db)
+            val parent = checkNotNull(repo.chat.run("c090-public-partial"))
+            assertEquals(PARTIAL_SETTLED_CHECKPOINT, parent.errorCode)
+            val access = repo.chat.accessScope(parent.threadId)
+            val goal = checkNotNull(ChatGoalStore(repo).loadGuarded(access))
+            val stored = QueuedChatRequest.fromJson(parent.contextJson)
+            assertEquals(JsonPrimitive("First synthetic source contents"),
+                GoalWorkContext.forPrompt(stored.goalWorkObservations, 1050).single().jsonObject["excerpt"])
+            val unresolved = goalRunEffectsUnresolved(parent, access.scopeKey)
+            assertFalse(unresolved)
+            val now = System.currentTimeMillis()
+            val direct = goalSegmentDecision(parent, goal, access.scopeKey, now, unresolved, useNativeBudget = true)
+            assertTrue("Expected continuation, observed $direct", direct is GoalSegmentDecision.Continue)
+            val decision = goalRestartDecision(parent, goal, access.scopeKey, now,
+                unresolved, useNativeBudget = true) as GoalSegmentDecision.Continue
+            assertEquals((direct as GoalSegmentDecision.Continue).binding, decision.binding)
+            assertEquals(parent.id, decision.binding.parentRunId)
+            assertEquals(2, decision.binding.segmentIndex)
+            assertEquals(listOf(VerificationState.VERIFIED, VerificationState.FAILED), decision.ledger.map { it.step.evidence.state })
+            assertEquals(JsonPrimitive("HTTP_STATUS_403"),
+                goalCheckpointSummary(decision.ledger, readFailuresOnly = true).single().jsonObject["summary"])
+        } finally {
+            db.close()
+            cleanFixture()
+        }
+    }
+
     private suspend fun seedParent(repo: LocalRepository, kind: String) {
         val project = repo.chat.createProject("Synthetic $kind", ProjectSettings(useOwnerMemory = false,
             disabledTools = ToolRegistry.definitions.keys - "read_note"))

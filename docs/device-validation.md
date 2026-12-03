@@ -1,5 +1,10 @@
 # Device validation
 
+## 2026-12-04 · S26 public goal checkpoint across an app process restart
+
+- Installed application was the signed 2178 goal-read-resume pilot. A temporary test APK recorded a verified public read and a settled 403 in an isolated encrypted database. A new instrumentation process reopened the database, checked process identity and the Rust execution journal, then verified the same parent's next segment, the retained excerpt, and the failure code.
+- Both final phases passed. The first re-open attempt is retained separately. Its fixture omitted host-measured active time on a paused row and returned a pause. The final fixture records active time through the production clock. The test cleaned the isolated database and restored the original test APK with a matching hash. No whole-device reboot or external action was exercised.
+
 ## 2026-12-02 · S26 채팅 작업 보고와 지난 대화
 
 - 정식 2163 위에 채팅 시험판 `2163 / 0.2.61-chat-history.1`을 무선 ADB로 설치했다. 기존 서명, 16 KiB 정렬, 최종 웹 자산 3개와 네이티브 라이브러리 구성을 검사했다. 설치 후 단말에서 꺼낸 APK의 SHA-256은 서명 APK와 같은 `129f4b435c7d5938d6d1a1f6f6b97abaf9ade6714a931e5feecac6aac4305c7c`였다.
