@@ -30,6 +30,7 @@ class LiveGoalRegisterRecoveryCanary {
         val test=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("liveGoalRecoveryApproved")=="true")
+        val headless=args.getString("liveGoalRecoveryHeadless")=="true"
         val context=test.targetContext
         val version=context.packageManager.getPackageInfo(context.packageName,0).longVersionCode
         check(version==args.getString("expectedVersion")?.toLongOrNull())
@@ -81,7 +82,7 @@ class LiveGoalRegisterRecoveryCanary {
             check(goalTransientFailure(saved))
             status("synthetic_offline_checkpoint")
 
-            ActivityScenario.launch(MainActivity::class.java).use {
+            suspend fun verifyRecovery() {
                 coordinator.recoverVisibleGoal(parent.id,room.id)
                 val wait=checkNotNull(app.goalWaits.store.get(goal.id))
                 waitId=wait.id
@@ -91,10 +92,10 @@ class LiveGoalRegisterRecoveryCanary {
                     work.getWorkInfosForUniqueWork("goal-wait-"+wait.id).get(10,TimeUnit.SECONDS)
                 }
                 coordinator.recoverVisibleGoal(parent.id,room.id)
-                check(jobs().size==1)
+                val originalJob=jobs().single().id
                 status("one_retry_registered")
                 var lastProgress=""
-                withTimeout(420_000) {
+                withTimeout(if(headless)150_000L else 420_000L) {
                     while(true) {
                         val (liveGoal,rows)=coordinator.goalMutation.withLock {
                             checkNotNull(coordinator.goals.loadGuarded(access)) to chat.runsForThread(room.id).associateBy {it.id}
@@ -144,11 +145,16 @@ class LiveGoalRegisterRecoveryCanary {
                             val state=jobs().single().state
                             if(state.isFinished) {
                                 check(state==WorkInfo.State.SUCCEEDED)
+                                check(!app.goalWaits.arm(wait))
+                                check(jobs().single().id==originalJob)
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
                             }
                         } else {
                             val tip=rows.getValue(chain.last())
+                            check(!headless || app.goalWaits.store.get(goal.id)?.foregroundRetry!=true) {
+                                "Android requires the app to be foregrounded for this retry"
+                            }
                             check(liveGoal.status in setOf(GoalStatus.ACTIVE,GoalStatus.WAITING)) {
                                 "Fixture goal ended without the verified answer: "+liveGoal.status.name
                             }
@@ -164,6 +170,7 @@ class LiveGoalRegisterRecoveryCanary {
                     }
                 }
             }
+            if(headless)verifyRecovery() else ActivityScenario.launch(MainActivity::class.java).use { verifyRecovery() }
             assertEquals(secret,workspace.read(file))
         } finally {
             withContext(NonCancellable) {
@@ -178,7 +185,10 @@ class LiveGoalRegisterRecoveryCanary {
                 } finally { coordinator.goalMutation.unlock() }
                 withContext(Dispatchers.Main.immediate) { coordinator.stopThreadWork(room.id) }
                 withTimeout(30_000) {
-                    while(chat.runsForThread(room.id).any {it.status in setOf("queued","running","waiting_approval")} ||
+                    while(chat.runsForThread(room.id).any {
+                            it.status in setOf("queued","running","waiting_approval") ||
+                                com.user.localagent.voice.RunKeepAlive.snapshot(it.id).active
+                        } ||
                         withContext(Dispatchers.Main.immediate){coordinator.executionForThread(room.id)!=null})delay(100)
                 }
                 coordinator.goals.loadGuarded(access)?.let { savedGoal ->
@@ -189,10 +199,12 @@ class LiveGoalRegisterRecoveryCanary {
                     }
                 }
                 waitId?.let { WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+it).result.get(10,TimeUnit.SECONDS) }
-                check(!workspace.state.value.external && workspace.list().all {it.path==file})
-                workspace.discard()
-                chat.deleteProject(project.id,true)
-                check(chat.project(project.id)==null)
+                coordinator.goalMutation.withLock {
+                    check(!workspace.state.value.external && workspace.list().all {it.path==file})
+                    workspace.discard()
+                    chat.deleteProject(project.id,true)
+                    check(chat.project(project.id)==null)
+                }
                 status("qa_project_removed")
             }
         }

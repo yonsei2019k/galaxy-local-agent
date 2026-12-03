@@ -1,5 +1,10 @@
 # Device validation
 
+## 2026-12-04 · S26 due retry reaches the real PC without opening the app
+
+- On the signed 2178 retry-registration pilot, a synthetic pre-registration failure entered the real WorkManager timer. The due retry opened one successor on the original goal and used the configured PC provider to read an isolated file once. The saved observation and chat answer matched the file, and the original job completed. Replaying the stale wait did not create a new job.
+- Both headless trials passed. The second briefly queued a third goal segment before cleanup, while no additional fixture read or provider invocation was recorded. The synthetic criterion had no typed completion proof. This establishes the timed successor's execution and result, while termination of the overall goal remains a separate check. The original app and test APK bytes were retained or restored.
+
 ## 2026-12-04 · S26 durable goal retry registration
 
 - The signed 2178 retry-registration pilot matched the installed base APK. An isolated future retry was written to the encrypted store without registering WorkManager work. A new app process automatically restored one enqueued job. Explicit rearming kept its WorkManager ID.
