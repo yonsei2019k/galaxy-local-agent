@@ -705,6 +705,10 @@ class AgentBridge:
             _require(self._role(session, capability) == "phone", "CAPABILITY_ROLE", 403)
             self._active(session)
             plan = session.plan
+            if settled_only:
+                completed_browser = self._completed_pc_browser_reads(session)
+                if completed_browser is not None:
+                    return completed_browser
             if finish_public_gap:
                 readback = self._pc_browser_readback_gap(session)
                 if readback is not None:
@@ -826,6 +830,53 @@ class AgentBridge:
                 return None
             return copy.deepcopy(context)
 
+    @staticmethod
+    def _public_browser_snapshot(call):
+        try:
+            page = parse_wire(call.result["content"])
+        except BridgeError:
+            return None
+        if (type(page) is not dict or page.get("loginRequired") is not False or page.get("blocked")
+                or page.get("externalHandoffBlocked") or page.get("pcHandoffUrl") or page.get("error")
+                or type(page.get("snapshotId")) is not str or not page["snapshotId"].strip()):
+            return None
+        return page
+
+    def _completed_pc_browser_reads(self, session):
+        plan = session.plan
+        tools = {PC_BROWSER_OPEN, PC_BROWSER_READ}
+        if (session.profile != "phone-only" or not session.require_plan or not plan
+                or plan["state"] != "ACCEPTED" or set(plan["requiredTools"]) != tools
+                or session.active is not None or session.finalize_reads_only):
+            return None
+        observed, current_url, waiting_for_read = [], None, False
+        for call in session.calls.values():
+            if (call.tool not in tools or call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR"
+                    or not call.result or not call.result["success"] or call.result["verification"] != "VERIFIED"
+                    or call.result["effectNotApplied"]):
+                return None
+            page = self._public_browser_snapshot(call)
+            url = page.get("url") if page is not None else None
+            if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+                return None
+            if call.tool == PC_BROWSER_OPEN:
+                if waiting_for_read:
+                    return None
+                current_url, waiting_for_read = url, True
+            else:
+                if url != current_url:
+                    return None
+                waiting_for_read = False
+                observed.append({"tool": call.tool, "arguments": {}, "result": call.result["content"]})
+        if waiting_for_read or not observed:
+            return None
+        context = _recovery_observations({"planAccepted": True, "acceptedTools": [],
+                                          "browserObservationComplete": True, "failedReads": []}, observed)
+        if not (context["observedReads"] or context.get("observedExcerpt")):
+            return None
+        session.finalize_reads_only = True
+        return context
+
     def _pc_browser_readback_gap(self, session):
         """Only the already authorized current page read can fill this completion gap."""
         plan = session.plan
@@ -848,13 +899,8 @@ class AgentBridge:
         last_step = PC_BROWSER_ACTION if PC_BROWSER_ACTION in required else PC_BROWSER_OPEN
         if browser_calls[-1].tool != last_step:
             return None
-        try:
-            pages = [parse_wire(call.result["content"]) for call in browser_calls if call.tool == last_step]
-        except BridgeError:
-            return None
-        if any(type(page) is not dict or page.get("loginRequired") is not False or page.get("blocked")
-               or page.get("externalHandoffBlocked") or page.get("pcHandoffUrl") or page.get("error")
-               or type(page.get("snapshotId")) is not str or not page["snapshotId"].strip() for page in pages):
+        pages = [self._public_browser_snapshot(call) for call in browser_calls if call.tool == last_step]
+        if any(page is None for page in pages):
             return None
         if last_step == PC_BROWSER_ACTION and (any(not page.get("performed") for page in pages)
                 or all(page.get("publicNavigationReadback") is True for page in pages)):

@@ -32,7 +32,7 @@ def spec(tool, properties):
                             "additionalProperties": False}}
 
 
-def exercise(site):
+def exercise(site, crash_after="open"):
     url, expected_labels = SITES[site]
     browser = BrowserAgent()
     broker = AgentBridge()
@@ -52,6 +52,8 @@ def exercise(site):
     session = root + "/" + sid
     counts = {"opened": 0, "read": 0, "attempts": 0}
     checks = {"injectedExit": False, "sameDocument": False, "reopenDenied": False, "labelsObserved": False}
+    if crash_after == "read":
+        checks["readReplayDenied"] = False
     stage = "confirm"
     failure = None
     first_document = None
@@ -80,6 +82,13 @@ def exercise(site):
                              "content": json.dumps(public_evidence, ensure_ascii=False)}})
         return set(public_evidence["labels"])
 
+    def read_page(agent):
+        counts["read"] += 1
+        labels = note_page(agent, READ, {}, browser.read)
+        checks["sameDocument"] = first_document == browser._main_frame().get("loaderId")
+        checks["labelsObserved"] = labels == expected_labels
+        return labels
+
     def runner(_config, bootstrap, request, *, read_recovery=None, **_options):
         nonlocal first_document, stage, failure
         counts["attempts"] += 1
@@ -96,20 +105,32 @@ def exercise(site):
                 first_document = browser._main_frame().get("loaderId")
                 if not first_document:
                     raise ProbeError("OPEN_DOCUMENT_ID_MISSING")
+                if crash_after == "read":
+                    stage = "before_answer"
+                    read_page(agent)
                 checks["injectedExit"] = True
                 raise ProviderError("PROVIDER_RUN_FAILED")
-            stage = "readback"
-            if read_recovery.get("finishBrowserReadback") is not True or read_recovery.get("acceptedTools") != [READ]:
-                raise ProbeError("RECOVERY_SCOPE_NOT_READ_ONLY")
             dispatch("POST", "/call", {"callId": str(uuid.uuid4()), "tool": OPEN, "arguments": {"url": url}}, agent, expected=403)
             checks["reopenDenied"] = True
-            counts["read"] += 1
-            labels = note_page(agent, READ, {}, browser.read)
-            checks["sameDocument"] = first_document == browser._main_frame().get("loaderId")
-            checks["labelsObserved"] = labels == expected_labels
+            if crash_after == "read":
+                stage = "answer_recovery"
+                if read_recovery.get("browserObservationComplete") is not True or read_recovery.get("acceptedTools") != []:
+                    raise ProbeError("RECOVERY_SCOPE_NOT_ANSWER_ONLY")
+                dispatch("POST", "/call", {"callId": str(uuid.uuid4()), "tool": READ, "arguments": {}}, agent, expected=403)
+                checks["readReplayDenied"] = True
+                observations = [json.loads(item["result"]) for item in read_recovery.get("observedReads", []) if item["tool"] == READ]
+                if len(observations) != 1 or observations[0]["url"] != url:
+                    raise ProbeError("RECOVERED_PAGE_MISMATCH")
+                labels = set(observations[0]["labels"])
+                checks["labelsObserved"] = checks["labelsObserved"] and labels == expected_labels
+            else:
+                stage = "readback"
+                if read_recovery.get("finishBrowserReadback") is not True or read_recovery.get("acceptedTools") != [READ]:
+                    raise ProbeError("RECOVERY_SCOPE_NOT_READ_ONLY")
+                labels = read_page(agent)
             if not all(checks.values()):
                 raise ProbeError("PUBLIC_READBACK_NOT_CONFIRMED")
-            return AgentReport("reported_done", ", ".join(sorted(labels)), "", 1, 1)
+            return AgentReport("reported_done", ", ".join(sorted(labels)), "", 1, int(crash_after == "open"))
         except (ProbeError, BrowserError) as exc:
             failure = exc.code if isinstance(exc, BrowserError) else str(exc)
             raise
@@ -134,7 +155,7 @@ def exercise(site):
         passed = (state["state"] == "FINISHED" and not state["errorCode"] and state.get("report", {}).get("state") == "reported_done"
                   and all(checks.values()) and counts == {"opened": 1, "read": 1, "attempts": 2}
                   and observed_calls == expected_calls and not evidence["unresolvedCalls"])
-        return {"site": site, "passed": passed, "phase": stage, "failure": failure or state.get("errorCode"),
+        return {"site": site, "crashAfter": crash_after, "passed": passed, "phase": stage, "failure": failure or state.get("errorCode"),
                 "counts": counts, "checks": checks, "seconds": round(time.monotonic() - start, 2)}
     finally:
         try:
@@ -152,7 +173,9 @@ def exercise(site):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", choices=tuple(SITES), required=True)
-    report = exercise(parser.parse_args().site)
+    parser.add_argument("--crash-after", choices=("open", "read"), default="open")
+    options = parser.parse_args()
+    report = exercise(options.site, options.crash_after)
     print(json.dumps(report, ensure_ascii=False))
     return not report["passed"]
 

@@ -829,6 +829,40 @@ class AgentBridgePlanTests(unittest.TestCase):
                 self.assertEqual(403, self.propose(read)[1][0])
                 self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
 
+    def test_completed_public_pc_reads_can_finish_only_the_answer_after_a_provider_exit(self):
+        opened, read = "open_pc_browser_page", "read_pc_browser_page"
+        first, second = "https://first.example.invalid/", "https://second.example.invalid/"
+        self.grant["phoneTools"] = [clock_tool() | {"name": name} for name in (opened, read)]
+        for mode in ("complete", "missing_read", "different_page", "login"):
+            with self.subTest(mode=mode):
+                self.grant["parentRunId"] = self.owner = uid()
+                self._register()
+                self.accept(self.plan([opened, read]))
+
+                def observe(tool, url, **extra):
+                    call, (status, _) = self.propose(tool)
+                    self.assertEqual(202, status)
+                    _, receipt = self.claim(call)
+                    page = {"url": url, "snapshotId": "fixture", "loginRequired": False} | extra
+                    self.assertEqual(200, self.post_result(call, receipt, verified(json.dumps(page)))[1][0])
+
+                observe(opened, first)
+                observe(read, first, title="first verified")
+                observe(opened, second)
+                if mode != "missing_read":
+                    observe(read, first if mode == "different_page" else second,
+                            title="second verified", loginRequired=mode == "login")
+
+                recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, settled_only=True)
+                if mode != "complete":
+                    self.assertIsNone(recovery)
+                    continue
+                self.assertTrue(recovery["browserObservationComplete"])
+                self.assertEqual([], recovery["acceptedTools"])
+                self.assertEqual([first, second], [json.loads(row["result"])["url"] for row in recovery["observedReads"]])
+                self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(read)[1])
+                self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(opened)[1])
+
     def test_partial_browser_recovery_defers_auth_and_uncertain_results(self):
         for failure in (
                 {"success": False, "verification": "FAILED", "effectNotApplied": True,
