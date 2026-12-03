@@ -239,13 +239,13 @@ class PcExternalAgentProviderTest {
         // Leave room for the public-answer policy and task-specific instructions on the release worker.
         assertTrue(persona.length <= 4_800)
         assertFalse(ConversationPrivacy.sensitiveText(JipsooniVoice.GUIDANCE))
-        val captured = capture()
-        val wire = Wire(captured)
-        val client = PcExternalAgentClient(captured, wire)
-        client.register(captured)
-        wire.personaSupport = true
-        wire.expectedPersona = persona
         for (provider in listOf("codex", "claude")) {
+            val captured = capture()
+            val wire = Wire(captured)
+            val client = PcExternalAgentClient(captured, wire)
+            client.register(captured)
+            wire.personaSupport = true
+            wire.expectedPersona = persona
             wire.expectedProvider = provider
             client.launchProvider(request, provider = provider, officePersona = persona)
             val launch = requireNotNull(wire.calls.last().second)
