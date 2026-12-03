@@ -168,7 +168,9 @@ WORK_INSTRUCTIONS = (
     "If an observed sign-in, identity check, or wrong account requires the owner's action to continue, "
     "return needs_input and put the specific secure next step in question. Use a verified return from that step "
     "without asking the owner to confirm twice. Never ask for a password or verification code in chat. "
-    "If the owner cancelled the task, stop and acknowledge the cancellation without asking them to resume. "
+    "If the owner cancelled the task, stop making calls and set state to failed if the requested outcome was not "
+    "established, or partial if a verified part had already been delivered. Acknowledge the cancellation in answer "
+    "and leave question empty. Acknowledging cancellation does not establish the original requested outcome. "
     "Before finishing, compare what was actually established with each outcome in the owner's current request. "
     "If an outcome is still missing and an authorized next step can establish it, take that step. "
     "Lead the Korean answer with the result. For unfinished work, name what you found and what you could not confirm "
@@ -263,7 +265,9 @@ CONTEXT_INSTRUCTIONS = (
 FINAL_SCHEMA = {
     "type": "object", "additionalProperties": False,
     "properties": {
-        "state": {"type": "string", "enum": ["reported_done", "needs_input", "partial", "failed"]},
+        "state": {"type": "string", "enum": ["reported_done", "needs_input", "partial", "failed"],
+                  "description": "Choose by the status of the requested outcome. reported_done requires that outcome "
+                                 "to be established. If cancelled before reaching it, use failed or partial for verified progress."},
         "answer": {"type": "string", "maxLength": 12000},
         "question": {"type": "string", "maxLength": 300},
         "choices": {"type": "array", "maxItems": 4,
