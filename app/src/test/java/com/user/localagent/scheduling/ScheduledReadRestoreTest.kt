@@ -2,6 +2,7 @@ package com.user.localagent.scheduling
 
 import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadScope
+import com.user.localagent.core.ScheduledReadPolicy
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CancellationException
@@ -30,7 +31,7 @@ class ScheduledReadRestoreTest {
         val pending = reservations.keys.toMutableSet()
         val jobs = mutableMapOf(targetId to target.atEpochMillis)
         val attempts = mutableListOf<String>()
-        val recovery = ScheduledReadRecovery(pending::contains) { id, due ->
+        val recovery = ScheduledReadRecovery({ id -> ScheduledReadPolicy.SCHEDULED.takeIf { id in pending } }) { id, due, _ ->
             attempts += id
             jobs.putIfAbsent(id, due)
         }
@@ -40,7 +41,7 @@ class ScheduledReadRestoreTest {
             jobs.remove(targetId)
         }
         assertEquals(true, restoreScheduledEntries(snapshot, { (workId, request) ->
-            recovery.rearm(workId, request.atEpochMillis)
+            recovery.rearm(workId, request.atEpochMillis, rebaseClock = true)
         }) { throw AssertionError(it) })
 
         assertEquals(listOf(siblingId), attempts)
@@ -53,7 +54,7 @@ class ScheduledReadRestoreTest {
         val jobs = mutableMapOf<String, Long>()
         val enqueueStarted = CompletableDeferred<Unit>()
         val finishEnqueue = CompletableDeferred<Unit>()
-        val recovery = ScheduledReadRecovery({ it == id }) { workId, due ->
+        val recovery = ScheduledReadRecovery({ workId -> if (workId == id) ScheduledReadPolicy.SCHEDULED else null }) { workId, due, _ ->
             enqueueStarted.complete(Unit)
             finishEnqueue.await()
             jobs[workId] = due
@@ -82,6 +83,24 @@ class ScheduledReadRestoreTest {
         assertFalse(results)
         assertEquals(listOf("first" to 1000L, "second" to 5000L, "already-queued" to 0L), attempts)
         assertEquals(listOf(failure), failures)
+    }
+
+    @Test fun wallClockRestoreRefreshesOnlyReservationsThatHaveNotDispatched() = runBlocking {
+        val states = mapOf("future" to ScheduledReadPolicy.SCHEDULED, "due" to ScheduledReadPolicy.SCHEDULED,
+            "queued" to "queued", "active" to "running", "finished" to "completed", "cancelled" to "cancelled")
+        val attempts = mutableListOf<Triple<String, Long, Boolean>>()
+        val recovery = ScheduledReadRecovery(states::get) { id, due, replace -> attempts += Triple(id, due, replace) }
+
+        for ((id, due) in listOf("future" to 5000L, "due" to 1000L, "queued" to 1000L, "active" to 1000L,
+            "finished" to 1000L, "cancelled" to 1000L)) {
+            recovery.rearm(id, due, rebaseClock = true)
+        }
+
+        assertEquals(listOf(Triple("future", 5000L, true), Triple("due", 1000L, true),
+            Triple("queued", 0L, false), Triple("active", 0L, false)), attempts)
+        attempts.clear()
+        recovery.rearm("future", 5000L)
+        assertEquals(listOf(Triple("future", 5000L, false)), attempts)
     }
 
     @Test fun cancellationStopsWithoutStartingTheNextReservation() = runBlocking {

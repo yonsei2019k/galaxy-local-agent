@@ -31,10 +31,8 @@ import kotlinx.serialization.json.put
 
 internal class ScheduledReadWork(private val context: Context, private val app: AppContainer) {
     private val recovery = ScheduledReadRecovery(
-        isPending = { id -> app.repository.chat.run(id)?.let { row ->
-            row.errorCode != ScheduledReadPolicy.STOP_REQUESTED &&
-                row.status in setOf(ScheduledReadPolicy.SCHEDULED, "queued", "running")
-        } == true },
+        pendingStatus = { id -> app.repository.chat.run(id)
+            ?.takeUnless { it.errorCode == ScheduledReadPolicy.STOP_REQUESTED }?.status },
         arm = ::arm,
     )
 
@@ -79,19 +77,22 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
         }
     }
 
-    suspend fun restore(): Boolean =
-        restoreScheduledEntries(app.repository.chat.pendingScheduledReadWakeups(), { (id, due) -> recovery.rearm(id, due) }) { error ->
+    suspend fun restore(rebaseClock: Boolean = false): Boolean =
+        restoreScheduledEntries(app.repository.chat.pendingScheduledReadWakeups(), { (id, due) ->
+            recovery.rearm(id, due, rebaseClock)
+        }) { error ->
             FailureLog.record(context, "scheduled_read_restore", error, "schedule_rearm_failed")
         }
 
-    private suspend fun arm(id: String, time: Long) = withContext(Dispatchers.IO) {
+    private suspend fun arm(id: String, time: Long, refreshDelay: Boolean) = withContext(Dispatchers.IO) {
         val request = OneTimeWorkRequestBuilder<ScheduledReadWorker>()
             .setInputData(workDataOf(INPUT_ID to id))
             .setInitialDelay((time - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
             .build()
         check(withTimeoutOrNull(5_000) {
-            WorkManager.getInstance(context).enqueueUniqueWork(id, ExistingWorkPolicy.KEEP, request).await()
+            val policy = if (refreshDelay) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+            WorkManager.getInstance(context).enqueueUniqueWork(id, policy, request).await()
             true
         } == true) { "scheduled_read_arm_timeout" }
     }
@@ -146,14 +147,18 @@ internal suspend fun <T> restoreScheduledEntries(
 }
 
 internal class ScheduledReadRecovery(
-    private val isPending: suspend (String) -> Boolean,
-    private val arm: suspend (String, Long) -> Unit,
+    private val pendingStatus: suspend (String) -> String?,
+    private val arm: suspend (String, Long, Boolean) -> Unit,
 ) {
     private val mutex = Mutex()
 
-    suspend fun rearm(id: String, time: Long) = mutex.withLock {
-        // Cancellation can commit after startup takes its pending snapshot.
-        if (isPending(id)) arm(id, time)
+    suspend fun rearm(id: String, time: Long, rebaseClock: Boolean = false) = mutex.withLock {
+        // A snapshot can predate cancellation or dispatch. A dispatched run keeps its observer.
+        when (pendingStatus(id)) {
+            ScheduledReadPolicy.SCHEDULED -> arm(id, time, rebaseClock)
+            "queued", "running" -> arm(id, 0L, false)
+            else -> Unit
+        }
     }
 
     suspend fun <T> cancel(action: suspend () -> T): T = mutex.withLock { action() }

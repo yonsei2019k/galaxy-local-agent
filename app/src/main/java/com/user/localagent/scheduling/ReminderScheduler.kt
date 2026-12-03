@@ -131,16 +131,22 @@ class ReminderReceiver : BroadcastReceiver() {
 }
 class RestoreReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED))
-            WorkManager.getInstance(context).enqueueUniqueWork("restore-local-reminders", ExistingWorkPolicy.REPLACE, OneTimeWorkRequestBuilder<RestoreWorker>().build())
+        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
+            val work = OneTimeWorkRequestBuilder<RestoreWorker>()
+                .setInputData(workDataOf(RestoreWorker.REBASE_CLOCK to
+                    (intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED)))
+                .build()
+            WorkManager.getInstance(context).enqueueUniqueWork("restore-local-reminders", ExistingWorkPolicy.REPLACE, work)
+        }
     }
 }
 class RestoreWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
     override suspend fun doWork(): Result {
         val app = (applicationContext as? LocalAgentApplication)?.container ?: return Result.failure()
         val dueOnly = inputData.getBoolean(DUE_ONLY, false)
+        val rebaseClock = inputData.getBoolean(REBASE_CLOCK, false)
         val steps = listOf<suspend () -> Boolean>(
-            { app.scheduledReads.restore() },
+            { app.scheduledReads.restore(rebaseClock) },
             { app.goalWaits.restore(reportRearmed = !dueOnly) },
             { app.scheduler.restorePending(dueOnly) },
         )
@@ -160,6 +166,7 @@ class RestoreWorker(context: Context, parameters: WorkerParameters) : CoroutineW
 
     companion object {
         private const val DUE_ONLY = "dueOnly"
+        internal const val REBASE_CLOCK = "rebaseClock"
 
         internal suspend fun enablePeriodicRecovery(context: Context) {
             val work = PeriodicWorkRequestBuilder<RestoreWorker>(15, TimeUnit.MINUTES)
