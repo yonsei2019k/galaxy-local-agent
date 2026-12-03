@@ -42,6 +42,8 @@ class PcExternalAgentProviderTest {
         var beforeSupportReply:suspend ()->Unit={}
         var personaTimeout=false
         var retryAuthority:(Boolean)->Boolean={true}
+        var planAckFaultBefore:()->Unit={}
+        var planAckFaultAfter:()->Unit={}
         val calls=mutableListOf<Triple<String,JsonObject?,String?>>()
         fun offer(){
             val goal="현재 시각을 조회";val tools=listOf("get_current_datetime");val constraints=listOf("원문 보존")
@@ -88,8 +90,10 @@ class PcExternalAgentProviderTest {
                 path.endsWith("/plan-ack")->{
                     check(body!!.keys==setOf("planDigest","accepted"))
                     check(body.getValue("planDigest")==plan.jsonObject.getValue("planDigest"))
+                    planAckFaultBefore()
                     revision++
                     plan=JsonObject(plan.jsonObject+("state" to JsonPrimitive(if(body.getValue("accepted").jsonPrimitive.boolean)"ACCEPTED"else"REJECTED")))
+                    planAckFaultAfter()
                     snapshot()
                 }
                 path.endsWith("/persona-capabilities")->{
@@ -144,6 +148,30 @@ class PcExternalAgentProviderTest {
         assertEquals(0,accepted.lastSequence)
         assertTrue(wire.calls.drop(1).all{it.third==wire.capability})
         assertTrue(wire.calls.mapNotNull{it.second}.none{it.containsKey("phoneCapability")||it.containsKey("agentCapability")})
+    }
+
+    @Test fun lostPlanReplyReadsTheSameDecisionWithoutResendingIt()=runBlocking {
+        for(mode in listOf("accepted","rejected","not saved","opposite decision","revoked")) {
+            val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
+            client.register(c);wire.offer()
+            val pending=checkNotNull(client.poll().plan)
+            val fault=java.net.SocketException("synthetic dropped decision reply")
+            if(mode=="not saved")wire.planAckFaultBefore={throw fault}
+            else wire.planAckFaultAfter={
+                if(mode=="opposite decision")wire.plan=JsonObject(wire.plan.jsonObject+("state" to JsonPrimitive("REJECTED")))
+                throw fault
+            }
+            wire.retryAuthority={assertFalse(it);mode!="revoked"}
+            val result=runCatching {client.acknowledgePlan(pending.planDigest,mode!="rejected")}
+            when(mode){
+                "accepted"->assertEquals(AgentPlanState.ACCEPTED,result.getOrThrow().plan?.state)
+                "rejected"->assertEquals(AgentPlanState.REJECTED,result.getOrThrow().plan?.state)
+                "revoked"->assertEquals("BRIDGE_AUTHORITY_CHANGED",result.exceptionOrNull()?.message)
+                else->assertSame(fault,result.exceptionOrNull())
+            }
+            assertEquals(1,wire.calls.count {it.first.endsWith("/plan-ack")})
+            assertEquals(if(mode=="revoked")1 else 2,wire.calls.count {it.second==null})
+        }
     }
 
     @Test fun callerAcceptsTheCapturedSequenceLimitAndRejectsAnythingAboveIt()=runBlocking {

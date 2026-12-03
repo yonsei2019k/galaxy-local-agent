@@ -76,6 +76,15 @@ class PcExternalAgentClient(
         currentCoroutineContext().ensureActive()
         if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
     }
+    private suspend fun readStateAfterLostReply(error:IOException,operation:String):JsonObject {
+        if(error !is PcAgentBridgeTimeout&&error !is SocketException)throw error
+        prepareRecoveryRead(sessionStatus=false)
+        onRetry(operation,2)
+        val polled=transport.exchange(path(),"GET",phoneCapability=checkNotNull(phoneCapability))
+        currentCoroutineContext().ensureActive()
+        if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
+        return ExternalAgentContract.parseObject(polled)
+    }
     private suspend fun call(method:String,suffix:String="",body:JsonObject?=null):JsonObject {
         val route=path(suffix)
         val capability=checkNotNull(phoneCapability)
@@ -110,9 +119,19 @@ class PcExternalAgentClient(
     override suspend fun poll():AgentSessionSnapshot=snapshot(call("GET"))
     override suspend fun acknowledgePlan(planDigest:String,accepted:Boolean):AgentSessionSnapshot {
         require(captured.requirePlan&&planDigest.matches(Regex("[a-f0-9]{64}")))
-        val value=snapshot(call("POST","/plan-ack",buildJsonObject{put("planDigest",planDigest);put("accepted",accepted)}))
+        val expected=if(accepted)AgentPlanState.ACCEPTED else AgentPlanState.REJECTED
+        val root=try {
+            call("POST","/plan-ack",buildJsonObject{put("planDigest",planDigest);put("accepted",accepted)})
+        }catch(error:IOException){
+            val observed=readStateAfterLostReply(error,"PC_BRIDGE_PLAN_DECISION_READ")
+            val restored=snapshot(observed)
+            val plan=restored.plan?:throw error
+            if(restored.state!=AgentSessionState.ACTIVE||plan.planDigest!=planDigest||plan.state!=expected)throw error
+            return restored
+        }
+        val value=snapshot(root)
         val plan=checkNotNull(value.plan)
-        require(plan.planDigest==planDigest&&plan.state==if(accepted)AgentPlanState.ACCEPTED else AgentPlanState.REJECTED)
+        require(plan.planDigest==planDigest&&plan.state==expected)
         return value
     }
     override suspend fun claim(proposal:ExternalAgentProposal,revision:Long):AgentClaimAck {
@@ -145,12 +164,8 @@ class PcExternalAgentClient(
         val root=try {
             call("POST","/result",body)
         }catch(error:IOException){
-            if(error !is PcAgentBridgeTimeout&&error !is SocketException)throw error
             // Only look for the receipt of these exact bytes. Never resubmit a result or rerun the tool.
-            prepareRecoveryRead(sessionStatus=false)
-            onRetry("PC_BRIDGE_RESULT_RECEIPT_READ",2)
-            val polled=transport.exchange(path(),"GET",phoneCapability=checkNotNull(phoneCapability))
-            ExternalAgentContract.parseObject(polled).also {if("resultAck" !in it)throw error}
+            readStateAfterLostReply(error,"PC_BRIDGE_RESULT_RECEIPT_READ").also {if("resultAck" !in it)throw error}
         }
         val value=snapshot(root,setOf("resultAck"));val ack=root.getValue("resultAck").jsonObject
         ExternalAgentContract.fields(ack,setOf("callId","sequence","resultDigest"))

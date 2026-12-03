@@ -553,6 +553,7 @@ class AgentBridgePlanTests(unittest.TestCase):
         ack = {"planDigest": expected, "accepted": True}
         _, accepted = self.phone_request("POST", "/plan-ack", ack)
         self.assertEqual((3, 0), (accepted["revision"], accepted["lastSequence"]))
+        self.assertEqual(accepted, self.phone_request("GET")[1])
         self.assertEqual(accepted, self.phone_request("POST", "/plan-ack", ack)[1])
         self.assertEqual(409, self.phone_request("POST", "/plan-ack", ack | {"accepted": False})[0])
         self.assertEqual(3, self.agent_request("POST", "/plan", plan)[1]["revision"])
