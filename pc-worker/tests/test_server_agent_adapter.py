@@ -2,6 +2,9 @@
 import ast
 from email.message import Message
 import hashlib
+import hmac
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 from pathlib import Path
@@ -9,11 +12,12 @@ import re
 import socket
 import tempfile
 import threading
+import time
 import types
 import unittest
 import uuid
 from unittest import mock
-from agent_bridge import AgentBridge,BridgeError
+from agent_bridge import AgentBridge,BridgeError,result_digest
 from agent_provider_supervisor import AgentProviderSupervisor
 from codex_agent_provider import AgentReport
 from provider_conversation_context import ConversationContextError,MAX_CONTEXT_BYTES,validate_conversation_context
@@ -26,7 +30,7 @@ SESSION="00000000-0000-0000-0000-000000000002"
 CAP="synthetic_capability_"+"a"*32
 
 
-def subject():
+def subject(handler_base=object):
     tree=ast.parse(SOURCE.read_text(encoding="utf-8"))
     selected=[node for node in tree.body if isinstance(node,(ast.FunctionDef,ast.ClassDef)) and
               node.name in ("Handler","note","agent_workspace_profiles")]
@@ -36,7 +40,7 @@ def subject():
     def owner(value):
         if value is not None and value!=OWNER:raise ValueError("OWNER")
         return value
-    namespace=dict(PUBLIC_SEARCH={},BaseHTTPRequestHandler=object,re=re,json=json,uuid=uuid,Path=Path,AGENT_BRIDGE=bridge,
+    namespace=dict(PUBLIC_SEARCH={},BaseHTTPRequestHandler=handler_base,re=re,json=json,uuid=uuid,Path=Path,AGENT_BRIDGE=bridge,
         BridgeError=BridgeError,ConversationContextError=ConversationContextError,MAX_CONTEXT_BYTES=MAX_CONTEXT_BYTES,
         validate_conversation_context=validate_conversation_context,
         AGENT_PROVIDER=mock.Mock(),PC_OPENCLAW=mock.Mock(),PcAgentError=PcAgentError,owner_value=owner,LOG_LOCK=threading.Lock(),LOG_LIMIT=2097152,LOG="fixture.log",
@@ -46,6 +50,143 @@ def subject():
 
 
 class ServerAgentAdapterTests(unittest.TestCase):
+    def test_twenty_steps_finish_after_five_success_responses_are_lost(self):
+        root = "/v1/agent/sessions"
+        task = "Complete the synthetic read workflow"
+        grant = {"version": 1, "parentRunId": OWNER, "projectBinding": "synthetic",
+                 "authorityRevision": 1, "allowExternalAgent": True, "expiresAfterMs": 60_000,
+                 "phoneTools": [{"name": "search_notes", "description": "synthetic search",
+                                 "inputSchema": {"type": "object", "required": ["query"],
+                                                 "properties": {"query": {"type": "string"}},
+                                                 "additionalProperties": False}}],
+                 "pcWorkspaceProfile": "phone-only", "requestDigest": hashlib.sha256(task.encode()).hexdigest(),
+                 "requirePlan": True}
+        expected_drops = {"/sessions", "/launch", "/plan-ack", "/claim", "/result"}
+        dropped = set()
+        calls = []
+        bootstraps = []
+        observed = []
+        started = threading.Event()
+        finished = threading.Event()
+
+        def run_model(_config, bootstrap, request, **_options):
+            bootstraps.append(bootstrap)
+            started.set()
+            if not finished.wait(10) or request != task or len(observed) != 20:
+                return AgentReport("failed", "Synthetic workflow ended early", "", 1, 0)
+            return AgentReport("reported_done", observed[-1]["content"], "", 1, len(observed))
+
+        bridge = AgentBridge()
+        supervisor = AgentProviderSupervisor(bridge, object(), run_model)
+        ns, _ = subject(BaseHTTPRequestHandler)
+        ns.update(AGENT_BRIDGE=bridge, AGENT_PROVIDER=supervisor, TOKEN="synthetic-pairing-token",
+                  private_v4=lambda peer: peer == "127.0.0.1", hmac=hmac, note=lambda *_: None)
+
+        class DropReply(ns["Handler"]):
+            def reply(self, value, status=200):
+                endpoint = "/" + self.path.rsplit("/", 1)[-1]
+                if self.command == "POST" and 200 <= status < 300 and endpoint in expected_drops - dropped:
+                    dropped.add(endpoint)
+                    self.close_connection = True
+                    return
+                super().reply(value, status)
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), DropReply) as server:
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+
+            def exchange(method, path, body=None, **extra_headers):
+                calls.append((method, path))
+                headers = {"Authorization": "Bearer synthetic-pairing-token", "X-ZipHap-Compute-Owner": OWNER,
+                           "Content-Type": "application/json", **extra_headers}
+                connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=2)
+                try:
+                    connection.request(method, path, json.dumps(body) if body is not None else None, headers)
+                    response = connection.getresponse()
+                    return response.status, json.loads(response.read())
+                finally:
+                    connection.close()
+
+            def lost(path, body, **headers):
+                with self.assertRaises(http.client.RemoteDisconnected):
+                    exchange("POST", path, body, **headers)
+
+            try:
+                receipt = {"X-ZipHap-Registration-Receipt": "a" * 64}
+                lost(root, grant, **receipt, **{"X-ZipHap-Tool-Budget": "24"})
+                status, registration = exchange("GET", root, **receipt)
+                self.assertEqual(200, status)
+                sid = registration["sessionId"]
+                session = root + "/" + sid
+                phone = {"X-ZipHap-Phone-Capability": registration["phoneCapability"]}
+                self.assertEqual(200, exchange("GET", session, **phone)[0])
+                lost(session + "/launch", {"ownerRequest": task}, **phone)
+                self.assertTrue(started.wait(2))
+                self.assertEqual("RUNNING", exchange("GET", session + "/provider", **phone)[1]["state"])
+                agent = {"X-ZipHap-Agent-Capability": bootstraps[0]["agentCapability"]}
+
+                status, offered = exchange("POST", session + "/plan",
+                    {"goal": task, "requiredTools": ["search_notes"], "constraints": []}, **agent)
+                self.assertEqual(200, status)
+                lost(session + "/plan-ack", {"planDigest": offered["plan"]["planDigest"], "accepted": True}, **phone)
+                self.assertEqual("ACCEPTED", exchange("GET", session, **phone)[1]["plan"]["state"])
+
+                for step in range(1, 21):
+                    cid = str(uuid.uuid4())
+                    query = "alternate source" if step == 2 else f"source {step}"
+                    offer = {"callId": cid, "tool": "search_notes", "arguments": {"query": query}}
+                    self.assertEqual(202, exchange("POST", session + "/call", offer, **agent)[0])
+                    pending = exchange("GET", session, **phone)[1]
+                    claim = {"callId": cid, "sequence": step, "revision": pending["revision"]}
+                    if step == 1:
+                        lost(session + "/claim", claim, **phone)
+                        claimed = exchange("GET", session, **phone)[1]
+                    else:
+                        status, claimed = exchange("POST", session + "/claim", claim, **phone)
+                        self.assertEqual(200, status)
+                    current = claimed["pendingCall"]
+                    self.assertEqual((cid, "CLAIMED", pending["revision"] + 1),
+                                     (current["callId"], current["state"], current["claimRevision"]))
+                    result = {"success": step != 1, "content": query, "verification": "FAILED" if step == 1 else "VERIFIED",
+                              "effectNotApplied": step == 1}
+                    report = {**claim, "revision": current["claimRevision"], "result": result}
+                    if step == 1:
+                        lost(session + "/result", report, **phone)
+                        ack = exchange("GET", session, **phone)[1]
+                    else:
+                        status, ack = exchange("POST", session + "/result", report, **phone)
+                        self.assertEqual(200, status)
+                    self.assertEqual({"callId": cid, "sequence": step, "resultDigest": result_digest(result)}, ack["resultAck"])
+                    status, received = exchange("GET", session + "/calls/" + cid, **agent)
+                    self.assertEqual(200, status)
+                    self.assertEqual(result, received["result"])
+                    observed.append(received["result"])
+
+                finished.set()
+                deadline = time.monotonic() + 2
+                while True:
+                    status, provider = exchange("GET", session + "/provider", **phone)
+                    self.assertEqual(200, status)
+                    if provider["state"] == "FINISHED" or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.01)
+                self.assertEqual(("FINISHED", None), (provider["state"], provider["errorCode"]))
+                self.assertEqual(("reported_done", "source 20", 20), tuple(provider["report"][key]
+                                 for key in ("state", "answer", "mcpCalls")))
+                evidence = exchange("GET", session + "/evidence", **phone)[1]
+                self.assertEqual(list(range(1, 21)), [row["sequence"] for row in evidence["phoneCalls"]])
+                self.assertEqual([], evidence["unresolvedCalls"])
+                self.assertEqual(expected_drops, dropped)
+                self.assertEqual(1, len(bootstraps))
+                for name in (root, session + "/launch", session + "/plan-ack"):
+                    self.assertEqual(1, calls.count(("POST", name)))
+                for name in (session + "/claim", session + "/result"):
+                    self.assertEqual(20, calls.count(("POST", name)))
+            finally:
+                finished.set()
+                server.shutdown()
+                thread.join(timeout=2)
+
     def test_lost_registration_reply_is_recovered_through_paired_http_adapter(self):
         bridge = AgentBridge()
         path = "/v1/agent/sessions"
