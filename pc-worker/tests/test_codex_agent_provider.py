@@ -139,6 +139,13 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("EFFECT_UNRESOLVED or PREVIOUS_EFFECT_UNRESOLVED, stop tool calls", instructions)
         self.assertIn("Never repeat that action", instructions)
 
+    def test_unfinished_report_distinguishes_host_limit_from_unavailable_evidence(self):
+        instructions = p.instructions_for(None, {"planAccepted": True, "remainingReads": [],
+                                                 "readBudgetExhausted": False, "observationsOmitted": True})
+        self.assertIn("Only say a search or tool limit was reached if the host explicitly reported exhaustion for this run", instructions)
+        self.assertIn("some earlier observations were left out of this summary", instructions)
+        self.assertNotIn("readBudgetExhausted or observationsOmitted", instructions)
+
     def test_shared_recovery_instructions_distinguish_eligible_reads_from_plan(self):
         instructions = p.instructions_for(None, {"planAccepted": True, "remainingReads": []})
         self.assertIn("records the original plan", instructions)
