@@ -125,7 +125,8 @@ class PcExternalAgentClientTest {
         }catch(_:PcAgentBridgeTimeout){
             assertEquals(1,wire.calls.count{it.first=="$route/claim"})
         }
-        assertEquals(listOf("SYNTHETIC_TIMEOUT" to 2),retries)
+        assertEquals(listOf("SYNTHETIC_TIMEOUT" to 2,"PC_BRIDGE_CLAIM_RECEIPT_READ" to 2),retries)
+        assertEquals(4,wire.calls.count{it.first==route})
     }
 
     @Test fun activeCloudCatalogSurvivesTheSnapshotCheck()=runBlocking {
