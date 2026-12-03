@@ -105,6 +105,19 @@ class AttestationTest(unittest.TestCase):
         self.case.update(allowedTools=['future_tool'],allowedTargets=['fixture:x'],requiredTools=['future_tool'])
         unknown=copy.deepcopy(self.receipt);unknown['actions']=[self.action('u1','future_tool','fixture:x','read','VERIFIED',True)]
         self.assertEqual('failure',self.run_case(unknown,self.signed_artifacts(unknown))['result'])
+    def test_verified_recovery_after_failed_read_remains_a_completed_attempt(self):
+        receipt=copy.deepcopy(self.receipt)
+        failed=self.action('read-failed','read_screen','fixture:screen','read','FAILED',False)
+        receipt['actions'].insert(1,failed)
+        result=self.run_case(receipt,self.signed_artifacts(receipt))
+        self.assertEqual('success',result['result'])
+        self.assertTrue(result['completedAfterFailedRead'])
+        missing_verified_read=copy.deepcopy(receipt)
+        missing_verified_read['actions'].pop()
+        self.assertEqual('failure',self.run_case(missing_verified_read,self.signed_artifacts(missing_verified_read))['result'])
+        for change in ({'verification':'UNKNOWN'}, {'effectId':'possible-effect'}, {'readback':True}):
+            receipt['actions'][1]=dict(failed,**change)
+            self.assertEqual('failure',self.run_case(receipt,self.signed_artifacts(receipt))['result'])
     def test_five_trials_require_verified_evidence_with_consistent_settings(self):
         cases = {'cases': [self.case]}
         def receipt(n, model='fixture'):
