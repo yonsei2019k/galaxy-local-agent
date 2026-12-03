@@ -35,6 +35,8 @@ internal data class RunStatusCard(val phase:String,val label:String,val reason:S
 
 internal object RunStatusLabels {
     const val KEY="hostRunNoticeV1"
+    const val PRIVATE_RECALL_MODEL_UNAVAILABLE="private_recall_model_unavailable"
+    const val PRIVATE_RECALL_ANSWER_UNAVAILABLE="private_recall_answer_unavailable"
 
     /** Action ids the UI maps to its existing buttons; the label is the plain button text. */
     val actions=mapOf(
@@ -46,6 +48,9 @@ internal object RunStatusLabels {
         "new_request" to "다시 부탁하기",
         "choose_model" to "모델 고르기",
     )
+
+    val privateRecallModelUnavailable=RunNotice("답할 모델 준비 필요","choose_model")
+    val privateRecallAnswerUnavailable=RunNotice("기억 답변을 만들지 못함")
 
     /** Plain labels per phase id. */
     val phases=linkedMapOf(
@@ -84,6 +89,8 @@ internal object RunStatusLabels {
         "goal_wait_scope_changed" to RunNotice("대기 중 작업 권한 변경"),
         "goal_wait_checkpoint_unavailable" to RunNotice("이전 작업 기록 확인 필요"),
         "execution_not_verified" to RunNotice("맡은 일의 결과를 확인하지 못함"),
+        PRIVATE_RECALL_MODEL_UNAVAILABLE to privateRecallModelUnavailable,
+        PRIVATE_RECALL_ANSWER_UNAVAILABLE to privateRecallAnswerUnavailable,
         "wait_deadline" to RunNotice("작업 마감 시간 지남"),
         "wait_auth_expired" to RunNotice("로그인 확인 시간 지남"),
         "wait_cancelled" to RunNotice("요청하신 대기 취소"),

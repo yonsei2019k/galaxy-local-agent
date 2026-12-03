@@ -48,6 +48,17 @@ class RunStatusNoticeTest {
         assertEquals(GoalAutopilotPauseReason.TOOL_BUDGET.label,goal.reason)
     }
 
+    @Test fun quietRecallDistinguishesMissingModelFromMissingAnswer(){
+        val empty=JsonObject(emptyMap())
+        val missingModel=RunStatusLabels.card("paused",RunStatusLabels.PRIVATE_RECALL_MODEL_UNAVAILABLE,empty)
+        val missingAnswer=RunStatusLabels.card("paused",RunStatusLabels.PRIVATE_RECALL_ANSWER_UNAVAILABLE,empty)
+        assertEquals("모델 고르기",missingModel.actionLabel)
+        assertNull(missingAnswer.action)
+        assertNotEquals(missingModel.reason,missingAnswer.reason)
+        assertEquals("incomplete",missingModel.phase)
+        assertEquals("incomplete",missingAnswer.phase)
+    }
+
     @Test fun endedRunsDoNotAppearToBeWaitingForAnAction(){
         val empty=JsonObject(emptyMap())
         val lookup=RunStatusLabels.card("paused","execution_not_verified",empty)
