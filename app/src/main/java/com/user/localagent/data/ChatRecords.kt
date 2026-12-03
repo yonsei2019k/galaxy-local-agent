@@ -920,6 +920,8 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             check(!com.user.localagent.goalRunEffectsUnresolved(next,scope))
             val (call,index)=checkNotNull(InterruptedGoalFileCheck.dispatched(marker))
             val file=checkNotNull(GoalFileReadback.intended(call))
+            val before=QueuedChatRequest.fromJson(run.contextJson)
+            check(request.readbackObligations==InterruptedGoalFileCheck.readbackAfterRestore(before,scope,file,request.previousSteps,index))
             val receipt=Json.parseToJsonElement(next.contextJson).jsonObject[InterruptedGoalFileCheck.RECEIPT]
             check(receipt==InterruptedGoalFileCheck.marker(call,file))
             val step=request.previousSteps.getOrNull(index)

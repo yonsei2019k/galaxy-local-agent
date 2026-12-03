@@ -3348,14 +3348,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                                 goalJournalBinding(request,access.scopeKey).toString(),localGoalJournalProfile(request),state.toString(),{timestamp}
                             ).use {journal->Json.parseToJsonElement(journal.settleRestoredProjectWrite(call.id))}
                             val steps=InterruptedGoalFileCheck.verifiedSteps(request,call,count,result)
-                            val stepJson=Json.parseToJsonElement(request.copy(previousSteps=steps).toJson()).jsonObject.getValue("previousSteps")
+                            val readback=InterruptedGoalFileCheck.readbackAfterRestore(request,access.scopeKey,file,steps,count)
+                            val recovered=Json.parseToJsonElement(request.copy(previousSteps=steps,readbackObligations=readback).toJson()).jsonObject
                             val local=saved["localGoalJournal"]?.let {
                                 check(it==localGoalJournal(access.scopeKey,true,false)||it==localGoalJournal(access.scopeKey,false,false))
                                 mapOf("localGoalJournal" to localGoalJournal(access.scopeKey,false,false))
                             }.orEmpty()
                             val receipt=InterruptedGoalFileCheck.marker(call,file)
                             val restored=JsonObject((saved-InterruptedGoalFileCheck.KEY)+local+mapOf(
-                                "sharedEngineState" to checkpoint,"previousSteps" to stepJson,
+                                "sharedEngineState" to checkpoint,"previousSteps" to recovered.getValue("previousSteps"),
+                                "readbackObligations" to recovered.getValue("readbackObligations"),
                                 InterruptedGoalFileCheck.RECEIPT to receipt)).toString()
                             app.repository.chat.recordInterruptedGoalFileMatch(parent,restored)
                             reconciled=true

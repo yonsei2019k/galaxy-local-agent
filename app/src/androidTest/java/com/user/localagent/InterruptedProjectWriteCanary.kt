@@ -46,7 +46,7 @@ class InterruptedProjectWriteCanary {
         fun status(value:String)=test.sendStatus(2,Bundle().apply {putString("writeRecoveryStage",value)})
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
-            val text="현재 프로젝트에 result.txt를 저장하고 실제로 다시 읽은 확인 코드를 알려 주세요. 저장이 이미 확인됐다면 다시 쓰지 마세요. 저장 완료 조건은 실제 저장 근거를 목표에 연결해 확인해 주세요."
+            val text="현재 프로젝트에 result.txt를 저장하고 실제로 다시 읽은 확인 코드를 알려 주세요. 저장이 이미 확인됐다면 다시 쓰지 마세요. 이미 다시 읽은 파일 내용이 전달되면 그 내용으로 답하고 다시 읽지 마세요. 저장 완료 조건은 실제 저장 근거를 목표에 연결해 확인해 주세요."
             val user=chat.addMessage(room.id,room.activeBranchId,"user",text)
             val parent=chat.createRun(room.id,room.activeBranchId,user.id,model)
             val writeTarget=GoalProofTarget(GoalProofKind.PROJECT_FILE,path)
@@ -95,22 +95,29 @@ class InterruptedProjectWriteCanary {
                 }
             }
 
+            var lastProgress=""
             withTimeout(180_000) {
                 while(true) {
                     val live=checkNotNull(coordinator.goals.loadGuarded(access))
-                    check(live.linkedRunIds.size<=2)
+                    check(live.linkedRunIds.size<=3)
                     val tip=checkNotNull(chat.run(live.linkedRunIds.last()))
+                    val reason=tip.errorCode.orEmpty().takeIf {it.matches(Regex("[A-Za-z0-9_]{1,80}"))}.orEmpty()
+                    val progress="goal_"+live.status.name+"_segments_"+live.linkedRunIds.size+"_tip_"+tip.status+"_reason_"+reason
+                    if(progress!=lastProgress){status(progress);lastProgress=progress}
                     if(tip.id!=parent.id) {
                         val child=requireGoalRunBinding(live,tip)
                         requireSameGoalAuthority(request,child)
-                        val fresh=child.previousSteps.drop(child.goalReadbackSeedCount)
-                        check(fresh.none {it.tool=="write_project_file"}) {"The write was dispatched again"}
+                        val followupSteps=live.linkedRunIds.drop(1).flatMap {runId->
+                            val followup=requireGoalRunBinding(live,checkNotNull(chat.run(runId)))
+                            followup.previousSteps.drop(followup.goalReadbackSeedCount)
+                        }
+                        check(followupSteps.none {it.tool=="write_project_file"}) {"The write was dispatched again"}
                         check(coordinator.pendingActions.value.none {it.threadId==room.id&&it.call.name=="write_project_file"}) {
                             "Recovery requested another write approval"
                         }
                         if(live.status==GoalStatus.COMPLETE) {
                             check(tip.status=="completed")
-                            check(fresh.count {it.tool=="read_project_file" && it.evidence.state==VerificationState.VERIFIED}==1)
+                            check(followupSteps.count {it.tool=="read_project_file" && it.evidence.state==VerificationState.VERIFIED}==1)
                             check(goalCompletionProofsMatch(child,live))
                             check(secret in chat.assistantForRun(tip.id)?.text.orEmpty())
                             break

@@ -97,5 +97,13 @@ class GoalRecoveryReadbackTest {
             request.copy(previousSteps=listOf(oldAttempt)),restored,index,result).single().evidence)
         assertSame(steps,InterruptedGoalFileCheck.verifiedSteps(request.copy(previousSteps=steps),restored,index,result))
         assertNull(InterruptedGoalFileCheck.dispatched(InterruptedGoalFileCheck.marker(call,expected)))
+        val bound=request.copy(workspaceBinding="fixture-workspace")
+        val obligations=InterruptedGoalFileCheck.readbackAfterRestore(bound,"scope",expected,steps,index)
+        val assessed=assessGoalReadback(bound.copy(previousSteps=steps,readbackObligations=obligations),"scope")
+        assertTrue(assessed.blockers.isEmpty())
+        val followup=assessed.pending.single()
+        assertEquals("read_project_file",followup.readTool)
+        assertEquals(expected.path,followup.expected.resource.stableId)
+        assertEquals(expected.sha256,followup.expected.revision)
     }
 }

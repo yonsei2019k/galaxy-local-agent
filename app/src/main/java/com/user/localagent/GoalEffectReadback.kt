@@ -1,6 +1,8 @@
 package com.user.localagent
 
 import com.user.localagent.core.ProjectPaths
+import com.user.localagent.core.RequiredReadbackObligations
+import com.user.localagent.core.RequiredReadbackPolicy
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ToolResult
 import com.user.localagent.core.ToolRegistry
@@ -79,6 +81,22 @@ internal object InterruptedGoalFileCheck {
         check(count in 0 until com.user.localagent.core.WorkSegments.STEP_BUDGET)
         call to count
     }.getOrNull()
+
+    /** Recover the same pending read requirement a normal verified project write records. */
+    fun readbackAfterRestore(request:QueuedChatRequest,scopeKey:String,file:GoalFileReadback,
+        steps:List<HarnessStep>,index:Int):RequiredReadbackObligations.State {
+        val context=RequiredReadbackObligations.Context(
+            request.runId,request.threadId,request.projectId,scopeKey,request.workspaceBinding
+        )
+        val pair=RequiredReadbackObligations.Pair.PROJECT_WRITE
+        val state=checkNotNull(RequiredReadbackObligations.select(request.readbackObligations,context,setOf(pair.mutation,pair.read)))
+        val snapshot=RequiredReadbackPolicy.Snapshot(
+            RequiredReadbackPolicy.Resource(pair.kind,file.path),file.sha256,file.sha256
+        )
+        val mutation=RequiredReadbackPolicy.Mutation(context.proofBinding(),index,pair.mutation,snapshot)
+        return checkNotNull(RequiredReadbackObligations.capture(state,context,steps,listOf(mutation),emptyList(),true))
+            .also {check(!it.invalidHostProof)}
+    }
 
     fun auditId(runId:String,callId:String):String="file-readback:"+goalDigest(runId+":"+callId)
 
