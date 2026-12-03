@@ -84,6 +84,9 @@ class PcExternalAgentClient(
             }
             delay(200)
             requireReadRetryAuthority(suffix.isEmpty())
+            if(!transport.prepareReadRetry(suffix.isEmpty()))throw ReadRetryDenied()
+            currentCoroutineContext().ensureActive()
+            if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
             onRetry(stage,2)
             transport.exchange(route,method,body,capability)
         }

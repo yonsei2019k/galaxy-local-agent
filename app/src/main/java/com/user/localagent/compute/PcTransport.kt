@@ -201,6 +201,17 @@ class PcTransport(context:Context) {
             null
         }
     }.getOrNull()
+    /** Try existing routes for the active pairing before re-reading the same agent session. */
+    internal suspend fun recoverActiveReadRoute(original:PcConnection,computeOwner:String):PcConnection?=
+        withContext(Dispatchers.IO){
+            val (saved,revision)=settings.captureHealthRoute()?:return@withContext null
+            if(!saved.samePair(original))return@withContext null
+            findOriginalPcRoute(original,saved,original.endpoint){candidate->
+                if(settings.authorizationRevision!=revision)return@findOriginalPcRoute false
+                val health=json(candidate,"/v1/health",timeout=3000,computeOwner=computeOwner)
+                settings.acceptHealthRoute(candidate,revision,health,requireComputeOwner=true)!=null
+            }
+        }
     /** Read-only recovery against the original certificate/token/identity, including after revocation.
      * The caller still fences normal work; cleanup may only inspect that original job. */
     internal suspend fun recoverOriginalRoute(original:PcConnection,failedEndpoint:String,computeOwner:String?):PcConnection?=

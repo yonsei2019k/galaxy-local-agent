@@ -38,6 +38,7 @@ class PcExternalAgentClientTest {
         var timeoutPath:String?=null
         var beforeExchange:(String,String)->Unit={_,_->}
         var allowRetry:(Boolean)->Boolean={true}
+        var prepareRetry:(Boolean)->Boolean={true}
         fun snapshot(add:Map<String,JsonElement> = emptyMap()):String=buildJsonObject {
             put("sessionId",session);put("revision",revision);put("state","ACTIVE")
             put("expiresAtEpochMs",100_000);put("lastSequence",lastSequence)
@@ -89,6 +90,7 @@ class PcExternalAgentClientTest {
         }
         override fun cancelNetwork(){}
         override suspend fun permitsReadRetry(sessionStatus:Boolean)=allowRetry(sessionStatus)
+        override suspend fun prepareReadRetry(sessionStatus:Boolean)=prepareRetry(sessionStatus)
     }
     @Test fun launchRejectionsUseOnlyKnownCodesOrHttpStatus() {
         assertEquals("PROVIDER_NOT_STARTED",PcAgentBridgeTransport.rejectionCode(404,
@@ -189,6 +191,7 @@ class PcExternalAgentClientTest {
     @Test fun resetDuringClaimOrResultNeverReposts()=runBlocking {
         for(lost in listOf("claim","result")) {
             val wire=Wire()
+            wire.prepareRetry={fail("Write faults must not prepare a read retry");false}
             val client=PcExternalAgentClient(capture,wire)
             client.register(capture)
             wire.offer()
@@ -232,6 +235,27 @@ class PcExternalAgentClientTest {
                 else -> read.cancelAndJoin()
             }
             assertEquals(2,wire.calls.size)
+        }
+    }
+    @Test fun statusRetryPreparesTheRouteAndStopsIfAuthorityChangesDuringRecovery()=runBlocking {
+        for (authorized in listOf(true,false)) {
+            val wire=Wire()
+            val client=PcExternalAgentClient(capture,wire)
+            client.register(capture)
+            val stages=mutableListOf<String>()
+            wire.timeoutPath="/v1/agent/sessions/"+session
+            wire.beforeExchange={_,method->stages+=method}
+            wire.allowRetry={assertTrue(it);stages+="check";true}
+            wire.prepareRetry={assertTrue(it);stages+="route";authorized}
+            val attempt=runCatching {client.poll()}
+            if(authorized){
+                assertTrue(attempt.isSuccess)
+                assertEquals(listOf("GET","check","route","GET"),stages)
+                assertEquals(wire.calls[1],wire.calls[2])
+            }else{
+                assertEquals("BRIDGE_AUTHORITY_CHANGED",attempt.exceptionOrNull()?.message)
+                assertEquals(listOf("GET","check","route"),stages)
+            }
         }
     }
     @Test fun phoneRoleCapabilityIsSeparateAndResultAckBindsTheExactActualContent()=runBlocking {

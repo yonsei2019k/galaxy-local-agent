@@ -5,6 +5,7 @@ import com.user.localagent.compute.PcComputeSettings
 import com.user.localagent.compute.PcConnection
 import com.user.localagent.compute.PcTransport
 import com.user.localagent.compute.PcUnavailable
+import com.user.localagent.compute.samePair
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
@@ -24,6 +25,7 @@ internal class PcAgentBridgeRejected(val code:String):PcUnavailable("PC가 요�
 interface AgentBridgeTransport {
     suspend fun exchange(path:String,method:String,body:JsonObject?=null,phoneCapability:String?=null):String
     suspend fun permitsReadRetry(sessionStatus:Boolean):Boolean=true
+    suspend fun prepareReadRetry(sessionStatus:Boolean):Boolean=true
     fun cancelNetwork()
 }
 
@@ -124,5 +126,14 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
         }finally { connection.disconnect() }
     }
     override suspend fun permitsReadRetry(sessionStatus:Boolean)=readRetryAllowed(sessionStatus)
+    override suspend fun prepareReadRetry(sessionStatus:Boolean):Boolean {
+        val original=captured?:return false
+        val alternate=transport.recoverActiveReadRoute(original,parentRunId)
+        currentCoroutineContext().ensureActive()
+        val live=settings.snapshot()?:return false
+        if(!live.samePair(original)||!readRetryAllowed(sessionStatus))return false
+        if(alternate!=null)captured=alternate
+        return true
+    }
     override fun cancelNetwork(){ transport.cancel() }
 }
