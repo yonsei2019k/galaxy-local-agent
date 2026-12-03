@@ -2,9 +2,13 @@ package com.user.localagent
 
 import com.user.localagent.compute.PC_FORM_DRAFT_OBSERVED
 import com.user.localagent.compute.respondentFormId
+import com.user.localagent.core.AppBrowserToolCatalog
 import com.user.localagent.core.GoalToolCatalog
+import com.user.localagent.core.ObservedToolOutcome
 import com.user.localagent.core.PcBrowserToolCatalog
 import com.user.localagent.core.SkillToolCatalog
+import com.user.localagent.core.ToolCall
+import com.user.localagent.core.ToolResult
 import com.user.localagent.core.VerificationState
 import com.user.localagent.core.connections.ConnectionCatalog
 import com.user.localagent.externalagent.PhoneAgentExecution
@@ -13,6 +17,29 @@ import java.net.URI
 
 internal const val FORM_OWNER_INPUT="form_owner_input"
 private val PUBLIC_FORM_CONTEXT_READS=setOf("read_webpage","search_web")
+internal const val FORM_DRAFT_RECHECK="FORM_DRAFT_RECHECK"
+internal const val FORM_DRAFT_RECHECK_GUIDANCE="현재 화면을 다시 읽고 원래 설문을 확인한 뒤 이어가세요."
+
+private fun verifiedDraftSnapshot(result:ToolResult,formId:String):String? {
+    if(!result.success||result.effectNotApplied||result.verification!=VerificationState.VERIFIED)return null
+    val page=runCatching {Json.parseToJsonElement(result.content) as? JsonObject}.getOrNull()?:return null
+    if(page["respondentDraft"]!=JsonPrimitive(true)||page["loginRequired"]!=JsonPrimitive(false)||
+        page["blocked"]==JsonPrimitive(true)||page["externalHandoffBlocked"]==JsonPrimitive(true)||"error" in page||
+        respondentFormId((page["url"] as? JsonPrimitive)?.contentOrNull)!=formId)return null
+    return (page["snapshotId"] as? JsonPrimitive)?.takeIf {it.isString}?.content?.takeIf {it.isNotBlank()}
+}
+
+/** The stored work key lets a read recover the original form. A reply cannot switch browsers or use old controls. */
+internal fun mayContinueForm(formId:String,observations:List<ObservedToolOutcome>,call:ToolCall):Boolean {
+    if(call.name==PcBrowserToolCatalog.READ)return call.arguments.isEmpty()
+    if(call.name==PcBrowserToolCatalog.OPEN||call.name in AppBrowserToolCatalog.names)return false
+    val initialRead=observations.any {it.call.name==PcBrowserToolCatalog.READ&&verifiedDraftSnapshot(it.result,formId)!=null}
+    if(!initialRead)return false
+    if(call.name!=PcBrowserToolCatalog.ACTION)return true
+    val latest=observations.lastOrNull {it.call.name in PcBrowserToolCatalog.names}?:return false
+    val snapshot=verifiedDraftSnapshot(latest.result,formId)?:return false
+    return call.arguments["snapshotId"]==JsonPrimitive(snapshot)
+}
 
 /** Only revisit the original public entry URL. Edit-response or prefilled links must
  * not silently turn into a different blank response after an expired browser session. */
@@ -54,6 +81,11 @@ internal fun resumableFormId(evidence:JsonObject,actual:Collection<PhoneAgentExe
             result.verification==VerificationState.FAILED&&runCatching {
                 Json.parseToJsonElement(result.content).jsonObject["error"]==JsonPrimitive("BROWSER_WORK_SESSION_GONE")
             }.getOrDefault(false)){
+            currentDraftObserved=false
+            continue
+        }
+        if(p.tool in PcBrowserToolCatalog.names&&!result.success&&result.effectNotApplied&&
+            result.verification==VerificationState.FAILED&&result.verificationSummary==FORM_DRAFT_RECHECK){
             currentDraftObserved=false
             continue
         }

@@ -2661,8 +2661,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         suspend fun persistNativeState(checkpoint:String=nativeJournal.checkpoint())=persistSharedEngineState(request,checkpoint)
         val effects=GoalEffectRecorder(nativeJournal,{nativeBinding()},{persistNativeState(it)})
         var waitingForApproval=false
-        fun noEffect(call:ToolCall,reason:String):ToolResult {
-            val result=ToolResult(call.id,false,reason,VerificationState.FAILED,reason,effectNotApplied=true)
+        fun noEffect(call:ToolCall,reason:String,code:String=reason):ToolResult {
+            val result=ToolResult(call.id,false,reason,VerificationState.FAILED,code,effectNotApplied=true)
             observedOutcomes+=com.user.localagent.core.ObservedToolOutcome(call,result)
             requestSteps+=HarnessStep(call,StepEvidence(call.name,VerificationState.FAILED,reason,effectNotApplied=true))
             return result
@@ -2675,7 +2675,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             if(sessionStatus)live.sameCapturedAuthority(capture) else live.permits(capture)
         }),onRetry={operation,attempt->FailureLog.record(context,"cloud_bridge_retry",null,"${operation}_ATTEMPT_$attempt")})
         val controller=ExternalAgentController(capture,client,{authority()},
-            execute={call->
+            execute=execute@{call->
+                val formId=request.formReplyId
+                if(formId!=null&&!mayContinueForm(formId,observedOutcomes,call))
+                    return@execute noEffect(call,FORM_DRAFT_RECHECK_GUIDANCE,FORM_DRAFT_RECHECK)
                 enforceGoalToolFence(request,call)
                 if(!authority().permits(capture)||call.name !in requestAuthorizedTools)
                     noEffect(call,"허락이나 대상이 바뀌어 시작 안 함")
@@ -5555,15 +5558,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
 
     private suspend fun enforceGoalToolFence(request:QueuedChatRequest,call:ToolCall) {
-        request.formReplyId?.let {expected->
-            if(call.name!=com.user.localagent.core.PcBrowserToolCatalog.READ&&observedOutcomes.none {
-                    it.call.name==com.user.localagent.core.PcBrowserToolCatalog.READ&&it.result.success&&
-                        it.result.verification==VerificationState.VERIFIED&&runCatching {
-                            val page=Json.parseToJsonElement(it.result.content).jsonObject
-                            page["respondentDraft"]==JsonPrimitive(true)&&page["loginRequired"]==JsonPrimitive(false)&&
-                                com.user.localagent.compute.respondentFormId((page["url"] as? JsonPrimitive)?.contentOrNull)==expected
-                        }.getOrDefault(false)
-                })error("답을 입력할 원래 설문을 먼저 확인해야 해요.")
+        request.formReplyId?.let {formId->
+            check(mayContinueForm(formId,observedOutcomes,call)){FORM_DRAFT_RECHECK_GUIDANCE}
         }
         val authRead=pendingBrowserAuthRead(request)
         if(authRead!=null) {

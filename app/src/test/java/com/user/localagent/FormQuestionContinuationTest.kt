@@ -116,6 +116,47 @@ class FormQuestionContinuationTest {
         assertNull(resume(changedScope,alternate,open,draft))
     }
 
+    @Test fun replyActsOnlyOnTheLatestVerifiedSnapshotOfItsOriginalDraft(){
+        val read=ToolCall("read",PcBrowserToolCatalog.READ,JsonObject(emptyMap()))
+        val old=ToolCall("click",PcBrowserToolCatalog.ACTION,args)
+        fun actOn(id:String)=old.copy(arguments=JsonObject(old.arguments+("snapshotId" to JsonPrimitive(id))))
+        fun observed(call:ToolCall,snapshot:String,destination:String=url)=ObservedToolOutcome(call,
+            ToolResult(call.id,true,JsonObject(page(destination)+("snapshotId" to JsonPrimitive(snapshot))).toString(),
+                VerificationState.VERIFIED,"fixture"))
+        val first=observed(read,"before")
+        val afterAction=observed(old,"after")
+        assertTrue(mayContinueForm("sample",emptyList(),read))
+        assertFalse(mayContinueForm("sample",emptyList(),old))
+        assertFalse(mayContinueForm("sample",emptyList(),read.copy(arguments=buildJsonObject {
+            put(PcBrowserToolCatalog.COURSE_TITLE,"fixture")
+        })))
+        assertTrue(mayContinueForm("sample",listOf(first),old))
+        assertFalse(mayContinueForm("sample",listOf(first,afterAction),old))
+        assertTrue(mayContinueForm("sample",listOf(first,afterAction),actOn("after")))
+        assertFalse(mayContinueForm("sample",listOf(first,afterAction),old.copy(name=PcBrowserToolCatalog.OPEN)))
+        assertFalse(mayContinueForm("sample",listOf(first),old.copy(name=AppBrowserToolCatalog.ACTION)))
+        val foreign=observed(read,"foreign",url.replace("/sample/","/other/"))
+        assertFalse(mayContinueForm("sample",listOf(first,foreign),actOn("foreign")))
+        val unknown=afterAction.copy(result=afterAction.result.copy(success=false,verification=VerificationState.UNVERIFIED))
+        assertFalse(mayContinueForm("sample",listOf(first,unknown),old))
+        val reread=observed(read,"fresh")
+        assertTrue(mayContinueForm("sample",listOf(first,foreign,unknown,reread),actOn("fresh")))
+    }
+
+    @Test fun aRefusedStaleActionNeedsFreshDraftEvidenceBeforeWaitingForAnotherOwnerAnswer(){
+        val original=execution(1,PcBrowserToolCatalog.READ,"read")
+        val attempt=execution(2,PcBrowserToolCatalog.ACTION,"attempt")
+        val rejected=PhoneAgentExecution(root,"binding",3,attempt.proposal,attempt.result.copy(
+            success=false,verification=VerificationState.FAILED,verificationSummary=FORM_DRAFT_RECHECK,
+            effectNotApplied=true))
+        val rechecked=execution(3,PcBrowserToolCatalog.READ,"read again")
+        val other=execution(3,PcBrowserToolCatalog.READ,"other form",url.replace("/sample/","/other/"))
+        fun resume(vararg calls:PhoneAgentExecution)=resumableFormId(evidence(*calls),calls.toList())
+        assertNull(resume(original,rejected))
+        assertEquals("sample",resume(original,rejected,rechecked))
+        assertNull(resume(original,rejected,other))
+    }
+
     @Test fun replyKeepsItsOwnRoomAndBrowserAcrossQueueRestore(){
         val parent=QueuedChatRequest(root,"room","branch",null,"test",ExternalAgentSettings.MODEL_ID,false,emptyList(),"message",
             capturedPcRevision=1L,allowExternalAgent=true,externalAgentRevision=3L)
