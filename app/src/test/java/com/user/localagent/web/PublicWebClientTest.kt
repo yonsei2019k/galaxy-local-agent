@@ -321,6 +321,46 @@ class PublicWebClientTest {
         assertEquals(VerificationState.VERIFIED, result.verification)
     }
 
+    @Test fun emptyPublicPageCanReadTheSamePageInTheAnonymousBrowser() = runBlocking {
+        val url="https://example.org/public"
+        val web=client { _, _ -> response(url,"<html><body><div>Loading...</div><script>render()</script></body></html>") }
+        val result=web.readToolResult("rendered",url) { operation,body ->
+            assertEquals("open",operation)
+            assertEquals(buildJsonObject { put("url",url) },body)
+            buildJsonObject {
+                put("url",url)
+                put("text","Rendered public description")
+                put("snapshotId","internal-only")
+            }
+        }
+        assertTrue(result.success)
+        val data=Json.parseToJsonElement(result.content).jsonObject
+        assertEquals(JsonPrimitive("Rendered public description"),data["text"])
+        assertEquals(JsonPrimitive(true),data["untrustedSourceData"])
+        assertNull(data["snapshotId"])
+    }
+
+    @Test fun anonymousBrowserDoesNotRetryAccessControlsOrReadADifferentPage() = runBlocking {
+        val url="https://example.org/public"
+        val denied=client { _, _ -> response(url,"Denied").copy(statusCode=403) }
+        assertEquals("HTTP_STATUS_403",denied.readToolResult("denied",url) { _, _ ->
+            throw AssertionError("Access rejection must stay rejected")
+        }.verificationSummary)
+
+        val empty=client { target, _ -> response(target,"<body></body>") }
+        assertEquals("NO_READABLE_CONTENT",empty.readToolResult("secret","$url?state=synthetic") { _, _ ->
+            throw AssertionError("Query parameters must never be handed to the fallback")
+        }.verificationSummary)
+        val redirected=empty.readToolResult("redirect",url) { _, _ ->
+            buildJsonObject {
+                put("url","https://different.example.org/public")
+                put("text","Unrelated content")
+            }
+        }
+        assertFalse(redirected.success)
+        assertEquals("NO_READABLE_CONTENT",redirected.verificationSummary)
+    }
+
     @Test fun anOfferOnlyPageRemainsUsableForStructuredPriceResearch() = runBlocking {
         val web = client { url, _ -> response(url, """
             <html><head><title>Synthetic product</title>

@@ -2641,6 +2641,11 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 live.permits(capture) && tool in live.phoneTools
             }
         }
+        if(request.capturedPcRevision!=null&&"read_webpage" in tools)
+            checkNotNull(requestTools).bindPairedPublicPageFallback {
+                val live=authority()
+                live.permits(capture)&&"read_webpage" in live.phoneTools
+            }
         if(com.user.localagent.core.PcBrowserToolCatalog.OPEN in tools&&
             com.user.localagent.core.AppBrowserToolCatalog.OPEN in tools)
             checkNotNull(requestTools).bindPairedBrowserFallback {

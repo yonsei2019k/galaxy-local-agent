@@ -71,6 +71,27 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
             check(operation=="open"&&BrowserAgentSettings.pc(context).enabled())
             pcRequest(context,"public-read",body)
         }
+        private fun origin(url:String):String? {
+            if(!WebAgentPolicy.urlAllowed(url))return null
+            val uri=URI(url)
+            if(!uri.scheme.equals("https",true)||uri.port !in setOf(-1,443))return null
+            return URI("https",null,uri.host,-1,null,null,null).toASCIIString()
+        }
+        internal fun fallbackUrlAllowed(url:String):Boolean {
+            if(origin(url)==null)return false
+            val uri=URI(url)
+            return uri.rawQuery==null&&uri.rawFragment==null&&uri.rawPath.split('/').none{
+                it.length>64||it.lowercase() in setOf("login","signin","auth","oauth","authorize","token","session","verify","otp")
+            }
+        }
+        internal fun readablePage(url:String,result:JsonObject):Boolean {
+            if(result["error"]!=null||result["blocked"]==JsonPrimitive(true)||
+                result["loginRequired"]==JsonPrimitive(true))return false
+            val actual=(result["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?:return false
+            return fallbackUrlAllowed(actual)&&origin(actual)==origin(url)&&
+                URI(actual).rawPath.trimEnd('/')==URI(url).rawPath.trimEnd('/')&&
+                (result["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.isNotBlank()==true
+        }
         private suspend fun pcRequest(context:Context,operation:String,body:JsonObject):JsonObject {
             val transport=PcTransport(context)
             val config=transport.available(waitForRestart=true)?:error("PC에 연결하지 못했습니다. 집 밖이면 휴대폰의 Tailscale을 켜주세요.")
@@ -636,32 +657,6 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         }.toString(),if(noChange)VerificationState.FAILED else VerificationState.UNVERIFIED,
             code,effectNotApplied=noChange)
     }
-
-    private fun origin(url:String):String? {
-        if(!WebAgentPolicy.urlAllowed(url))return null
-        val uri=URI(url)
-        if(!uri.scheme.equals("https",true)||uri.port !in setOf(-1,443))return null
-        return URI("https",null,uri.host,-1,null,null,null).toASCIIString()
-    }
-
-    private fun fallbackUrlAllowed(url:String):Boolean {
-        if(origin(url)==null)return false
-        val uri=URI(url)
-        return uri.rawQuery==null&&uri.rawFragment==null&&uri.rawPath.split('/').none{
-            it.length>64||it.lowercase() in setOf("login","signin","auth","oauth","authorize","token","session","verify","otp")
-        }
-    }
-
-    private fun samePage(url:String,result:JsonObject):Boolean {
-        if(result["error"]!=null||result["blocked"]==JsonPrimitive(true))return false
-        val actual=result["url"]?.jsonPrimitive?.contentOrNull?:return false
-        return fallbackUrlAllowed(actual)&&origin(actual)==origin(url)&&
-            URI(actual).rawPath.trimEnd('/')==URI(url).rawPath.trimEnd('/')
-    }
-
-    private fun readablePage(url:String,result:JsonObject):Boolean =
-        result["loginRequired"]!=JsonPrimitive(true)&&samePage(url,result)&&
-            result["text"]?.jsonPrimitive?.contentOrNull?.isNotBlank()==true
 
     private suspend fun refreshAfterStaleAction(call:ToolCall,canRead:Boolean,verifyAccess:suspend ()->Unit):ToolResult {
         val previous=last
