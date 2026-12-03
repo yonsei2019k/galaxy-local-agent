@@ -25,6 +25,32 @@ WORK_CODES = frozenset("""
     FILE_CHANGE ANSWER_STARTED ANSWER_FINISHED ANSWER_PAUSED RUN_FINISHED RUN_INTERRUPTED
 """.split())
 EVIDENCE = frozenset(("VERIFIED", "PREPARED", "UNVERIFIED", "FAILED"))
+FAILURE_DIR = "/storage/emulated/0/Android/data/com.user.localagent/files/diagnostics"
+FAILURE_BYTES = 512 * 1024
+FAILURE_STAGES = frozenset("""
+    chat_run chat_paused planning direct_tool tool_execution result_verification cloud_register
+    cloud_prepare cloud_launch cloud_first_response cloud_question cloud_result
+""".split())
+FAILURE_CODES = frozenset("""
+    SESSION_UNKNOWN SESSION_NOT_FOUND SESSION_NOT_ACTIVE BRIDGE_AUTHORITY_CHANGED BRIDGE_PAIRING_CHANGED
+    BRIDGE_OWNER_REQUEST_CHANGED PRIVATE_CLOUD_INPUT PC_REGISTER_UNCONFIRMED PC_REGISTRATION_ROUTE_UNCONFIRMED
+    CLOUD_CONNECTION_INTERRUPTED PROVIDER_NOT_STARTED PROVIDER_BUSY PROVIDER_TIMEOUT PROVIDER_RATE_LIMITED
+    PROVIDER_DEADLINE PROVIDER_NOT_CONFIGURED PROVIDER_RUN_FAILED PROVIDER_FINAL_FORMAT PROVIDER_FAILED
+    FINAL_ALL_READS_WITHHELD FINAL_MISSING_PLAN FINAL_TOOL_BUDGET FINAL_PROVIDER_INCOMPLETE FINAL_EVIDENCE_INCOMPLETE
+    PC_BRIDGE_TIMEOUT_POST_REGISTER PC_BRIDGE_TIMEOUT_GET_REGISTER PC_BRIDGE_TIMEOUT_POST_LAUNCH
+    PC_BRIDGE_TIMEOUT_GET_PROVIDER PC_BRIDGE_TIMEOUT_GET_SESSION_STATUS PC_BRIDGE_TIMEOUT_POST_PLAN_ACK
+    PC_BRIDGE_TIMEOUT_POST_CLAIM PC_BRIDGE_TIMEOUT_POST_RESULT pc_register_offline_before_send
+    cloud_register_PcUnavailable execution_not_verified tool_exception tool_call_truncated process_restarted
+    waiting_browser_auth browser_auth_on_phone browser_auth_resume_expired provider_question_not_resumable
+    waiting_goal_condition KORAIL_LOOKUP_BLOCKED EFFECT_UNRESOLVED
+""".split())
+TASK_STOP = re.compile(
+    r"(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z)"
+    r" stage=(?P<stage>[A-Za-z0-9_.-]{1,96}) code=(?P<code>[A-Za-z0-9_.-]{1,96})"
+    r" chain=[^\r\n]*? at=[^\r\n]*? run=(?P<run>[A-Za-z0-9_-]{1,96})"
+    r" tool=[A-Za-z0-9_.-]{0,96} steps=(?P<steps>[0-9]{1,8}) verified=(?P<verified>[0-9]{1,8})"
+    r" recent\(tool:verification:success:effectNotApplied\)=[^\r\n]*"
+)
 
 
 class ReadError(Exception):
@@ -130,6 +156,41 @@ class Phone:
             raise ReadError(f"휴대전화에서 조회를 마치지 못했습니다 ({label}). 방·분기·기록 위치를 확인해 주세요.")
         return reply
 
+    def task_stops(self, run):
+        run = identifier(run)
+        records = []
+        available = False
+        for name in ("failures.old.log", "failures.log"):
+            path = f"{FAILURE_DIR}/{name}"
+            # Filter on Android before transport. No log paths or shell text come from the device or user.
+            command = f"if [ -r {path} ]; then tail -c {FAILURE_BYTES} {path} | grep -F -e ' run={run} '; else exit 2; fi"
+            try:
+                result = self.run(self.command + ["exec-out", command])
+            except ReadError:
+                continue
+            if result.returncode in (0, 1):
+                available = True
+                records.extend(parse_task_stops(result.stdout, run))
+        records = records[-3:]
+        return {"status": "matched" if records else "missing" if available else "unavailable", "entries": records}
+
+
+def parse_task_stops(raw, run):
+    records = []
+    for line in raw[-FAILURE_BYTES:].decode("utf-8", errors="replace").splitlines():
+        if len(line) > 4096:
+            continue
+        match = TASK_STOP.fullmatch(line)
+        if match is None or match["run"] != run:
+            continue
+        steps, verified = int(match["steps"]), int(match["verified"])
+        if verified > steps:
+            continue
+        stage, code = match["stage"], match["code"]
+        records.append({"at": match["at"], "stage": stage if stage in FAILURE_STAGES else "other",
+                        "code": code if code in FAILURE_CODES else "OTHER", "steps": steps, "verified": verified})
+    return records
+
 
 def page(phone, operation, key, path, count, cursor):
     parts = [*path, count]
@@ -219,7 +280,10 @@ def work_page(phone, args, branch):
                 raise ReadError("지원하는 작업 기록 값인지 확인할 수 없습니다.")
             event[key] = value
         events.append(event)
-    return {"room": args.room, "branch": branch, "runId": args.run, "status": status, "events": events, "nextCursor": cursor}
+    result = {"room": args.room, "branch": branch, "runId": args.run, "status": status, "events": events, "nextCursor": cursor}
+    if args.failure_details:
+        result["failureDetails"] = phone.task_stops(args.run)
+    return result
 
 
 def inspect(phone, args):
@@ -265,6 +329,7 @@ def options(argv):
             cmd.add_argument("room", type=id_argument)
         if action == "work":
             cmd.add_argument("run", type=id_argument, help="messages에서 확인한 runId")
+            cmd.add_argument("--failure-details", action="store_true", help="이 실행의 제한된 실패 분류와 진행 건수 포함")
         if action == "rooms":
             cmd.add_argument("--titles", action="store_true", help="방 이름 포함")
         if action in ("rooms", "branches"):

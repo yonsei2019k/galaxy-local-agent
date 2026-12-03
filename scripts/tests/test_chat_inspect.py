@@ -139,6 +139,60 @@ class ChatInspectTest(unittest.TestCase):
                 ci.inspect(phone, ci.options(["work", "r", "run", "--branch", "b"]))
             self.assertNotIn("private data", str(caught.exception))
 
+    def test_work_failure_details_are_opt_in_and_read_only_after_scope_validation(self):
+        phone = Mock()
+        reply = {"threadId": "r", "branchId": "b", "runId": "run", "status": "failed", "events": [], "nextCursor": None}
+        phone.get.return_value = reply
+        phone.task_stops.return_value = {"status": "matched", "entries": []}
+        args = ["work", "r", "run", "--branch", "b"]
+
+        self.assertNotIn("failureDetails", ci.inspect(phone, ci.options(args)))
+        phone.task_stops.assert_not_called()
+        result = ci.inspect(phone, ci.options(args + ["--failure-details"]))
+        self.assertEqual(phone.task_stops.return_value, result["failureDetails"])
+        phone.task_stops.assert_called_once_with("run")
+
+        phone.task_stops.reset_mock()
+        phone.get.return_value = dict(reply, branchId="other")
+        with self.assertRaises(ci.ReadError):
+            ci.inspect(phone, ci.options(args + ["--failure-details"]))
+        phone.task_stops.assert_not_called()
+
+    def test_task_stop_log_projects_only_exact_run_and_public_fields(self):
+        def line(run="run", stage="chat_paused", code="SESSION_UNKNOWN", steps=2, verified=1):
+            return (f"2026-12-03T12:03:04.331Z stage={stage} code={code} chain=privateException at=privateFile:4 "
+                    f"run={run} tool=privateTool steps={steps} verified={verified} "
+                    "recent(tool:verification:success:effectNotApplied)=privateTool:FAILED:false:false\n").encode()
+
+        phone = ci.Phone("adb", "paired-device")
+        phone.run = Mock(side_effect=[
+            CompletedProcess([], 0, line(run="run-other") + line(), b"private stderr"),
+            CompletedProcess([], 0, line(verified=3) + line(stage="privateStage", code="privateCode"), b""),
+        ])
+        details = phone.task_stops("run")
+        self.assertEqual({"status": "matched", "entries": [
+            {"at": "2026-12-03T12:03:04.331Z", "stage": "chat_paused", "code": "SESSION_UNKNOWN", "steps": 2, "verified": 1},
+            {"at": "2026-12-03T12:03:04.331Z", "stage": "other", "code": "OTHER", "steps": 2, "verified": 1},
+        ]}, details)
+        self.assertNotIn("private", json.dumps(details))
+        for call, name in zip(phone.run.call_args_list, ("failures.old.log", "failures.log")):
+            remote = call.args[0]
+            self.assertEqual(["adb", "-s", "paired-device", "exec-out"], remote[:-1])
+            self.assertIn(f"tail -c {ci.FAILURE_BYTES} {ci.FAILURE_DIR}/{name}", remote[-1])
+            self.assertIn("grep -F -e ' run=run '", remote[-1])
+
+    def test_task_stop_declares_missing_and_unavailable_without_raw_errors(self):
+        phone = ci.Phone("adb")
+        denied = CompletedProcess([], 2, b"", b"private stderr")
+        phone.run = Mock(side_effect=[denied, CompletedProcess([], 1, b"", b"")])
+        self.assertEqual({"status": "missing", "entries": []}, phone.task_stops("run"))
+        phone.run = Mock(side_effect=[ci.ReadError("private error"), denied])
+        self.assertEqual({"status": "unavailable", "entries": []}, phone.task_stops("run"))
+        phone.run.reset_mock()
+        with self.assertRaises(ValueError):
+            phone.task_stops("run'; id;")
+        phone.run.assert_not_called()
+
     def test_default_is_room_metadata_with_no_private_fields(self):
         phone = Mock()
         phone.get.return_value = {"rooms": [{"id": "legacy", "updatedAt": 1, "activeBranchId": "legacy-main",
