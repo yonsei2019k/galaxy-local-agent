@@ -863,6 +863,41 @@ class AgentBridgePlanTests(unittest.TestCase):
                 self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(read)[1])
                 self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(opened)[1])
 
+    def test_pc_browser_and_public_api_receipts_jointly_complete_after_provider_exit(self):
+        opened, read, search = "open_pc_browser_page", "read_pc_browser_page", "search_shopping"
+        page = '{"url":"https://source.example.invalid/offer","snapshotId":"quote","loginRequired":false}'
+        self.grant["phoneTools"] = [clock_tool() | {"name": name} for name in (opened, read)] + [note_tool() | {"name": search}]
+        for mode in ("complete", "alternate_search", "missing_search", "failed_search"):
+            with self.subTest(mode=mode):
+                self.grant["parentRunId"] = self.owner = uid()
+                self._register()
+                self.accept(self.plan([search, opened, read]))
+
+                def observe(tool, args, result):
+                    call, (status, _) = self.propose(tool, args)
+                    self.assertEqual(202, status)
+                    _, receipt = self.claim(call)
+                    self.assertEqual(200, self.post_result(call, receipt, result)[1][0])
+
+                if mode in ("alternate_search", "failed_search"):
+                    observe(search, {"content": "primary source"},
+                            {"success": False, "verification": "FAILED", "effectNotApplied": True, "content": "unavailable"})
+                observe(opened, {}, verified(page))
+                if mode in ("complete", "alternate_search"):
+                    observe(search, {"content": "alternate source"}, verified('{"total":120000}'))
+                observe(read, {}, verified(page))
+
+                recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, settled_only=True)
+                if mode in ("missing_search", "failed_search"):
+                    self.assertIsNone(recovery)
+                    continue
+                self.assertTrue(recovery["browserObservationComplete"])
+                self.assertEqual([], recovery["acceptedTools"])
+                self.assertEqual([search, read], [row["tool"] for row in recovery["observedReads"]])
+                self.assertEqual({"total": 120000}, json.loads(recovery["observedReads"][0]["result"]))
+                self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(read)[1])
+                self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}), self.propose(search, {"content": "new query"})[1])
+
     def test_partial_browser_recovery_defers_auth_and_uncertain_results(self):
         for failure in (
                 {"success": False, "verification": "FAILED", "effectNotApplied": True,

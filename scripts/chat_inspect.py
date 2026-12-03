@@ -42,7 +42,7 @@ FAILURE_CODES = frozenset("""
     PC_BRIDGE_TIMEOUT_POST_CLAIM PC_BRIDGE_TIMEOUT_POST_RESULT pc_register_offline_before_send
     cloud_register_PcUnavailable execution_not_verified tool_exception tool_call_truncated process_restarted
     waiting_browser_auth browser_auth_on_phone browser_auth_resume_expired provider_question_not_resumable
-    waiting_goal_condition KORAIL_LOOKUP_BLOCKED EFFECT_UNRESOLVED
+    waiting_goal_condition KORAIL_LOOKUP_BLOCKED SEOUL_RESERVATION_ACCESS_REDIRECT EFFECT_UNRESOLVED
 """.split())
 TASK_STOP = re.compile(
     r"(?P<at>\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z)"

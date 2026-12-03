@@ -406,6 +406,19 @@ class Shapes(unittest.TestCase):
         with patch.object(b.BrowserAgent, 'open', return_value=expected):
             self.assertEqual(agent.public_read({'url':'https://example.org/app'}), expected)
 
+    def test_seoul_access_redirect_is_not_a_reservation_page_or_login(self):
+        path = '/management/ipRedirect.do'
+        view = {'url': 'https://yeyak.seoul.go.kr' + path, 'title': 'Access notice',
+                'text': 'Access notice', 'elements': [], 'truncated': False, 'httpStatus': 200}
+        agent = b.BrowserAgent(profile='unused')
+        with patch.object(agent, '_rendered_snapshot', return_value=view):
+            agent.snapshot, agent.pending = {'id': 'old'}, object()
+            self.assertEqual({'error': 'SEOUL_RESERVATION_ACCESS_REDIRECT', 'dataOnly': True}, agent._read())
+            self.assertIsNone(agent.snapshot)
+            self.assertIsNone(agent.pending)
+            view['url'] = 'https://example.org' + path
+            self.assertTrue(agent._read()['snapshotId'])
+
     def test_navigation_error_is_never_returned_as_page_evidence(self):
         agent = b.BrowserAgent(profile='Z:/never-used')
         agent._ensure = lambda: None

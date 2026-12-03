@@ -1136,12 +1136,16 @@ class BrowserAgent:
             return {'url': '', 'blocked': True, 'message': '이 페이지는 브라우저 에이전트가 읽지 않습니다.'}
         elements = value.get('elements', [])
         path = urllib.parse.urlsplit(value['url']).path.lower().rstrip('/')
+        origin = browser_origin(value['url'])
+        if origin == 'https://yeyak.seoul.go.kr' and path == '/management/ipredirect.do':
+            self.snapshot = None
+            self.pending = None
+            return {'error': 'SEOUL_RESERVATION_ACCESS_REDIRECT', 'dataOnly': True}
         if value.get('credentialView') or path.rsplit('/', 1)[-1] in {'login', 'signin', 'sign-in', 'verify', 'authenticate'} or any(
             (e.get('editable') or e.get('readOnly')) and sensitive_field(e) for e in elements
         ):
             self.snapshot = None
             result = {'loginRequired': True, 'dataOnly': True}
-            origin = browser_origin(value['url'])
             if (origin in (KAIRB_ORIGIN, 'https://kairb.org') and
                     self.work_origin in (None, KAIRB_ORIGIN, 'https://kairb.org')):
                 result['loginOrigin'] = 'https://www.kairb.org'

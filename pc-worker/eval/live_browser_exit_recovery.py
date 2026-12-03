@@ -17,7 +17,7 @@ from browser_agent import BrowserAgent, BrowserError
 from codex_agent_provider import AgentReport, ProviderConfig, ProviderError, run as run_provider
 
 
-OPEN, READ = "open_pc_browser_page", "read_pc_browser_page"
+OPEN, READ, SEARCH = "open_pc_browser_page", "read_pc_browser_page", "search_web"
 SITES = {
     "korail": ("https://www.korail.com/ticket/search/general", {"출발역", "열차 조회"}),
     "srt": ("https://eticket.srail.kr/hpg/hra/01/selectScheduleList.do?pageId=TK0100000000", {"출발지 선택", "조회하기"}),
@@ -35,21 +35,27 @@ def spec(tool, properties):
                             "additionalProperties": False}}
 
 
-def exercise(site, crash_after="open", finalizer=None):
+def exercise(site, crash_after="open", finalizer=None, include_seoul_search=False):
     url, expected_labels = SITES[site]
     browser = BrowserAgent()
     broker = AgentBridge()
     owner = str(uuid.uuid4())
     reference = "QA-" + secrets.token_hex(4).upper() if finalizer is not None else None
+    search_reference = "API-" + secrets.token_hex(4).upper() if include_seoul_search else None
+    search_title = None
     task = ("공개 화면에서 확인한 주요 입력란이나 버튼의 표시 이름을 원문 그대로 알려 주세요. "
             "시험 관찰 기록의 observationReference도 그대로 적어 주세요." if reference is not None
             else "합성 검증 세션으로 공개 서비스 페이지의 지정된 화면 요소를 확인해 줘.")
+    tool_specs = [spec(OPEN, {"url": {"type": "string"}}), spec(READ, {})]
+    if include_seoul_search:
+        tool_specs.append(spec(SEARCH, {"query": {"type": "string"}}))
+        task += " 서울 공공서비스 테니스 검색 결과의 시설 이름과 searchReference도 함께 알려 주세요. 예약 가능 여부는 확인하지 않아요."
     root = "/v1/agent/sessions"
     status, registered = broker.dispatch_authenticated("POST", root, owner, {
         "version": 1, "parentRunId": owner, "projectBinding": "public-service-readback",
         "authorityRevision": 1, "allowExternalAgent": True, "expiresAfterMs": 120_000,
         "pcWorkspaceProfile": "phone-only", "requestDigest": hashlib.sha256(task.encode()).hexdigest(),
-        "phoneTools": [spec(OPEN, {"url": {"type": "string"}}), spec(READ, {})], "requirePlan": True,
+        "phoneTools": tool_specs, "requirePlan": True,
     })
     if status != 201:
         browser.dispose()
@@ -62,6 +68,9 @@ def exercise(site, crash_after="open", finalizer=None):
         checks["readReplayDenied"] = False
     if finalizer is not None:
         checks.update(realAnswerMatches=False, finalizerCalledNoTools=False)
+    if include_seoul_search:
+        checks["seoulSearchObserved"] = False
+        checks["searchReplayDenied"] = False
     stage = "confirm"
     failure = None
     first_document = None
@@ -72,12 +81,18 @@ def exercise(site, crash_after="open", finalizer=None):
             raise ProbeError("BROKER_STEP_FAILED")
         return value
 
-    def note_page(agent, tool, args, observe):
+    def note_observation(agent, tool, args, observe):
         call_id = str(uuid.uuid4())
         dispatch("POST", "/call", {"callId": call_id, "tool": tool, "arguments": args}, agent, expected=202)
         state = dispatch("GET")
         receipt = dispatch("POST", "/claim", {"callId": call_id, "sequence": state["lastSequence"], "revision": state["revision"]})
-        result = observe(args)
+        public_evidence = observe(args)
+        dispatch("POST", "/result", {"callId": call_id, "sequence": state["lastSequence"], "revision": receipt["revision"],
+                  "result": {"success": True, "verification": "VERIFIED", "effectNotApplied": False,
+                             "content": json.dumps(public_evidence, ensure_ascii=False)}})
+        return public_evidence
+
+    def public_page(tool, result):
         if (result.get("url") != url or not result.get("snapshotId") or result.get("loginRequired") is not False
                 or any(result.get(key) for key in ("error", "blocked", "pcHandoffUrl"))):
             raise ProbeError("PUBLIC_PAGE_NOT_CONFIRMED")
@@ -87,20 +102,28 @@ def exercise(site, crash_after="open", finalizer=None):
                            "loginRequired": False, "labels": sorted(expected_labels & labels)}
         if reference is not None and tool == READ:
             public_evidence["observationReference"] = reference
-        dispatch("POST", "/result", {"callId": call_id, "sequence": state["lastSequence"], "revision": receipt["revision"],
-                  "result": {"success": True, "verification": "VERIFIED", "effectNotApplied": False,
-                             "content": json.dumps(public_evidence, ensure_ascii=False)}})
-        return set(public_evidence["labels"])
+        return public_evidence
+
+    def search_seoul(args):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "mcp"))
+        from local_llm_mcp import call
+
+        result = call("/v1/public-search/seoul_reservations", args, timeout=10)
+        items = result.get("items", [])
+        if result.get("success") is not True or not items or not items[0].get("title"):
+            raise ProbeError("SEOUL_PUBLIC_SEARCH_NOT_CONFIRMED")
+        return {"title": items[0]["title"], "url": items[0]["url"], "availabilityVerified": False,
+                "purchaseExecuted": False, "searchReference": search_reference}
 
     def read_page(agent):
         counts["read"] += 1
-        labels = note_page(agent, READ, {}, browser.read)
+        labels = set(note_observation(agent, READ, {}, lambda args: public_page(READ, browser.read(args)))["labels"])
         checks["sameDocument"] = first_document == browser._main_frame().get("loaderId")
         checks["labelsObserved"] = labels == expected_labels
         return labels
 
     def runner(_config, bootstrap, request, *, read_recovery=None, **_options):
-        nonlocal first_document, stage, failure
+        nonlocal first_document, stage, failure, search_title
         counts["attempts"] += 1
         agent = bootstrap["agentCapability"]
         try:
@@ -108,10 +131,13 @@ def exercise(site, crash_after="open", finalizer=None):
                 raise ProbeError("RECOVERY_CONTEXT_CHANGED")
             if read_recovery is None:
                 stage = "open"
-                plan = dispatch("POST", "/plan", {"goal": task, "requiredTools": [OPEN, READ], "constraints": []}, agent)
+                plan = dispatch("POST", "/plan", {"goal": task, "requiredTools": [item["name"] for item in tool_specs], "constraints": []}, agent)
                 dispatch("POST", "/plan-ack", {"planDigest": plan["plan"]["planDigest"], "accepted": True})
+                if include_seoul_search:
+                    search_title = note_observation(agent, SEARCH, {"query": "테니스"}, search_seoul)["title"]
+                    checks["seoulSearchObserved"] = True
                 counts["opened"] += 1
-                note_page(agent, OPEN, {"url": url}, browser.open)
+                note_observation(agent, OPEN, {"url": url}, lambda args: public_page(OPEN, browser.open(args)))
                 first_document = browser._main_frame().get("loaderId")
                 if not first_document:
                     raise ProbeError("OPEN_DOCUMENT_ID_MISSING")
@@ -128,6 +154,10 @@ def exercise(site, crash_after="open", finalizer=None):
                     raise ProbeError("RECOVERY_SCOPE_NOT_ANSWER_ONLY")
                 dispatch("POST", "/call", {"callId": str(uuid.uuid4()), "tool": READ, "arguments": {}}, agent, expected=403)
                 checks["readReplayDenied"] = True
+                if include_seoul_search:
+                    dispatch("POST", "/call", {"callId": str(uuid.uuid4()), "tool": SEARCH,
+                             "arguments": {"query": "테니스장"}}, agent, expected=403)
+                    checks["searchReplayDenied"] = True
                 observations = [json.loads(item["result"]) for item in read_recovery.get("observedReads", []) if item["tool"] == READ]
                 if len(observations) != 1 or observations[0]["url"] != url:
                     raise ProbeError("RECOVERED_PAGE_MISMATCH")
@@ -144,6 +174,8 @@ def exercise(site, crash_after="open", finalizer=None):
                 report = run_provider(finalizer, bootstrap, request, external_allowed=True, cancelled=_options["cancelled"],
                                       timeout=min(_options["timeout"], 65), read_recovery=read_recovery, allowed_tools=())
                 checks["realAnswerMatches"] = reference in report.answer and all(label in report.answer for label in expected_labels)
+                if include_seoul_search:
+                    checks["realAnswerMatches"] &= search_reference in report.answer and search_title in report.answer
                 checks["finalizerCalledNoTools"] = report.mcp_calls == 0
                 if not all(checks.values()):
                     raise ProbeError("LIVE_FINAL_ANSWER_UNVERIFIED")
@@ -168,12 +200,12 @@ def exercise(site, crash_after="open", finalizer=None):
             dispatch("GET")
             time.sleep(0.1)
         evidence = broker.task_evidence(owner, sid, phone)
-        expected_calls = [OPEN, READ]
+        expected_calls = [SEARCH, OPEN, READ] if include_seoul_search else [OPEN, READ]
         observed_calls = [row["tool"] for row in evidence["phoneCalls"]]
         passed = (state["state"] == "FINISHED" and not state["errorCode"] and state.get("report", {}).get("state") == "reported_done"
                   and all(checks.values()) and counts == {"opened": 1, "read": 1, "attempts": 2}
                   and observed_calls == expected_calls and not evidence["unresolvedCalls"])
-        return {"site": site, "crashAfter": crash_after, "realFinalizer": finalizer is not None,
+        return {"site": site, "crashAfter": crash_after, "realFinalizer": finalizer is not None, "seoulSearch": include_seoul_search,
                 "passed": passed, "phase": stage, "failure": failure or state.get("errorCode"),
                 "counts": counts, "checks": checks, "seconds": round(time.monotonic() - start, 2)}
     finally:
@@ -224,12 +256,16 @@ def main():
     parser.add_argument("--site", choices=tuple(SITES), required=True)
     parser.add_argument("--crash-after", choices=("open", "read"), default="open")
     parser.add_argument("--provider-config", type=Path, help="Use a pinned live Codex executable for the recovered final answer")
+    parser.add_argument("--include-seoul-search", action="store_true", help="Include the paired Seoul public reservations lookup")
     options = parser.parse_args()
     if options.provider_config and options.crash_after != "read":
         parser.error("--provider-config requires --crash-after read")
+    if options.include_seoul_search and not options.provider_config:
+        parser.error("--include-seoul-search requires --provider-config")
     if options.provider_config:
         with tempfile.TemporaryDirectory(prefix="ziphap-live-finalization-") as directory:
-            report = exercise(options.site, options.crash_after, finalizer_config(options.provider_config, Path(directory)))
+            report = exercise(options.site, options.crash_after, finalizer_config(options.provider_config, Path(directory)),
+                              options.include_seoul_search)
     else:
         report = exercise(options.site, options.crash_after)
     print(json.dumps(report, ensure_ascii=False))

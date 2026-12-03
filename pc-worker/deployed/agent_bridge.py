@@ -845,16 +845,26 @@ class AgentBridge:
     def _completed_pc_browser_reads(self, session):
         plan = session.plan
         tools = {PC_BROWSER_OPEN, PC_BROWSER_READ}
+        required = set(plan["requiredTools"]) if plan else set()
         if (session.profile != "phone-only" or not session.require_plan or not plan
-                or plan["state"] != "ACCEPTED" or set(plan["requiredTools"]) != tools
+                or plan["state"] != "ACCEPTED" or not tools <= required or not required <= tools | PUBLIC_WEB_READS
                 or session.active is not None or session.finalize_reads_only):
             return None
         observed, current_url, waiting_for_read = [], None, False
+        public_reads_verified = set()
         for call in session.calls.values():
-            if (call.tool not in tools or call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR"
-                    or not call.result or not call.result["success"] or call.result["verification"] != "VERIFIED"
-                    or call.result["effectNotApplied"]):
+            if (call.tool not in required or call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result):
                 return None
+            result = call.result
+            public_read = call.tool in PUBLIC_WEB_READS
+            if public_read and not result["success"] and result["verification"] == "FAILED" and result["effectNotApplied"]:
+                continue  # A different lookup may already have supplied a verified receipt for this tool.
+            if not result["success"] or result["verification"] != "VERIFIED" or result["effectNotApplied"]:
+                return None
+            if public_read:
+                public_reads_verified.add(call.tool)
+                observed.append({"tool": call.tool, "arguments": call.arguments, "result": result["content"]})
+                continue
             page = self._public_browser_snapshot(call)
             url = page.get("url") if page is not None else None
             if not isinstance(url, str) or not url.startswith(("https://", "http://")):
@@ -867,8 +877,8 @@ class AgentBridge:
                 if url != current_url:
                     return None
                 waiting_for_read = False
-                observed.append({"tool": call.tool, "arguments": {}, "result": call.result["content"]})
-        if waiting_for_read or not observed:
+                observed.append({"tool": call.tool, "arguments": {}, "result": result["content"]})
+        if waiting_for_read or current_url is None or public_reads_verified != required - tools:
             return None
         context = _recovery_observations({"planAccepted": True, "acceptedTools": [],
                                           "browserObservationComplete": True, "failedReads": []}, observed)

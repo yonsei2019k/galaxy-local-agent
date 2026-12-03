@@ -382,7 +382,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
                     VerificationState.UNVERIFIED,"$where 동작 결과 미확인")
             }
             if(pcAction&&error=="SNAPSHOT_STALE")return refreshAfterStaleAction(call,canRefreshPage,verifyRuleAccess)
-            if(error in setOf("SNAPSHOT_STALE","ELEMENT_OBSCURED")){last=null;lastPage=null}
+            if(error in setOf("SNAPSHOT_STALE","ELEMENT_OBSCURED","SEOUL_RESERVATION_ACCESS_REDIRECT")){last=null;lastPage=null}
             return refused(call,error,(result["phoneBrowserVisible"] as? JsonPrimitive)?.booleanOrNull,attemptedControl)
         }
         val course=call.arguments[PcBrowserToolCatalog.COURSE_TITLE]?.jsonPrimitive?.contentOrNull
@@ -721,6 +721,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         "HTTP_404"->"이 주소의 페이지를 찾지 못했어요. 같은 주소를 반복해서 열지 말고 공식 메뉴나 최신 안내를 확인해 주세요."
         "PAGE_CONTENT_UNAVAILABLE"->"페이지는 열렸지만 읽을 본문이나 선택할 버튼이 보이지 않아요. 공식 사이트의 다른 페이지나 앱에서 이어갈 수 있는지 확인해 주세요."
         "HTTP_403"->"사이트가 이 브라우저의 접속을 거절했어요. 공식 앱이나 사이트 연결에서 직접 열 수 있는지 확인해 주세요."
+        "SEOUL_RESERVATION_ACCESS_REDIRECT"->"서울시 예약 상세 대신 접속 제한 안내가 열렸어요. 검색에서 찾은 내용까지만 확인됐어요. 공식 사이트에 공개된 다른 안내를 찾아보세요."
         "FIELD_NOT_ALLOWED","TEXT_NOT_ALLOWED"->"로그인·결제·인증은 휴대폰에서 소유자가 직접 진행해야 합니다."
         "URL_NOT_ALLOWED"->"공개 http(s) 웹페이지만 열 수 있습니다."
         "APPROVAL_MISMATCH"->"승인한 대상과 현재 페이지가 다릅니다. 다시 읽고 다시 요청하세요."
