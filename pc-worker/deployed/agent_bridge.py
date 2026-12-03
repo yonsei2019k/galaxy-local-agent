@@ -532,7 +532,24 @@ class AgentBridge:
             value["resultSource"] = c.source
         return value
 
-    def _create(self, owner, body, max_calls):
+    @staticmethod
+    def _registration_phone(owner, receipt):
+        _require(type(receipt) is str and re.fullmatch(r"[a-f0-9]{64}", receipt) is not None,
+                 "REGISTRATION_RECEIPT_FORMAT")
+        return hashlib.sha256(f"ziphap-registration-v1:{owner}:{receipt}".encode("ascii")).hexdigest()
+
+    def _registration_receipt(self, owner, receipt):
+        phone = self._registration_phone(owner, receipt)
+        digest = hashlib.sha256(phone.encode("ascii")).hexdigest()
+        session = next((s for s in self._sessions.values() if s.owner == owner), None)
+        _require(session is not None and hmac.compare_digest(session.phone_hash, digest),
+                 "REGISTRATION_RECEIPT_MISSING", 404)
+        self._expire_session(session, self._now())
+        _require(session.state == "ACTIVE" and not session.confirmed,
+                 "REGISTRATION_RECEIPT_MISSING", 404)
+        return self._snapshot(session) | {"phoneCapability": phone}
+
+    def _create(self, owner, body, max_calls, registration_receipt=None):
         _uuid(owner)
         _shape(body, ("version", "parentRunId", "projectBinding", "authorityRevision", "expiresAfterMs",
                       "phoneTools", "pcWorkspaceProfile", "requestDigest"), ("allowExternalAgent", "requirePlan"))
@@ -567,9 +584,11 @@ class AgentBridge:
         _require(bool(catalog), "EMPTY_TOOL_CATALOG")
         _bounded_json(list(catalog.values()), 200_000)
         _require(owner not in self._owners, "PARENT_ALREADY_REGISTERED", 409)
+        phone = (secrets.token_urlsafe(32) if registration_receipt is None else
+                 self._registration_phone(owner, registration_receipt))
         now = self._now()
         self._make_room(now)
-        phone, agent = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        agent = secrets.token_urlsafe(32)
         s = _Session(str(uuid.uuid4()), owner, project, authority, digest, profile, catalog,
                      hashlib.sha256(phone.encode("ascii")).hexdigest(), agent, now + ttl,
                      self._epoch() + ttl, now, max_calls=max_calls)
@@ -953,7 +972,8 @@ class AgentBridge:
             _bounded_json(value, MAX_WIRE_BYTES)  # Never silently clip evidence and call it complete.
             return value
 
-    def dispatch_authenticated(self, method, path, owner, request=None, capability=None, *, max_calls=MAX_CALLS):
+    def dispatch_authenticated(self, method, path, owner, request=None, capability=None, *, max_calls=MAX_CALLS,
+                               registration_receipt=None):
         """Only call AFTER existing paired-token HTTPS Handler authentication.
 
         Returns (HTTP status, JSON object), with no variable exception details.
@@ -962,10 +982,16 @@ class AgentBridge:
         try:
             _uuid(owner)
             _require(type(path) is str and "?" not in path and "%" not in path, "ROUTE")
+            if registration_receipt is not None:
+                _require(path == "/v1/agent/sessions" and capability is None,
+                         "REGISTRATION_RECEIPT_SCOPE", 403)
+            if path == "/v1/agent/sessions" and method == "GET" and registration_receipt is not None:
+                with self._lock:
+                    return 200, self._registration_receipt(owner, registration_receipt)
             if method == "POST" and path == "/v1/agent/sessions":
                 _bounded_json(request, MAX_WIRE_BYTES)
                 with self._lock:
-                    return 201, self._create(owner, request, max_calls)
+                    return 201, self._create(owner, request, max_calls, registration_receipt)
             match = re.fullmatch(r"/v1/agent/sessions/([0-9a-f-]{36})(?:/(call|claim|result|cancel|close|plan|plan-ack)|/calls/([0-9a-f-]{36}))?", path)
             _require(match is not None, "ROUTE", 404)
             sid, operation, call_id = match.groups()

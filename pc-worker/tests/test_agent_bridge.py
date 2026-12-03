@@ -111,6 +111,38 @@ class AgentBridgeTests(unittest.TestCase):
         self.assertEqual(409, self.broker.dispatch_authenticated("POST", self.base, self.owner, self.grant)[0])
         self.assertLessEqual(len(self.broker._sessions), 64)
 
+    def test_registration_response_can_be_read_back_with_exact_receipt_before_confirmation(self):
+        owner, receipt = uid(), "b" * 64
+        grant = dict(self.grant, parentRunId=owner)
+        status, registered = self.broker.dispatch_authenticated(
+            "POST", self.base, owner, grant, registration_receipt=receipt)
+        self.assertEqual(201, status)
+
+        def recover(run=owner, key=receipt):
+            return self.broker.dispatch_authenticated("GET", self.base, run, registration_receipt=key)
+
+        self.assertEqual(404, recover(uid())[0])
+        self.assertEqual(404, recover(key="a" * 64)[0])
+        self.assertEqual(404, self.broker.dispatch_authenticated("GET", self.base, owner)[0])
+        self.assertEqual(409, self.broker.dispatch_authenticated(
+            "POST", self.base, owner, grant, registration_receipt=receipt)[0])
+        self.assertEqual((200, registered), recover())
+        session_url = self.base + "/" + registered["sessionId"]
+        self.assertEqual(200, self.broker.dispatch_authenticated(
+            "GET", session_url, owner, capability=registered["phoneCapability"])[0])
+        self.assertEqual(404, recover()[0])
+
+    def test_registration_receipt_does_not_extend_unconfirmed_session_lease(self):
+        owner, receipt = uid(), "c" * 64
+        self.assertEqual(201, self.broker.dispatch_authenticated(
+            "POST", self.base, owner, dict(self.grant, parentRunId=owner), registration_receipt=receipt)[0])
+        self.clock.value += PHONE_LEASE_MS - 1
+        self.assertEqual(200, self.broker.dispatch_authenticated(
+            "GET", self.base, owner, registration_receipt=receipt)[0])
+        self.clock.value += 1
+        self.assertEqual(404, self.broker.dispatch_authenticated(
+            "GET", self.base, owner, registration_receipt=receipt)[0])
+
     def test_capacity_sweep_keeps_live_and_uncertain_calls(self):
         self.broker._limit = 2
         call, _ = self.propose("save_note", {"content": "synthetic"})

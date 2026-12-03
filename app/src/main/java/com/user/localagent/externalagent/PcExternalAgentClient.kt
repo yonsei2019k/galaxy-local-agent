@@ -3,6 +3,7 @@ package com.user.localagent.externalagent
 import com.user.localagent.core.ToolResult
 import java.io.IOException
 import java.net.SocketException
+import java.security.SecureRandom
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
@@ -17,6 +18,7 @@ class PcExternalAgentClient(
 ):ExternalAgentClient {
     private var sessionId:String?=null
     private var phoneCapability:String?=null
+    private val registrationDispatched=AtomicBoolean(false)
     private val launchDispatched=AtomicBoolean(false)
     @Volatile private var networkCancelled=false
     private class ReadRetryDenied(cause:Exception?=null):IllegalStateException("BRIDGE_AUTHORITY_CHANGED",cause)
@@ -114,7 +116,24 @@ class PcExternalAgentClient(
     override suspend fun register(capture:ExternalAgentCapture):AgentSessionRegistration {
         check(sessionId==null&&phoneCapability==null&&capture===captured)
         check(capture.allowExternalAgent)
-        val root=ExternalAgentContract.parseObject(transport.exchange("/v1/agent/sessions","POST",capture.registration()))
+        val request=capture.registration()
+        val receipt=ByteArray(32).also(SecureRandom()::nextBytes).toHexString()
+        check(registrationDispatched.compareAndSet(false,true)) {"BRIDGE_REGISTRATION_ALREADY_DISPATCHED"}
+        val response=try {
+            transport.exchangeRegistration("POST",request,receipt)
+        }catch(error:IOException){
+            if(error !is PcAgentBridgeTimeout&&error !is SocketException)throw error
+            prepareRecoveryRead(sessionStatus=false)
+            onRetry("PC_BRIDGE_REGISTRATION_RECEIPT_READ",2)
+            val recovered=try {transport.exchangeRegistration("GET",null,receipt)}
+            catch(rejected:PcAgentBridgeRejected){
+                if(rejected.code=="PC_BRIDGE_HTTP_404")throw error
+                throw rejected
+            }
+            requireReadRetryAuthority(sessionStatus=false)
+            recovered
+        }
+        val root=ExternalAgentContract.parseObject(response)
         val value=snapshot(root,setOf("phoneCapability"))
         val capability=ExternalAgentContract.text(root,"phoneCapability")
         require(capability.matches(Regex("[A-Za-z0-9_-]{32,256}")))

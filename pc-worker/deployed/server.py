@@ -238,6 +238,10 @@ class Handler(BaseHTTPRequestHandler):
    values=phone_caps+agent_caps
    capability=values[0] if values else None
    if capability is not None and (len(capability)>512 or not re.fullmatch(r'[A-Za-z0-9_-]{32,512}',capability)):raise ValueError('CAPABILITY_FORMAT')
+   receipts=self.headers.get_all('X-ZipHap-Registration-Receipt',[])
+   if receipts and (len(receipts)!=1 or path!='/v1/agent/sessions' or values or
+                    not re.fullmatch(r'[a-f0-9]{64}',receipts[0])):
+    self.reply({'error':'REGISTRATION_RECEIPT_FORMAT'},400);return
    request=self.body(262144) if self.command=='POST' else None
    host=re.fullmatch(r'/v1/agent/sessions/([0-9a-f-]{36})/(launch|provider|provider-cancel|evidence|context-capabilities|persona-capabilities|room-session-capabilities)',path)
    if host:
@@ -287,6 +291,7 @@ class Handler(BaseHTTPRequestHandler):
     except BridgeError as error:self.reply({'error':error.code},error.status)
     return
    budget_options={}
+   if receipts:budget_options['registration_receipt']=receipts[0]
    if self.command=='POST' and path=='/v1/agent/sessions':
     values=self.headers.get_all('X-ZipHap-Tool-Budget',[])
     if values:

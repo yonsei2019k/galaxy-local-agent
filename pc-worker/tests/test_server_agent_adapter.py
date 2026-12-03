@@ -46,6 +46,35 @@ def subject():
 
 
 class ServerAgentAdapterTests(unittest.TestCase):
+    def test_lost_registration_reply_is_recovered_through_paired_http_adapter(self):
+        bridge = AgentBridge()
+        path = "/v1/agent/sessions"
+        header = "X-ZipHap-Registration-Receipt"
+        receipt = "a" * 64
+        grant = {"version": 1, "parentRunId": OWNER, "projectBinding": "synthetic",
+                 "authorityRevision": 1, "allowExternalAgent": True, "expiresAfterMs": 60_000,
+                 "phoneTools": [{"name": "get_current_datetime", "description": "synthetic",
+                                 "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}}],
+                 "pcWorkspaceProfile": None, "requestDigest": "a" * 64, "requirePlan": True}
+
+        def dispatch(method, headers, *, authorized=True):
+            ns, _, request, responses, limits = self.make(path, authorized=authorized, body=grant)
+            ns["AGENT_BRIDGE"] = bridge
+            request.command = method
+            for name, value in headers:
+                request.headers.add_header(name, value)
+            ns["Handler"].dispatch(request)
+            if method == "GET":
+                self.assertEqual([], limits)
+            return responses[0]
+
+        status, created = dispatch("POST", [(header, receipt), ("X-ZipHap-Tool-Budget", "24")])
+        self.assertEqual(201, status, created)
+        self.assertEqual((200, created), dispatch("GET", [(header, receipt)]))
+        self.assertEqual(401, dispatch("GET", [(header, receipt)], authorized=False)[0])
+        self.assertEqual(400, dispatch("GET", [(header, receipt), (header, receipt)])[0])
+        self.assertEqual(400, dispatch("GET", [(header, receipt), ("X-ZipHap-Agent-Capability", CAP)])[0])
+
     def test_remote_poll_diagnostics_stay_in_authenticated_local_status(self):
         from remote_test import RemoteTestError, RemoteTestQueue
 

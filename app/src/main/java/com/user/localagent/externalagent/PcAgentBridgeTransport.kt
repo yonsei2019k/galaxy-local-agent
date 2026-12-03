@@ -24,6 +24,8 @@ internal class PcAgentBridgeRejected(val code:String):PcUnavailable("PC가 요�
 /** Injection seam for source-only tests; it conveys raw JSON so duplicate keys stay detectable. */
 interface AgentBridgeTransport {
     suspend fun exchange(path:String,method:String,body:JsonObject?=null,phoneCapability:String?=null):String
+    suspend fun exchangeRegistration(method:String,body:JsonObject?,receipt:String):String=
+        exchange("/v1/agent/sessions",method,body)
     suspend fun permitsReadRetry(sessionStatus:Boolean):Boolean=true
     suspend fun prepareReadRetry(sessionStatus:Boolean):Boolean=true
     fun cancelNetwork()
@@ -64,7 +66,16 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
     private val transport=PcTransport(context.applicationContext)
     private var captured:PcConnection?=null
     init { ExternalAgentContract.uuid(parentRunId) }
-    override suspend fun exchange(path:String,method:String,body:JsonObject?,phoneCapability:String?):String=withContext(Dispatchers.IO) {
+    override suspend fun exchange(path:String,method:String,body:JsonObject?,phoneCapability:String?):String=
+        exchangeRequest(path,method,body,phoneCapability)
+
+    override suspend fun exchangeRegistration(method:String,body:JsonObject?,receipt:String):String {
+        require(receipt.matches(Regex("[a-f0-9]{64}")))
+        return exchangeRequest("/v1/agent/sessions",method,body,null,receipt)
+    }
+
+    private suspend fun exchangeRequest(path:String,method:String,body:JsonObject?,phoneCapability:String?,
+        registrationReceipt:String?=null):String=withContext(Dispatchers.IO) {
         require(acceptsPath(path))
         require(method in setOf("GET","POST")&&(method!="GET"||body==null))
         phoneCapability?.let { require(it.matches(Regex("[A-Za-z0-9_-]{32,256}"))) }
@@ -88,6 +99,7 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
             if(path=="/v1/agent/sessions"&&maxToolCalls!=ExternalAgentContract.LEGACY_TOOL_CALLS)
                 connection.setRequestProperty("X-ZipHap-Tool-Budget",maxToolCalls.toString())
             phoneCapability?.let { connection.setRequestProperty(PHONE_CAPABILITY_HEADER,it) }
+            registrationReceipt?.let {connection.setRequestProperty("X-ZipHap-Registration-Receipt",it)}
             if(bytes!=null){
                 connection.doOutput=true;connection.setRequestProperty("Content-Type","application/json")
                 connection.setFixedLengthStreamingMode(bytes.size)
@@ -98,7 +110,7 @@ class PcAgentBridgeTransport(context:Context,private val parentRunId:String,
                     it.write(bytes)
                 }
                 val status=connection.responseCode
-                if(status !in 200..299&&(registration||path.endsWith("/launch")||path.endsWith("/provider")||path.endsWith("/room-session-capabilities"))){
+                if(status !in 200..299&&(registration||registrationReceipt!=null||path.endsWith("/launch")||path.endsWith("/provider")||path.endsWith("/room-session-capabilities"))){
                     val payload=try {
                         connection.errorStream?.use {stream->
                             val buffer=ByteArray(129)

@@ -41,6 +41,9 @@ class PcExternalAgentProviderTest {
         var expectedRoom:String?=null
         var busyLaunches=0
         var launchFault:IOException?=null
+        var registrationFault:IOException?=null
+        var registrationReceiptMissing=false
+        val registrations=mutableListOf<Pair<String,String>>()
         var providerMissing=false
         var beforeSupportReply:suspend ()->Unit={}
         var personaTimeout=false
@@ -129,6 +132,31 @@ class PcExternalAgentProviderTest {
         }
         override fun cancelNetwork(){}
         override suspend fun permitsReadRetry(sessionStatus:Boolean)=retryAuthority(sessionStatus)
+        override suspend fun exchangeRegistration(method:String,body:JsonObject?,receipt:String):String {
+            registrations+=method to receipt
+            if(method=="POST")registrationFault?.let{throw it}
+            if(method=="GET"&&registrationReceiptMissing)throw PcAgentBridgeRejected("PC_BRIDGE_HTTP_404")
+            return exchange("/v1/agent/sessions",method,body)
+        }
+    }
+
+    @Test fun registrationRecoversExactReceiptWithoutAnotherRegistration()=runBlocking {
+        for(mode in listOf("registered","missing","revoked")){
+            val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
+            val fault=java.net.SocketException("synthetic lost registration response")
+            wire.registrationFault=fault
+            wire.registrationReceiptMissing=mode=="missing"
+            wire.retryAuthority={mode!="revoked"}
+            val result=runCatching{client.register(c)}
+            when(mode){
+                "registered"->{assertTrue(result.isSuccess);client.poll()}
+                "missing"->assertSame(fault,result.exceptionOrNull())
+                else->assertEquals("BRIDGE_AUTHORITY_CHANGED",result.exceptionOrNull()?.message)
+            }
+            assertTrue(runCatching{client.register(c)}.isFailure)
+            assertEquals(if(mode=="revoked")listOf("POST")else listOf("POST","GET"),wire.registrations.map{it.first})
+            assertEquals(1,wire.registrations.map{it.second}.distinct().size)
+        }
     }
     @Test fun roomSelectorIsSentOnlyAfterCurrentPhoneRoleNegotiatesSupport()=runBlocking {
         val key="a".repeat(64)
