@@ -221,7 +221,8 @@ class ProviderSupervisorTests(unittest.TestCase):
         bridge.read_recovery_context.return_value = None
         manager.launch(OWNER, SID, "phone", "fixture request")
         self.assertEqual("PROVIDER_RUN_FAILED", self.finished(manager)["errorCode"])
-        bridge.read_recovery_context.assert_called_once_with(OWNER, SID, "phone", settled_only=True)
+        self.assertEqual([call(OWNER, SID, "phone", settled_only=True),
+                          call(OWNER, SID, "phone", finish_public_gap=True)], bridge.read_recovery_context.call_args_list)
 
     def test_history_reaches_explicitly_supported_runner_without_changing_owner_request_binding(self):
         seen = []
@@ -481,6 +482,56 @@ class ProviderSupervisorTests(unittest.TestCase):
         self.assertEqual("PROVIDER_RUN_FAILED", state["errorCode"])
         call = next(row for row in bridge.task_evidence(owner, sid, phone)["phoneCalls"] if row["callId"] == call_id)
         self.assertEqual("CANCELLED", call["state"])
+
+    def test_provider_crash_after_pc_page_open_only_recovers_the_authorized_read(self):
+        opened, read = "open_pc_browser_page", "read_pc_browser_page"
+        for login_required in (False, True):
+            with self.subTest(login_required=login_required):
+                fixture = bridge_fixtures.AgentBridgePlanTests()
+                fixture.setUp()
+                fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
+                fixture.grant["phoneTools"] = [bridge_fixtures.clock_tool() | {"name": name} for name in (opened, read)]
+                fixture._register()
+                fixture.accept(fixture.plan([opened, read]))
+                attempts = []
+
+                def observe(tool, page):
+                    proposal, (status, _) = fixture.propose(tool)
+                    self.assertEqual(202, status)
+                    _, claim = fixture.claim(proposal)
+                    _, (status, _) = fixture.post_result(proposal, claim, bridge_fixtures.verified(json.dumps(page)))
+                    self.assertEqual(200, status)
+
+                def runner(config, bootstrap, request, *, read_recovery=None, **kwargs):
+                    attempts.append((bootstrap["sessionId"], request))
+                    if read_recovery is None:
+                        observe(opened, {"snapshotId": "synthetic-page", "loginRequired": login_required})
+                        raise ProviderError("PROVIDER_RUN_FAILED")
+                    self.assertTrue(read_recovery["finishBrowserReadback"])
+                    self.assertEqual([read], read_recovery["remainingReads"])
+                    self.assertEqual(403, fixture.propose(opened)[1][0])
+                    observe(read, {"snapshotId": "synthetic-page", "loginRequired": False, "title": "Verified"})
+                    return AgentReport("reported_done", "Verified", "", 1, 1)
+
+                binding = (fixture.owner, fixture.sid, fixture.phone)
+                manager = AgentProviderSupervisor(fixture.broker, object(), runner)
+                manager.launch(*binding, fixture.owner_text)
+                for _ in range(200):
+                    state = manager.status(*binding)
+                    if state["state"] == "FINISHED":
+                        break
+                    threading.Event().wait(.005)
+                self.assertEqual("FINISHED", state["state"])
+                if login_required:
+                    self.assertEqual("PROVIDER_RUN_FAILED", state["errorCode"])
+                    self.assertEqual([(fixture.sid, fixture.owner_text)], attempts)
+                else:
+                    self.assertIsNone(state["errorCode"])
+                    self.assertEqual("Verified", state["report"]["answer"])
+                    self.assertEqual([(fixture.sid, fixture.owner_text)] * 2, attempts)
+                    evidence = fixture.broker.task_evidence(*binding)
+                    self.assertEqual([opened, read], [row["tool"] for row in evidence["phoneCalls"]])
+                    self.assertEqual([], evidence["unresolvedCalls"])
 
     def test_only_explicit_partial_requests_alternate_target_recovery(self):
         for state in ("partial", "failed", "needs_input", "reported_done"):

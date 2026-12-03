@@ -310,6 +310,10 @@ class AgentProviderSupervisor:
                     if remaining <= 0:
                         raise
                     recovery = self.bridge.read_recovery_context(owner, sid, capability, settled_only=True)
+                    if recovery is None and not timed_out:
+                        # The provider may have exited after a verified page open but before
+                        # its planned readback. The broker only admits the outstanding reads.
+                        recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
                     if recovery is None:
                         raise
                     if timed_out and not (recovery.get("readObservationsComplete") is True or
@@ -317,7 +321,13 @@ class AgentProviderSupervisor:
                         raise
                     total_ms += round((time.monotonic() - started) * 1000)
                     kwargs.update(read_recovery=recovery, timeout=remaining)
-                    _event("FINALIZE_SETTLED_READS", total_calls, total_ms)
+                    if recovery.get("finishBrowserReadback"):
+                        self._progress(child, {"stage": "verifying", "calls": total_calls})
+                        _event("FINISH_BROWSER_READBACK", total_calls, total_ms)
+                    elif recovery.get("finishPublicGap"):
+                        _event("FINISH_PUBLIC_READ_GAP", total_calls, total_ms)
+                    else:
+                        _event("FINALIZE_SETTLED_READS", total_calls, total_ms)
                     continue
                 if (result.state not in {"reported_done","needs_input","partial","failed"} or
                         type(result.answer) is not str or len(result.answer)>12000 or
