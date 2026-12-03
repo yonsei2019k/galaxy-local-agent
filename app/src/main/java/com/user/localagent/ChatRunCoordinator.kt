@@ -1319,6 +1319,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         requireCapturedGoalAuthority(request)
         val unknown=goalRunEffectsUnresolved(parent,access.scopeKey)
         if(!unknown)check(app.workspaceFor(request.projectId).bindingFingerprint()==request.workspaceBinding)
+        if(!unknown)goal=reconcileAnsweredProjectReads(access,goal,parent,request)
+        if(pendingGoalStops.containsKey(threadId))return@withLock
         when(val decision=goalRestartDecision(parent,goal,access.scopeKey,System.currentTimeMillis(),
             unknown,useNativeBudget=true)) {
             is GoalSegmentDecision.Continue -> {
@@ -1392,7 +1394,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         try {
             goalMutation.withLock {
                 val access=app.repository.chat.accessScope(request.threadId)
-                val goal=goals.loadGuarded(access)?:return@withLock
+                var goal=goals.loadGuarded(access)?:return@withLock
                 if(goal.status!=com.user.localagent.core.GoalStatus.ACTIVE||!sameGoalWork(checkNotNull(request.goal),goal)||goal.linkedRunIds.lastOrNull()!=request.runId)return@withLock
                 var parent=checkNotNull(app.repository.chat.run(request.runId))
                 if(parent.status !in com.user.localagent.data.ChatStore.TERMINAL+"paused")
@@ -1411,8 +1413,11 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     val thread=checkNotNull(app.repository.chat.thread(request.threadId))
                     check(thread.activeBranchId==request.branchId&&thread.projectId==request.projectId&&
                         app.workspaceFor(request.projectId).bindingFingerprint()==request.workspaceBinding)
-                    goalSegmentDecision(parent,goal,access.scopeKey,System.currentTimeMillis(),
-                        goalRunEffectsUnresolved(parent,access.scopeKey),useNativeBudget=true)
+                    val unknown=goalRunEffectsUnresolved(parent,access.scopeKey)
+                    if(!unknown)goal=reconcileAnsweredProjectReads(access,goal,parent,stored)
+                    if((goalStopEpochs[request.threadId]?:0L)!=worker.admittedGoalStopEpoch||
+                        pendingGoalStops.containsKey(request.threadId))return@withLock
+                    goalSegmentDecision(parent,goal,access.scopeKey,System.currentTimeMillis(),unknown,useNativeBudget=true)
                 }
                 check(goals.loadGuarded(access)==goal&&app.repository.chat.run(parent.id)==parent)
                 when(decision) {
@@ -1446,6 +1451,24 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 }
             }
         }
+    }
+
+    /** The caller holds goalMutation and has checked the native checkpoint and current scope. */
+    private suspend fun reconcileAnsweredProjectReads(access:com.user.localagent.data.ChatAccessScope,
+        goal:GoalDefinition,parent:ChatRunRecord,request:QueuedChatRequest):GoalDefinition {
+        if(parent.status!="completed"||parent.errorCode!=null)return goal
+        val amended=reconcileProjectReadCriteria(request,goal)
+        if(amended==goal)return goal
+        val receipt=Json.parseToJsonElement(parent.contextJson).jsonObject["externalAgentReceipt"] as? JsonObject?:return goal
+        if(receipt["sessionClosed"]!=JsonPrimitive(true)||receipt["toolFreeAnswer"]!=JsonPrimitive(false))return goal
+        val chat=app.repository.chat
+        val epoch=goalStopEpochs[access.threadId]?:0L
+        val answer=chat.assistantForRun(parent.id)
+        if(answer?.text.isNullOrBlank()||chat.run(parent.id)!=parent||pendingGoalStops.containsKey(access.threadId)||
+            (goalStopEpochs[access.threadId]?:0L)!=epoch)return goal
+        val saved=goals.saveGuarded(access,amended)
+        if(selectedThreadId.value==access.threadId)goalState.value=saved
+        return saved
     }
 
     private suspend fun completeApprovedGoal(access:com.user.localagent.data.ChatAccessScope,goal:GoalDefinition,

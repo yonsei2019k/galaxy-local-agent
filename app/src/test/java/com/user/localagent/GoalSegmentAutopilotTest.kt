@@ -294,6 +294,36 @@ class GoalSegmentAutopilotTest {
         assertNull(goalOutcomeProof(call,result.copy(verification=VerificationState.UNVERIFIED)))
     }
 
+    @Test fun reconcileUsesTheSavedReadWithoutVerifyingOtherGoalConditions() {
+        val read=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,"result.txt")
+        val write=GoalProofTarget(GoalProofKind.PROJECT_FILE,"result.txt")
+        val readCriterion=GoalCriterion("read",read.projectFileReadCriterion(),proofTarget=read)
+        val writeCriterion=GoalCriterion("write",write.projectFileCriterion(),proofTarget=write)
+        val goal=goal().copy(criteria=listOf(readCriterion,writeCriterion))
+        val step=HarnessStep("read_project_file",buildJsonObject {put("path",read.target)},
+            StepEvidence("read_project_file",VerificationState.VERIFIED,"Read",auditId="complete-read",outcomeProof=goalOutcomeDigest(read)))
+        val captured=request(listOf(step)).copy(goal=goal,goalSegment=segment(goal))
+
+        val settled=reconcileProjectReadCriteria(captured,goal)
+        assertEquals(GoalCriterionStatus.VERIFIED,settled.criteria.first().status)
+        assertEquals(listOf("tool-run:complete-read"),settled.criteria.first().evidence)
+        assertEquals(writeCriterion,settled.criteria.last())
+        assertFalse(goalCompletionProofsMatch(captured,settled))
+        assertEquals(settled,reconcileProjectReadCriteria(captured,settled))
+
+        val onlyRead=goal.copy(criteria=listOf(readCriterion))
+        val readRequest=captured.copy(goal=onlyRead,goalSegment=segment(onlyRead))
+        val reconciled=reconcileProjectReadCriteria(readRequest,onlyRead)
+        assertTrue(goalCompletionProofsMatch(readRequest,reconciled))
+        assertEquals(GoalSegmentDecision.Complete,decide(readRequest,status="completed",errorCode=null,goal=reconciled))
+        pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT,decide(readRequest,status="completed",errorCode=null,goal=reconciled,unknown=true))
+        assertEquals(onlyRead,reconcileProjectReadCriteria(readRequest.copy(previousSteps=emptyList()),onlyRead))
+        val newer=onlyRead.copy(linkedRunIds=onlyRead.linkedRunIds+"newer")
+        assertEquals(newer,reconcileProjectReadCriteria(readRequest,newer))
+        val edited=onlyRead.copy(outcome="새 목표")
+        assertEquals(edited,reconcileProjectReadCriteria(readRequest,edited))
+    }
+
     @Test fun knownPendingFileReadbackQueuesOnlyTheBoundReadWithoutDroppingPriorMutation() {
         val mutation=HarnessStep("write_project_file",buildJsonObject {put("path","result.txt");put("content","QA")},
             StepEvidence("write_project_file",VerificationState.VERIFIED,"Saved file"))

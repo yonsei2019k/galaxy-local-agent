@@ -45,7 +45,7 @@ class LiveGoalRegisterRecoveryCanary {
         val tag="qa-goal-reconnect-"+UUID.randomUUID()
         val file="fixture.txt"
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
-        val allowed=setOf("read_project_file",GoalToolCatalog.GET,GoalProgressToolCatalog.READ,GoalProgressToolCatalog.VERIFY)
+        val allowed=setOf("read_project_file")
         val settings=ProjectSettings(modelId=model,useOwnerMemory=false,learnOwnerFacts=false,disabledTools=ToolRegistry.definitions.keys-allowed)
         val project=chat.createProject(tag,settings)
         val room=chat.createThread(project.id,tag)
@@ -57,7 +57,7 @@ class LiveGoalRegisterRecoveryCanary {
             check(!workspace.state.value.external && workspace.list().isEmpty())
             workspace.write(file,secret)
             val proof=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
-            val text="현재 프로젝트에서 fixture.txt 파일을 정확히 한 번 읽고 실제 확인 코드를 답하세요. 파일은 변경하지 마세요. 목표의 파일 읽기 확인은 get_goal과 read_goal_progress에서 확인한 기록을 verify_goal_criterion에 연결해 마쳐 주세요."
+            val text="현재 프로젝트에서 fixture.txt 파일을 정확히 한 번 읽고 실제 확인 코드를 답하세요. 파일은 변경하지 마세요."
             val user=chat.addMessage(room.id,room.activeBranchId,"user",text)
             val parent=chat.createRun(room.id,room.activeBranchId,user.id,model)
             val goal=coordinator.goals.saveGuarded(access,GoalDefinition(threadId=room.id,projectId=project.id,outcome=text,

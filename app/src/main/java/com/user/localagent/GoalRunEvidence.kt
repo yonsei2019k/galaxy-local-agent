@@ -236,6 +236,20 @@ internal fun goalCriterionEvidence(request:QueuedChatRequest,current:List<Harnes
         step.evidence.auditId?.takeIf {goalCriterionEvidenceTool(step.tool)&&step.evidence.outcomeProof!=null}?.let {it to step}
     }.toMap()
 
+/** Reconcile only exact reads. A delivered answer can't prove a write or another criterion. */
+internal fun reconcileProjectReadCriteria(request:QueuedChatRequest,goal:GoalDefinition):GoalDefinition {
+    if(goal.status!=GoalStatus.ACTIVE || request.goalSegment==null ||
+        request.goal?.let {sameGoalWork(it,goal)}!=true || goal.linkedRunIds.lastOrNull()!=request.runId)return goal
+    val pending=goal.criteria.filter {it.status==GoalCriterionStatus.PENDING && it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_READ}
+    if(pending.isEmpty())return goal
+    val audits=goalCriterionEvidence(request,request.previousSteps)
+    val recovered=pending.mapNotNull {criterion->
+        val id=audits.entries.lastOrNull {goalCriterionMatches(criterion,it.value,goal)}?.key?:return@mapNotNull null
+        criterion.id to criterion.copy(status=GoalCriterionStatus.VERIFIED,evidence=listOf("tool-run:$id"))
+    }.toMap()
+    return if(recovered.isEmpty())goal else goal.copy(criteria=goal.criteria.map {recovered[it.id]?:it})
+}
+
 internal fun goalCompletionProofsMatch(request:QueuedChatRequest,goal:GoalDefinition):Boolean {
     if(!goal.completionReady)return false
     val audits=goalCriterionEvidence(request,request.previousSteps)
