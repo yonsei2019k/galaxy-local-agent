@@ -3,7 +3,10 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import secrets
+import shutil
 import sys
+import tempfile
 import time
 import uuid
 
@@ -11,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "deployed"))
 from agent_bridge import AgentBridge
 from agent_provider_supervisor import AgentProviderSupervisor
 from browser_agent import BrowserAgent, BrowserError
-from codex_agent_provider import AgentReport, ProviderError
+from codex_agent_provider import AgentReport, ProviderConfig, ProviderError, run as run_provider
 
 
 OPEN, READ = "open_pc_browser_page", "read_pc_browser_page"
@@ -32,12 +35,15 @@ def spec(tool, properties):
                             "additionalProperties": False}}
 
 
-def exercise(site, crash_after="open"):
+def exercise(site, crash_after="open", finalizer=None):
     url, expected_labels = SITES[site]
     browser = BrowserAgent()
     broker = AgentBridge()
     owner = str(uuid.uuid4())
-    task = "합성 검증 세션으로 공개 서비스 페이지의 지정된 화면 요소를 확인해 줘."
+    reference = "QA-" + secrets.token_hex(4).upper() if finalizer is not None else None
+    task = ("공개 화면에서 확인한 주요 입력란이나 버튼의 표시 이름을 원문 그대로 알려 주세요. "
+            "시험 관찰 기록의 observationReference도 그대로 적어 주세요." if reference is not None
+            else "합성 검증 세션으로 공개 서비스 페이지의 지정된 화면 요소를 확인해 줘.")
     root = "/v1/agent/sessions"
     status, registered = broker.dispatch_authenticated("POST", root, owner, {
         "version": 1, "parentRunId": owner, "projectBinding": "public-service-readback",
@@ -54,6 +60,8 @@ def exercise(site, crash_after="open"):
     checks = {"injectedExit": False, "sameDocument": False, "reopenDenied": False, "labelsObserved": False}
     if crash_after == "read":
         checks["readReplayDenied"] = False
+    if finalizer is not None:
+        checks.update(realAnswerMatches=False, finalizerCalledNoTools=False)
     stage = "confirm"
     failure = None
     first_document = None
@@ -77,6 +85,8 @@ def exercise(site, crash_after="open"):
                   and not row.get("disabled")}
         public_evidence = {"url": result["url"], "title": result.get("title"), "snapshotId": result["snapshotId"],
                            "loginRequired": False, "labels": sorted(expected_labels & labels)}
+        if reference is not None and tool == READ:
+            public_evidence["observationReference"] = reference
         dispatch("POST", "/result", {"callId": call_id, "sequence": state["lastSequence"], "revision": receipt["revision"],
                   "result": {"success": True, "verification": "VERIFIED", "effectNotApplied": False,
                              "content": json.dumps(public_evidence, ensure_ascii=False)}})
@@ -128,8 +138,16 @@ def exercise(site, crash_after="open"):
                 if read_recovery.get("finishBrowserReadback") is not True or read_recovery.get("acceptedTools") != [READ]:
                     raise ProbeError("RECOVERY_SCOPE_NOT_READ_ONLY")
                 labels = read_page(agent)
-            if not all(checks.values()):
+            if not all(value for key, value in checks.items() if key not in ("realAnswerMatches", "finalizerCalledNoTools")):
                 raise ProbeError("PUBLIC_READBACK_NOT_CONFIRMED")
+            if finalizer is not None:
+                report = run_provider(finalizer, bootstrap, request, external_allowed=True, cancelled=_options["cancelled"],
+                                      timeout=min(_options["timeout"], 65), read_recovery=read_recovery, allowed_tools=())
+                checks["realAnswerMatches"] = reference in report.answer and all(label in report.answer for label in expected_labels)
+                checks["finalizerCalledNoTools"] = report.mcp_calls == 0
+                if not all(checks.values()):
+                    raise ProbeError("LIVE_FINAL_ANSWER_UNVERIFIED")
+                return report
             return AgentReport("reported_done", ", ".join(sorted(labels)), "", 1, int(crash_after == "open"))
         except (ProbeError, BrowserError) as exc:
             failure = exc.code if isinstance(exc, BrowserError) else str(exc)
@@ -142,7 +160,7 @@ def exercise(site, crash_after="open"):
         dispatch("GET")
         provider.launch(owner, sid, phone, task)
         launched = True
-        deadline = time.monotonic() + 28
+        deadline = time.monotonic() + (80 if finalizer is not None else 28)
         while True:
             state = provider.status(owner, sid, phone)
             if state["state"] == "FINISHED" or time.monotonic() >= deadline:
@@ -155,7 +173,8 @@ def exercise(site, crash_after="open"):
         passed = (state["state"] == "FINISHED" and not state["errorCode"] and state.get("report", {}).get("state") == "reported_done"
                   and all(checks.values()) and counts == {"opened": 1, "read": 1, "attempts": 2}
                   and observed_calls == expected_calls and not evidence["unresolvedCalls"])
-        return {"site": site, "crashAfter": crash_after, "passed": passed, "phase": stage, "failure": failure or state.get("errorCode"),
+        return {"site": site, "crashAfter": crash_after, "realFinalizer": finalizer is not None,
+                "passed": passed, "phase": stage, "failure": failure or state.get("errorCode"),
                 "counts": counts, "checks": checks, "seconds": round(time.monotonic() - start, 2)}
     finally:
         try:
@@ -170,12 +189,49 @@ def exercise(site, crash_after="open"):
             browser.dispose()
 
 
+def finalizer_config(path, root):
+    pinned = json.loads(path.read_text(encoding="utf-8-sig"))
+    executable = Path(pinned["executable"])
+    digest = hashlib.sha256(executable.read_bytes()).hexdigest()
+    if digest != pinned["executableSha256"].lower():
+        raise ProbeError("EXECUTABLE_HASH_MISMATCH")
+    mcp_root = root / "mcp"
+    workspace = root / "workspace"
+    mcp_root.mkdir()
+    workspace.mkdir()
+    shutil.copy(Path(__file__).resolve().parents[1] / "mcp/device_tools_mcp.py", mcp_root)
+    script = mcp_root / "answer_only.py"
+    script.write_text('''import sys
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).parent))
+import device_tools_mcp as mcp
+
+class AnswerOnly:
+    def list_tools(self):
+        return {"tools": []}
+
+    def call_tool(self, *args):
+        return {"content": [{"type": "text", "text": "RECOVERY_FINAL_ANSWER_ONLY"}], "isError": True}
+
+mcp.serve(mcp.MCPServer(AnswerOnly()), sys.stdin.buffer, sys.stdout.buffer)
+''', encoding="utf-8")
+    return ProviderConfig(executable, digest, Path(sys.executable), script, hashlib.sha256(script.read_bytes()).hexdigest(),
+                          root, workspace)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site", choices=tuple(SITES), required=True)
     parser.add_argument("--crash-after", choices=("open", "read"), default="open")
+    parser.add_argument("--provider-config", type=Path, help="Use a pinned live Codex executable for the recovered final answer")
     options = parser.parse_args()
-    report = exercise(options.site, options.crash_after)
+    if options.provider_config and options.crash_after != "read":
+        parser.error("--provider-config requires --crash-after read")
+    if options.provider_config:
+        with tempfile.TemporaryDirectory(prefix="ziphap-live-finalization-") as directory:
+            report = exercise(options.site, options.crash_after, finalizer_config(options.provider_config, Path(directory)))
+    else:
+        report = exercise(options.site, options.crash_after)
     print(json.dumps(report, ensure_ascii=False))
     return not report["passed"]
 
