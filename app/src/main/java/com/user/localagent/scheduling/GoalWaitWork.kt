@@ -34,6 +34,7 @@ internal class GoalWaitWork(private val context: Context) {
     private val encrypted = ConnectionStore(context)
     val store = GoalWaitStore({ encrypted.read("goal.wait.v1") }, { encrypted.write("goal.wait.v1", it) })
     private val registration = Mutex()
+    private companion object { val scheduling = Mutex() }
 
     internal suspend fun register(record: GoalWaitRecord, expected: GoalWaitRecord?): Boolean = registration.withLock {
         if (expected != null || !store.atCapacity()) return@withLock store.replace(record, expected)
@@ -56,13 +57,18 @@ internal class GoalWaitWork(private val context: Context) {
         store.replace(record, expected, reclaim)
     }
 
-    suspend fun arm(record: GoalWaitRecord):Boolean {
-        val time = GoalWaitPolicy.dueAt(record) ?: return false
+    suspend fun arm(record: GoalWaitRecord):Boolean = scheduling.withLock {
+        if (store.get(record.goalId) != record) return@withLock false
+        val time = GoalWaitPolicy.dueAt(record) ?: return@withLock false
+        val manager = WorkManager.getInstance(context)
+        val key = "goal-wait-"+record.id
         val request = OneTimeWorkRequestBuilder<GoalWaitWorker>()
             .setInputData(workDataOf("goalId" to record.goalId, "waitId" to record.id))
             .setInitialDelay((time - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
-        WorkManager.getInstance(context).enqueueUniqueWork("goal-wait-"+record.id, ExistingWorkPolicy.KEEP, request.build()).await()
-        return true
+        manager.enqueueUniqueWork(key, ExistingWorkPolicy.KEEP, request.build()).await()
+        val current = store.get(record.goalId)
+        if (current == null || current.id != record.id || GoalWaitPolicy.dueAt(current) == null) manager.cancelUniqueWork(key).await()
+        current == record
     }
 
     suspend fun armAfterWake(record:GoalWaitRecord):Boolean = try {
@@ -98,9 +104,12 @@ internal class GoalWaitWork(private val context: Context) {
         return true
     }
 
-    suspend fun cancel(record: GoalWaitRecord) {
-        store.replace(record.copy(resumedOnceFor=record.id),record)
-        WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+record.id).await()
+    suspend fun cancel(record: GoalWaitRecord) = scheduling.withLock {
+        val recorded = store.replace(record.copy(resumedOnceFor=record.id),record)
+        val current = store.get(record.goalId)
+        if (recorded || current == null || current.id != record.id || GoalWaitPolicy.dueAt(current) == null) {
+            WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+record.id).await()
+        }
     }
 
     suspend fun onPcAvailable() {

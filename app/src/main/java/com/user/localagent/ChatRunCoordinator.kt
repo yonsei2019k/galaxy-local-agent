@@ -1372,7 +1372,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }
         check(record.matchesTransientParent(parent))
         val parked=if(goal.status==GoalStatus.WAITING)goal else goals.saveGuarded(access,goal.copy(status=GoalStatus.WAITING))
-        app.goalWaits.arm(record)
+        if(!app.goalWaits.arm(record))return
         val due=checkNotNull(GoalWaitPolicy.dueAt(record))
         val time=java.time.Instant.ofEpochMilli(due).atZone(ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("M월 d일 HH:mm"))
         val notice=when(parent.errorCode) {
