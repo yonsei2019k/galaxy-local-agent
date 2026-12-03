@@ -1,5 +1,10 @@
 # Device validation
 
+## S26 프로젝트 파일 읽기 후 목표 종료
+
+- `2178 / 0.2.76-pilot.goal-read-proof`을 기존 키로 서명해 S26에 설치하고 바이트를 대조했다. 일시적인 PC 접수 실패를 모의로 저장하고 휴대폰 앱 화면을 열지 않은 채 실제 WorkManager 재시도를 실행했다.
+- 145.231초에 통과했다. 운영 PC 작업기가 시험 파일을 한 번 읽었고 저장한 결과와 원래 답변이 일치했다. 목표 완료 근거와 두 구간만 남은 실행 기록을 대조했다. WorkManager는 성공으로 끝났으며 이전 예약이 다시 등록되지 않았다. 시험 프로젝트 정리를 확인했다. 기존 시험 APK 복원 요청은 Play Protect 확인 화면에서 중단되어 취소했고, 제품 APK와 새 시험 패키지는 설치 상태다. 일반 사용자 목표에 대한 자동 조건 지정, 범용 작업 완료 및 공식 배포는 이 시험의 검증 범위에 포함되지 않는다.
+
 ## 2026-12-04 · S26 due retry reaches the real PC without opening the app
 
 - On the signed 2178 retry-registration pilot, a synthetic pre-registration failure entered the real WorkManager timer. The due retry opened one successor on the original goal and used the configured PC provider to read an isolated file once. The saved observation and chat answer matched the file, and the original job completed. Replaying the stale wait did not create a new job.
