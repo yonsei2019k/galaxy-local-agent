@@ -235,11 +235,15 @@ internal fun goalCompletionProofsMatch(request:QueuedChatRequest,goal:GoalDefini
     }
 }
 
-internal fun goalCheckpointSummary(request:QueuedChatRequest):JsonArray=buildJsonArray {
-    request.goalLedger.takeLast(8).forEach {entry->
+internal fun goalCheckpointSummary(ledger:List<GoalLedgerEntry>,readFailuresOnly:Boolean=false):JsonArray=buildJsonArray {
+    val entries=if(readFailuresOnly)ledger.filter { entry->
+        ToolReadPolicy.isReadOnly(entry.step.tool)&&entry.step.evidence.state==VerificationState.FAILED&&entry.step.evidence.effectNotApplied
+    }.takeLast(2) else ledger.takeLast(8)
+    entries.forEach {entry->
         add(buildJsonObject {
             put("tool",entry.step.tool);put("state",entry.step.evidence.state.name)
-            put("summary",entry.step.evidence.summary.take(100))
+            val summary=entry.step.evidence.summary
+            if(!readFailuresOnly||summary.matches(Regex("[A-Z][A-Z0-9_]{0,71}")))put("summary",summary.take(100))
         })
     }
 }

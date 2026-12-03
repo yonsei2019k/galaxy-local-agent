@@ -202,8 +202,10 @@ private fun hasNewGoalProgress(request:QueuedChatRequest,goal:GoalDefinition):Bo
             checkNotNull(request.goal).criteria.none {it.id==now.id&&it.status==GoalCriterionStatus.VERIFIED}}
 }
 
+internal const val PARTIAL_SETTLED_CHECKPOINT="partial_settled_checkpoint"
+
 internal val goalRecoverablePauseCodes=setOf("reasoning_budget_exhausted","final_synthesis_needs_action","partial_verified_browser_reads",
-    "partial_verified_sources","partial_verified_tool_budget","partial_recoverable_provider","goal_readback_retry",
+    "partial_verified_sources","partial_verified_tool_budget",PARTIAL_SETTLED_CHECKPOINT,"partial_recoverable_provider","goal_readback_retry",
     GoalAutopilotPauseReason.TOOL_BUDGET.code,GoalAutopilotPauseReason.TIME_BUDGET.code)
 
 internal const val GOAL_STOP_REQUESTED="goal_owner_stop_requested"
@@ -338,7 +340,8 @@ internal fun goalRetryableBrowserRead(call:ToolCall,result:ToolResult):Boolean =
     result.verificationSummary=="read_timeout_no_mutation"
 
 private val planningTimeoutCode=Regex("planning_[a-z_]{1,48}_timeout")
-private val readOnlyReplanCodes=setOf("reasoning_budget_exhausted","partial_verified_browser_reads","partial_verified_sources","partial_verified_tool_budget","final_synthesis_needs_action")
+private val readOnlyReplanCodes=setOf("reasoning_budget_exhausted","partial_verified_browser_reads","partial_verified_sources","partial_verified_tool_budget",
+    PARTIAL_SETTLED_CHECKPOINT,"final_synthesis_needs_action")
 private val transientPauseCodes=setOf(GOAL_BROWSER_READ_RETRY,WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_busy","planning_pc_unavailable","tool_call_truncated")
 internal fun goalTransientFailure(parent:ChatRunRecord):Boolean {
     val code=parent.errorCode?:return false
@@ -361,7 +364,10 @@ internal fun goalTransientFailure(parent:ChatRunRecord):Boolean {
         val fresh=request.previousSteps.drop(request.goalReadbackSeedCount)
         // After two unproductive attempts, give the model the checkpoint and a chance to try a different source.
         parent.status=="paused" && segment.noProgressSegments>=GoalSegmentBinding.MAX_NO_PROGRESS-2 && request.continuation==null &&
-            fresh.isNotEmpty() && fresh.all {ToolReadPolicy.isReadOnly(it.tool) && it.evidence.state==VerificationState.VERIFIED} &&
+            fresh.isNotEmpty() && fresh.all {step->
+                ToolReadPolicy.isReadOnly(step.tool) && (step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied ||
+                    step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied)
+            } &&
             request.goal?.let { !hasNewGoalProgress(request,it) }==true
     }.getOrDefault(false)
     if(code==WebsiteExecutionPolicy.RECONNECT_CODE||code==GOAL_BROWSER_READ_RETRY)

@@ -84,6 +84,24 @@ class GoalTransientRetryTest {
         assertEquals(0,(goalSegmentDecision(changed,finalGoal,"scope",started+200,false) as GoalSegmentDecision.Continue).binding.noProgressSegments)
         assertFalse(goalTransientFailure(row(repeated,"awaiting_owner_input")))
         assertFalse(goalTransientFailure(row(repeated.copy(previousSteps=listOf(step(tool="save_note"))),"partial_verified_sources")))
+
+        val unavailable=HarnessStep("read_webpage",buildJsonObject {put("url","https://example.org/missing")},
+            StepEvidence("read_webpage",VerificationState.FAILED,"HTTP_STATUS_403",effectNotApplied=true))
+        val mixed=repeated.copy(previousSteps=listOf(verified,unavailable))
+        val saved=row(mixed,PARTIAL_SETTLED_CHECKPOINT)
+        assertTrue(goalMayResumeFrom(saved))
+        assertTrue(goalTransientFailure(saved))
+        val resumed=goalRestartDecision(saved,previousGoal,"scope",started+100,false) as GoalSegmentDecision.Continue
+        assertEquals(2,resumed.binding.noProgressSegments)
+        val retainedFailure=resumed.ledger.last().step
+        assertEquals(unavailable.tool,retainedFailure.tool)
+        assertEquals(unavailable.arguments,retainedFailure.arguments)
+        assertEquals(unavailable.evidence,retainedFailure.evidence)
+        val failureContext=goalCheckpointSummary(resumed.ledger,readFailuresOnly=true)
+        assertEquals(JsonPrimitive("HTTP_STATUS_403"),failureContext.single().jsonObject["summary"])
+        pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT,goalRestartDecision(saved,previousGoal,"scope",started+100,true))
+        val uncertain=HarnessStep(unavailable.tool,unavailable.arguments,unavailable.evidence.copy(effectNotApplied=false))
+        assertFalse(goalTransientFailure(row(mixed.copy(previousSteps=listOf(verified,uncertain)),PARTIAL_SETTLED_CHECKPOINT)))
     }
 
     @Test fun onlyAPreRegistrationOutageWithAnEmptySealedJournalGetsExtendedPcWaits() {

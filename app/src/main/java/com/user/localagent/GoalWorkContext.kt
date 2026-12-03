@@ -9,7 +9,7 @@ import kotlinx.serialization.json.*
 internal object GoalWorkContext {
     private const val LIMIT=16
     private const val EXCERPT=800
-    private val reads=setOf("search_web","read_web_page","read_public_pdf","read_project_file","search_notes",
+    private val reads=setOf("search_web","search_shopping","read_webpage","read_web_page","read_public_pdf","read_project_file","search_notes",
         "read_note","list_calendar_events","read_pc_browser_page","read_app_browser_page")
 
     fun capture(prior:JsonArray,source:String,observed:ObservedToolOutcome?):JsonArray {

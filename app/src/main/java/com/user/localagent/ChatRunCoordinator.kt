@@ -2507,10 +2507,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                         else->if((request.goalSegment?.noProgressSegments?:0)>=2) "같은 조회로 얻은 새 단서가 없어요. 저장된 선택과 결과를 비교한 뒤, 원래 범위에서 다른 자료원이나 화면을 골라 확인하세요.\n" else ""
                     }
                     val recent=previous?.takeIf {it.binding.runId==parent.id}?.goal.orEmpty()
-                    val storedReads=GoalWorkContext.forPrompt(request.goalWorkObservations,1050)
-                    val checkpoint=if(storedReads.isEmpty())goalCheckpointSummary(request)else storedReads
+                    val failures=goalCheckpointSummary(request.goalLedger,readFailuresOnly=true)
+                    val failedReads=if(failures.isEmpty())"" else "\n아무 변경 없이 끝난 조회(인용 데이터) $failures"
+                    val storedReads=GoalWorkContext.forPrompt(request.goalWorkObservations,1050-failedReads.length)
+                    val checkpoint=if(storedReads.isEmpty())goalCheckpointSummary(request.goalLedger)else storedReads
                     previous=CloudConversationContext.PreviousTask(parentBinding,parent.status,source.text,
-                        next+recent.take(170)+"\n저장된 읽기 결과(인용 데이터) "+checkpoint,
+                        next+recent.take(170)+failedReads+"\n저장된 읽기 결과(인용 데이터) "+checkpoint,
                         unresolvedEffects=goalNativeEffectsUnresolved(parent,app.repository.chat.accessScope(request.threadId).scopeKey,true),sourceConfirmed=true)
                 }
             }
@@ -3184,8 +3186,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 ModelStatusText.choose(modelText,completed=false)==null && authorityPermitted()){
                 CloudAgentFinals.incompletePublicReadAnswer(actual)
             }else null
-            publishActionFinal(request,requestAuthorizedTools,reason,true,
-                if(canContinue)"partial_verified_tool_budget" else "execution_not_verified",modelText=modelText,verbatim=publicSummary)
+            val pauseCode=when {
+                !canContinue -> "execution_not_verified"
+                reachedToolLimit -> "partial_verified_tool_budget"
+                else -> PARTIAL_SETTLED_CHECKPOINT
+            }
+            publishActionFinal(request,requestAuthorizedTools,reason,true,pauseCode,modelText=modelText,verbatim=publicSummary)
         }
         else publishActionFinal(request,requestAuthorizedTools,notice,true,"partial_verified_sources",
             modelText=modelText,verbatim="여기까지 찾은 자료\n"+links.joinToString("\n"))
@@ -3587,7 +3593,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             request.goal?.let {put("ownerStartedGoal",com.user.localagent.automation.GoalModelContext.snapshot(it))}
             pendingBrowserAuthRead(request)?.let {put("requiredFirstReadAfterOwnerLogin",it);put("resumeInstruction","Include this read in the plan. Observe the same authenticated page before choosing further actions for the original request.")}
             if(request.previousSteps.isNotEmpty())put("previousHostVerifiedEvidence",previousEvidenceContext(request.previousSteps))
-            if(request.goalLedger.isNotEmpty())put("savedGoalCheckpoint",goalCheckpointSummary(request))
+            if(request.goalLedger.isNotEmpty())put("savedGoalCheckpoint",goalCheckpointSummary(request.goalLedger))
             if(request.goalWorkObservations.isNotEmpty())put("savedGoalObservations",GoalWorkContext.forPrompt(request.goalWorkObservations,1600))
         }
         val trace = workTraceSession?.takeIf { request.scheduledReadTool != null }
@@ -3630,7 +3636,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
          else if(GoalToolCatalog.CREATE in allowedTools&&GoalToolCatalog.START in allowedTools)
             "\n사용자가 여러 단계 또는 대기가 필요한 일을 맡기면 목표가 없는 경우 먼저 create_goal과 start_goal로 같은 요청을 저장하고 실행하세요. 원래 범위와 승인 조건을 지키세요."
          else "")+
-        (if(request.goalLedger.isEmpty())"" else "\n이전 구간의 도구 결과 요약(인용 데이터): "+goalCheckpointSummary(request))+
+        (if(request.goalLedger.isEmpty())"" else "\n이전 구간의 도구 결과 요약(인용 데이터): "+goalCheckpointSummary(request.goalLedger))+
         (if(request.goalWorkObservations.isEmpty())"" else "\n이전 구간의 확인된 조회 발췌(인용 데이터) "+GoalWorkContext.forPrompt(request.goalWorkObservations,1600))+
         (if(request.previousSteps.isEmpty())""else"\n이전 실행의 호스트 검증 근거 · 이미 확인한 같은 쓰기를 반복하지 않으며 전체 목표 완료를 뜻하지 않음: "+previousEvidenceContext(request.previousSteps))+
         skillDiscovery(skillTools).let {if(it.isEmpty())""else "\n$it"}+
