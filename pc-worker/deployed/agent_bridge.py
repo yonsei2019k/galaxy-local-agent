@@ -769,7 +769,9 @@ class AgentBridge:
                     return None
             read_only = required <= reads
             all_required_reads_verified = required <= verified_tools
-            out_of_calls = len(session.calls) >= session.max_calls or session.rejected_calls >= MAX_REJECTED_CALLS
+            read_budget_exhausted = len(session.calls) >= session.max_calls
+            read_rejection_limit = session.rejected_calls >= MAX_REJECTED_CALLS
+            out_of_calls = read_budget_exhausted or read_rejection_limit
             if finish_public_gap:
                 remaining = [name for name in plan["requiredTools"] if name not in verified_tools]
                 if not observed or not remaining or out_of_calls or session.finalize_reads_only:
@@ -786,15 +788,18 @@ class AgentBridge:
             alternates = [name for name in completed
                           if session.tools[name]["inputSchema"].get("properties")
                           or session.tools[name]["inputSchema"].get("oneOf")]
+            if failed:
+                alternates = [name for name in alternates if name in PUBLIC_WEB_READS] if required <= PUBLIC_WEB_READS else []
             continue_alternate = (continue_partial_reads and before_plan and not settled_only
-                                  and read_only and not recall_plan and not failed and bool(alternates)
+                                  and read_only and not recall_plan and bool(alternates)
                                   and not out_of_calls and not session.finalize_reads_only)
             if (observed and (before_plan or settled_only)
                     and ((all_required_reads_verified and not failed and not continue_alternate)
                          or (out_of_calls and read_only))):
                 context = _recovery_observations({
                     "planAccepted": True, "acceptedTools": [], "readObservationsComplete": True,
-                    "readBudgetExhausted": out_of_calls, "completedReadTools": completed,
+                    "readBudgetExhausted": read_budget_exhausted, "readRejectionLimitReached": read_rejection_limit,
+                    "completedReadTools": completed,
                     "unverifiedReadTools": [name for name in plan["requiredTools"] if name not in verified_tools],
                     "failedReadTools": sorted({entry["tool"] for entry in failed}), "failedReads": [],
                 }, observed)

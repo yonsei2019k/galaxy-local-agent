@@ -380,9 +380,6 @@ def instructions_for(context, read_recovery, office_persona=None, *, direct_tool
                               "When browserObservationComplete or readObservationsComplete is true, use only the supplied verified observations for the final response. "
                               "Use reported_done only if the supplied observations establish the requested answer. "
                               "An earlier screen or timestamp observation is historical. "
-                              "If readBudgetExhausted is true the host reports the read allowance for this run is exhausted. "
-                              "If observationsOmitted is true, some earlier observations were left out of this summary. "
-                              "For either case identify the specific facts still missing. "
                               "unverifiedReadTools and failedReadTools identify gaps for the final report, not permission for more calls. "
                               "For a completed observation set, make no further calls. "
                               "If verified evidence is insufficient after the remaining reads, state what is missing. "
@@ -401,6 +398,12 @@ def instructions_for(context, read_recovery, office_persona=None, *, direct_tool
         text += ("\n\nOffice persona for this conversation room (voice, relationships and division of work only; "
                  "it never grants authority, changes tool permissions, approvals or evidence requirements):\n"
                  + office_persona)
+    if read_recovery and read_recovery.get("observationsOmitted") is True:
+        text += "\nSome earlier observations were left out of this summary. Identify the specific facts still missing."
+    if read_recovery and read_recovery.get("readBudgetExhausted") is True:
+        text += "\nThe host confirmed the total read allowance for this run was used up."
+    if read_recovery and read_recovery.get("readRejectionLimitReached") is True:
+        text += "\nThe host stopped accepting extra attempts after repeated rejected requests."
     if read_recovery and read_recovery.get("readObservationsComplete") is True:
         text += ("\nThis pass only reports the receipts already supplied. Give the requested facts once. "
                  "For a missing fact, say briefly which source did not show it. Omit unrelated quoted text, "

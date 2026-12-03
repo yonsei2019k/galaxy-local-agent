@@ -143,8 +143,10 @@ class ProviderTests(unittest.TestCase):
         instructions = p.instructions_for(None, {"planAccepted": True, "remainingReads": [],
                                                  "readBudgetExhausted": False, "observationsOmitted": True})
         self.assertIn("Only say a search or tool limit was reached if the host explicitly reported exhaustion for this run", instructions)
-        self.assertIn("some earlier observations were left out of this summary", instructions)
-        self.assertNotIn("readBudgetExhausted or observationsOmitted", instructions)
+        self.assertIn("Some earlier observations were left out of this summary", instructions)
+        self.assertNotIn("The host confirmed the total read allowance", instructions)
+        self.assertIn("The host confirmed the total read allowance", p.instructions_for(None,
+                      {"readBudgetExhausted": True}))
 
     def test_shared_recovery_instructions_distinguish_eligible_reads_from_plan(self):
         instructions = p.instructions_for(None, {"planAccepted": True, "remainingReads": []})

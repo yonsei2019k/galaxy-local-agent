@@ -1298,6 +1298,29 @@ class AgentBridgePlanTests(unittest.TestCase):
         self.assertEqual(403, self.propose("get_current_datetime")[1][0])
         self.assertEqual(202, self.propose("read_note", {"content": "synthetic B"})[1][0])
 
+    def test_partial_public_comparison_can_change_source_after_mixed_success_and_failure(self):
+        self.owner = uid()
+        self.grant["parentRunId"] = self.owner
+        self.grant["phoneTools"] = [note_tool() | {"name": "search_shopping"}, clock_tool()]
+        self._register()
+        self.accept(self.plan(["search_shopping"]))
+        for source, result in (("comparison site", verified()),
+                               ("first seller", verified() | {"success": False, "verification": "FAILED",
+                                                              "effectNotApplied": True})):
+            proposal, (status, _) = self.propose("search_shopping", {"content": source})
+            self.assertEqual(202, status)
+            _, ack = self.claim(proposal)
+            self.post_result(proposal, ack, result)
+
+        recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, before_plan=True,
+                                                     continue_partial_reads=True)
+        self.assertEqual(["search_shopping"], recovery["alternateTargetReads"])
+        self.assertEqual([], recovery["remainingReads"])
+        self.assertEqual([{"tool": "search_shopping", "arguments": {"content": "first seller"}}], recovery["failedReads"])
+        self.assertEqual("RECOVERY_READ_REPEAT", self.propose("search_shopping", {"content": "comparison site"})[1][1]["reason"])
+        self.assertEqual(403, self.propose("get_current_datetime")[1][0])
+        self.assertEqual(202, self.propose("search_shopping", {"content": "second seller"})[1][0])
+
     def test_calculation_recovery_skips_only_equivalent_ascii_whitespace(self):
         self.owner = uid()
         self.grant["parentRunId"] = self.owner
