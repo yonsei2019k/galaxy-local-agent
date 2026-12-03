@@ -1,5 +1,10 @@
 # Device validation
 
+## 2026-12-04 · S26 durable goal retry registration
+
+- The signed 2178 retry-registration pilot matched the installed base APK. An isolated future retry was written to the encrypted store without registering WorkManager work. A new app process automatically restored one enqueued job. Explicit rearming kept its WorkManager ID.
+- Cancelled work stayed cancelled after a stale scheduling request. A stale cancellation also left the current, updated record and existing job intact. All three instrumented phases passed, the fixture was cleaned up, and the previous test APK was restored and hash-verified. The synthetic job was never run at its due time.
+
 ## 2026-12-04 · S26 public goal checkpoint across an app process restart
 
 - Installed application was the signed 2178 goal-read-resume pilot. A temporary test APK recorded a verified public read and a settled 403 in an isolated encrypted database. A new instrumentation process reopened the database, checked process identity and the Rust execution journal, then verified the same parent's next segment, the retained excerpt, and the failure code.

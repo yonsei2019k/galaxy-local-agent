@@ -71,9 +71,9 @@ class DurableGoalRetryValidation {
         val id=fixtureId()
         val host=GoalWaitWork(context)
         val now=System.currentTimeMillis()
-        val record=GoalWaitRecord(id,"qa-retry-$id","qa-thread","qa-branch","qa-parent",null,
-            WaitCondition.AtTime(now+18_000_000,false),now,now+21_600_000,dayKey="qa",
-            transientParentDigest="a".repeat(64))
+        val record=GoalWaitRecord(id=id,goalId="qa-retry-$id",threadId="qa-thread",branchId="qa-branch",
+            parentRunId="qa-parent",authorityRevision=null,condition=WaitCondition.AtTime(now+18_000_000,false),
+            createdAt=now,startedAt=now,deadlineAt=now+21_600_000,dayKey="qa",transientParentDigest="a".repeat(64))
         check(marker(id).createNewFile())
         check(host.store.replace(record,null))
         marker(id).writeText(processIdentity())
