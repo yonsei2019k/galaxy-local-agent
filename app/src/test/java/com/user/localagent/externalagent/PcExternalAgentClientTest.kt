@@ -39,6 +39,8 @@ class PcExternalAgentClientTest {
         var beforeExchange:(String,String)->Unit={_,_->}
         var allowRetry:(Boolean)->Boolean={true}
         var prepareRetry:(Boolean)->Boolean={true}
+        var lastAck:JsonObject?=null
+        var afterReport:()->Unit={}
         fun snapshot(add:Map<String,JsonElement> = emptyMap()):String=buildJsonObject {
             put("sessionId",session);put("revision",revision);put("state","ACTIVE")
             put("expiresAtEpochMs",100_000);put("lastSequence",lastSequence)
@@ -83,9 +85,12 @@ class PcExternalAgentClientTest {
                     lastResult=actual
                     val digest=if(corruptDigest)"b".repeat(64)else ExternalAgentContract.sha(ExternalAgentContract.sorted(actual).toString())
                     pending=JsonNull;revision++
-                    snapshot(mapOf("resultAck" to buildJsonObject{put("callId",call);put("sequence",1);put("resultDigest",digest)}))
+                    val ack=buildJsonObject{put("callId",call);put("sequence",1);put("resultDigest",digest)}
+                    lastAck=ack
+                    afterReport()
+                    snapshot(mapOf("resultAck" to ack))
                 }
-                else->snapshot()
+                else->snapshot(lastAck?.let{mapOf("resultAck" to it)}.orEmpty())
             }
         }
         override fun cancelNetwork(){}
@@ -191,7 +196,8 @@ class PcExternalAgentClientTest {
     @Test fun resetDuringClaimOrResultNeverReposts()=runBlocking {
         for(lost in listOf("claim","result")) {
             val wire=Wire()
-            wire.prepareRetry={fail("Write faults must not prepare a read retry");false}
+            var receiptReads=0
+            wire.prepareRetry={assertFalse(it);receiptReads++;true}
             val client=PcExternalAgentClient(capture,wire)
             client.register(capture)
             wire.offer()
@@ -203,6 +209,26 @@ class PcExternalAgentClientTest {
                 client.report(proposal(),ToolResult(call,true,"12:00",VerificationState.VERIFIED),claim.snapshot.revision)
             }.exceptionOrNull())
             assertEquals(1,wire.calls.count { it.first.endsWith("/$lost") })
+            assertEquals(if(lost=="result")1 else 0,receiptReads)
+        }
+    }
+
+    @Test fun droppedResultReplyIsRecoveredOnlyWithItsExactReceiptAndLiveAuthority()=runBlocking {
+        for (mode in listOf("matches","wrong digest","revoked")) {
+            val wire=Wire()
+            val client=PcExternalAgentClient(capture,wire)
+            client.register(capture)
+            wire.offer()
+            val claim=client.claim(proposal(),client.poll().revision)
+            val result=ToolResult(call,true,"confirmed",VerificationState.VERIFIED)
+            wire.corruptDigest=mode=="wrong digest"
+            wire.afterReport={throw PcAgentBridgeTimeout("SYNTHETIC_RESULT_TIMEOUT",java.net.SocketTimeoutException())}
+            wire.allowRetry={assertFalse(it);mode!="revoked"}
+            val outcome=runCatching {client.report(proposal(),result,claim.snapshot.revision)}
+            if(mode=="matches")assertEquals(call,outcome.getOrThrow().callId)
+            else assertEquals(if(mode=="revoked")"BRIDGE_AUTHORITY_CHANGED" else "BRIDGE_RESULT_DIGEST_ACK",outcome.exceptionOrNull()?.message)
+            assertEquals(1,wire.calls.count {it.first.endsWith("/result")})
+            assertEquals(if(mode=="revoked")1 else 2,wire.calls.count {it.first=="/v1/agent/sessions/$session"})
         }
     }
 

@@ -69,6 +69,13 @@ class PcExternalAgentClient(
         if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
         if(!permitted)throw ReadRetryDenied()
     }
+    private suspend fun prepareRecoveryRead(sessionStatus:Boolean) {
+        delay(200)
+        requireReadRetryAuthority(sessionStatus)
+        if(!transport.prepareReadRetry(sessionStatus))throw ReadRetryDenied()
+        currentCoroutineContext().ensureActive()
+        if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
+    }
     private suspend fun call(method:String,suffix:String="",body:JsonObject?=null):JsonObject {
         val route=path(suffix)
         val capability=checkNotNull(phoneCapability)
@@ -82,11 +89,7 @@ class PcExternalAgentClient(
                     PcAgentBridgeTransport.disconnectStage(route)
                 else -> throw error
             }
-            delay(200)
-            requireReadRetryAuthority(suffix.isEmpty())
-            if(!transport.prepareReadRetry(suffix.isEmpty()))throw ReadRetryDenied()
-            currentCoroutineContext().ensureActive()
-            if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
+            prepareRecoveryRead(suffix.isEmpty())
             onRetry(stage,2)
             transport.exchange(route,method,body,capability)
         }
@@ -136,12 +139,22 @@ class PcExternalAgentClient(
             ExternalAgentContract.sorted(it).toString().toByteArray(Charsets.UTF_8).size<=ExternalAgentContract.MAX_RESULT_BYTES
         }?:payload("도구 결과가 전송 한도를 초과해 원문을 모델에 전달하지 않았습니다.")
         val expectedDigest=ExternalAgentContract.sha(ExternalAgentContract.sorted(actual).toString())
-        val root=call("POST","/result",buildJsonObject {
+        val body=buildJsonObject {
             put("callId",proposal.callId);put("sequence",proposal.sequence);put("revision",claimRevision);put("result",actual)
-        })
+        }
+        val root=try {
+            call("POST","/result",body)
+        }catch(error:IOException){
+            if(error !is PcAgentBridgeTimeout&&error !is SocketException)throw error
+            // Only look for the receipt of these exact bytes. Never resubmit a result or rerun the tool.
+            prepareRecoveryRead(sessionStatus=false)
+            onRetry("PC_BRIDGE_RESULT_RECEIPT_READ",2)
+            val polled=transport.exchange(path(),"GET",phoneCapability=checkNotNull(phoneCapability))
+            ExternalAgentContract.parseObject(polled).also {if("resultAck" !in it)throw error}
+        }
         val value=snapshot(root,setOf("resultAck"));val ack=root.getValue("resultAck").jsonObject
         ExternalAgentContract.fields(ack,setOf("callId","sequence","resultDigest"))
-        require(ExternalAgentContract.text(ack,"callId")==proposal.callId&&ExternalAgentContract.long(ack,"sequence")==proposal.sequence.toLong()&&
+        require(value.revision>claimRevision&&ExternalAgentContract.text(ack,"callId")==proposal.callId&&ExternalAgentContract.long(ack,"sequence")==proposal.sequence.toLong()&&
             ExternalAgentContract.text(ack,"resultDigest")==expectedDigest){"BRIDGE_RESULT_DIGEST_ACK"}
         return AgentResultAck(value,proposal.callId,proposal.sequence)
     }
