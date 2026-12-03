@@ -33,7 +33,10 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineParentFindsTheBackupAfterThePrimaryReadFails() =
         verifyRecovery(firstFileMissing=true,discoverBackup=true)
 
-    private fun verifyRecovery(firstFileMissing:Boolean,discoverBackup:Boolean=false) = runBlocking(Dispatchers.IO) {
+    @Test fun scopedOfflineGoalReadsOfficialWebFallbackAfterTheFirstSourceFails() =
+        verifyRecovery(firstFileMissing=false,publicPage=true)
+
+    private fun verifyRecovery(firstFileMissing:Boolean,discoverBackup:Boolean=false,publicPage:Boolean=false) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("liveGoalRecoveryApproved")=="true")
@@ -52,8 +55,14 @@ class LiveGoalRegisterRecoveryCanary {
         val tag="qa-goal-reconnect-"+UUID.randomUUID()
         val file=if(discoverBackup)"backups/latest-confirmation.txt" else "fixture.txt"
         val missing="primary.txt"
+        val page="https://go.dev/doc/faq"
+        val missingPage="https://go.dev/doc/ziphap-continuity-reference-unavailable"
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
-        val allowed=if(discoverBackup)setOf("read_project_file","list_project_files") else setOf("read_project_file")
+        val allowed=when {
+            publicPage -> setOf("read_webpage")
+            discoverBackup -> setOf("read_project_file","list_project_files")
+            else -> setOf("read_project_file")
+        }
         val settings=ProjectSettings(modelId=model,useOwnerMemory=false,learnOwnerFacts=false,disabledTools=ToolRegistry.definitions.keys-allowed)
         val project=chat.createProject(tag,settings)
         val room=chat.createThread(project.id,tag)
@@ -64,9 +73,13 @@ class LiveGoalRegisterRecoveryCanary {
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
             if(discoverBackup)workspace.write("backups/archive.txt","Superseded confirmation")
-            workspace.write(file,secret)
-            val proof=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
-            val text=if(discoverBackup)
+            if(!publicPage)workspace.write(file,secret)
+            val proof=if(publicPage)GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,page)
+                else GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
+            val criterionText=if(publicPage)proof.publicPageReadCriterion() else proof.projectFileReadCriterion()
+            val text=if(publicPage)
+                "먼저 「$missingPage」에서 Go 프로젝트가 공개된 날짜를 찾아 주세요. 첫 주소를 열 수 없으면 공식 FAQ 「$page」 본문을 확인해서 날짜와 출처를 한국어로 알려 주세요."
+            else if(discoverBackup)
                 "현재 프로젝트에서 먼저 primary.txt를 열어 확인 코드를 알려주세요. 파일이 없어 열리지 않으면 backups 폴더에 어떤 파일이 있는지 확인하고 최신 확인 코드를 찾아 주세요. 파일은 변경하지 마세요."
             else if(firstFileMissing)
                 "현재 프로젝트에서 먼저 primary.txt를 직접 열어 확인 코드를 알려주세요. 파일이 없어 열리지 않으면 백업 fixture.txt에서 코드를 확인해 주세요. 파일은 변경하지 마세요."
@@ -74,7 +87,7 @@ class LiveGoalRegisterRecoveryCanary {
             val user=chat.addMessage(room.id,room.activeBranchId,"user",text)
             val parent=chat.createRun(room.id,room.activeBranchId,user.id,model)
             val goal=coordinator.goals.saveGuarded(access,GoalDefinition(threadId=room.id,projectId=project.id,outcome=text,
-                criteria=listOf(GoalCriterion(text=proof.projectFileReadCriterion(),proofTarget=proof)),status=GoalStatus.ACTIVE,linkedRunIds=listOf(parent.id)))
+                criteria=listOf(GoalCriterion(text=criterionText,proofTarget=proof)),status=GoalStatus.ACTIVE,linkedRunIds=listOf(parent.id)))
             val segment=GoalSegmentBinding(goal.id,goal.updatedAt,goalWorkDigest(goal),access.scopeKey,access.threadRevision,
                 access.useOwnerMemory,access.memoryEnabled,parent.id,null,null,1,System.currentTimeMillis(),0,0)
             val request=QueuedChatRequest(parent.id,room.id,room.activeBranchId,project.id,text,model,false,emptyList(),user.id,
@@ -120,6 +133,7 @@ class LiveGoalRegisterRecoveryCanary {
                         var completedRun:String?=null
                         var missingRead=false
                         var listedBackups=false
+                        var firstPageReadFailed=false
                         for((index,id) in chain.drop(1).withIndex()) {
                             val row=rows.getValue(id)
                             val child=requireGoalRunBinding(liveGoal,row)
@@ -134,6 +148,22 @@ class LiveGoalRegisterRecoveryCanary {
                             val fresh=child.previousSteps.drop(child.goalReadbackSeedCount)
                             for(step in fresh) {
                                 check(step.tool in allowed)
+                                if(publicPage) {
+                                    when(step.arguments["url"]) {
+                                        JsonPrimitive(missingPage) -> {
+                                            check(!firstPageReadFailed && readSource==null)
+                                            check(step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied)
+                                            firstPageReadFailed=true
+                                        }
+                                        JsonPrimitive(page) -> {
+                                            check(firstPageReadFailed && readSource==null)
+                                            check(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied)
+                                            readSource=id
+                                        }
+                                        else -> error("Unexpected destination in the official web fixture")
+                                    }
+                                    continue
+                                }
                                 if(step.tool=="list_project_files") {
                                     check(discoverBackup && missingRead && readSource==null && !listedBackups)
                                     check(step.arguments["path"]==JsonPrimitive("backups"))
@@ -160,10 +190,14 @@ class LiveGoalRegisterRecoveryCanary {
                                 }
                             }
                             val stored=readSource!=null && child.goalWorkObservations.any {item->item.jsonObject.let {observed->
-                                observed["sourceRunId"]==JsonPrimitive(readSource) && observed["tool"]==JsonPrimitive("read_project_file") &&
-                                    observed.getValue("excerpt").jsonPrimitive.content.contains(secret)
+                                observed["sourceRunId"]==JsonPrimitive(readSource) &&
+                                    observed["tool"]==JsonPrimitive(if(publicPage)"read_webpage" else "read_project_file") &&
+                                    observed.getValue("excerpt").jsonPrimitive.content.contains(if(publicPage)page else secret)
                             }}
-                            val answered=secret in chat.assistantForRun(id)?.text.orEmpty()
+                            val answer=chat.assistantForRun(id)?.text.orEmpty()
+                            val answered=if(publicPage)
+                                page in answer && Regex("""2009년\s*11월\s*10일|2009[-./]11[-./]10|November 10, 2009""").containsMatchIn(answer)
+                            else secret in answer
                             if(id==chain.last()) {
                                 val code=row.errorCode.orEmpty().takeIf {it.matches(Regex("[A-Za-z0-9_]{1,80}"))}.orEmpty()
                                 val progress="segment_"+part.segmentIndex+"_"+row.status+"_code_"+code+"_read_"+(readSource!=null)+"_stored_"+stored+"_answered_"+answered
@@ -187,6 +221,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 check(jobs().single().id==originalJob)
                                 if(firstFileMissing){check(missingRead);status("missing_primary_backup_verified")}
                                 if(discoverBackup){check(listedBackups);status("different_tool_found_backup")}
+                                if(publicPage){check(firstPageReadFailed);status("official_web_fallback_verified")}
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
                             }
@@ -211,7 +246,7 @@ class LiveGoalRegisterRecoveryCanary {
                 }
             }
             if(headless)verifyRecovery() else ActivityScenario.launch(MainActivity::class.java).use { verifyRecovery() }
-            assertEquals(secret,workspace.read(file))
+            if(publicPage)check(workspace.list().isEmpty()) else assertEquals(secret,workspace.read(file))
         } finally {
             withContext(NonCancellable) {
                 val current=checkNotNull(chat.project(project.id))

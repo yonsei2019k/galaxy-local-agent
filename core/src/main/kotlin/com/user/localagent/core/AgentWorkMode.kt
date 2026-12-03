@@ -76,10 +76,11 @@ enum class GoalStatus {
 }
 
 @Serializable
-enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, PROJECT_FILE_READ, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED }
+enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, PROJECT_FILE_READ, PUBLIC_PAGE_READ, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED }
 
 @Serializable
 data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
+    fun publicPageReadCriterion():String="공개 페이지 「$target」 본문 읽기 확인"
     fun browserPdfCriterion():String="브라우저에서 「$target」 PDF 원본 저장"
     fun courseListCriterion():String="KAIRB 수강완료 목록에서 「$target」 확인"
     fun playbackCriterion():String="브라우저에서 「$target」 영상 재생 종료 확인"
@@ -179,6 +180,11 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
                 require(java.time.OffsetDateTime.parse(fields[3]).isAfter(java.time.OffsetDateTime.parse(fields[2])))
             }
             GoalProofKind.PUBLIC_PDF_SOURCE,GoalProofKind.BROWSER_PDF_SOURCE,GoalProofKind.BROWSER_PLAYBACK_ENDED->require(WebAgentPolicy.urlAllowed(target)&&target.startsWith("https://")&&'#' !in target)
+            GoalProofKind.PUBLIC_PAGE_READ->{
+                require(target.startsWith("https://")&&WebAgentPolicy.urlAllowed(target))
+                val url=java.net.URI(target)
+                require(url.rawQuery==null&&url.rawFragment==null)
+            }
             GoalProofKind.PROJECT_FILE,GoalProofKind.PROJECT_FILE_READ->require(ProjectPaths.segments(target).joinToString("/")==target)
             GoalProofKind.KAIRB_COMPLETED_COURSE->require(target.length in 1..240&&target==target.trim()&&target.none(Char::isISOControl))
         }

@@ -1319,7 +1319,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         requireCapturedGoalAuthority(request)
         val unknown=goalRunEffectsUnresolved(parent,access.scopeKey)
         if(!unknown)check(app.workspaceFor(request.projectId).bindingFingerprint()==request.workspaceBinding)
-        if(!unknown)goal=reconcileAnsweredProjectReads(access,goal,parent,request)
+        if(!unknown)goal=reconcileAnsweredExactReads(access,goal,parent,request)
         if(pendingGoalStops.containsKey(threadId))return@withLock
         when(val decision=goalRestartDecision(parent,goal,access.scopeKey,System.currentTimeMillis(),
             unknown,useNativeBudget=true)) {
@@ -1414,7 +1414,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     check(thread.activeBranchId==request.branchId&&thread.projectId==request.projectId&&
                         app.workspaceFor(request.projectId).bindingFingerprint()==request.workspaceBinding)
                     val unknown=goalRunEffectsUnresolved(parent,access.scopeKey)
-                    if(!unknown)goal=reconcileAnsweredProjectReads(access,goal,parent,stored)
+                    if(!unknown)goal=reconcileAnsweredExactReads(access,goal,parent,stored)
                     if((goalStopEpochs[request.threadId]?:0L)!=worker.admittedGoalStopEpoch||
                         pendingGoalStops.containsKey(request.threadId))return@withLock
                     goalSegmentDecision(parent,goal,access.scopeKey,System.currentTimeMillis(),unknown,useNativeBudget=true)
@@ -1454,10 +1454,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     /** The caller holds goalMutation and has checked the native checkpoint and current scope. */
-    private suspend fun reconcileAnsweredProjectReads(access:com.user.localagent.data.ChatAccessScope,
+    private suspend fun reconcileAnsweredExactReads(access:com.user.localagent.data.ChatAccessScope,
         goal:GoalDefinition,parent:ChatRunRecord,request:QueuedChatRequest):GoalDefinition {
         if(parent.status!="completed"||parent.errorCode!=null)return goal
-        val amended=reconcileProjectReadCriteria(request,goal)
+        val amended=reconcileExactReadCriteria(request,goal)
         if(amended==goal)return goal
         val receipt=Json.parseToJsonElement(parent.contextJson).jsonObject["externalAgentReceipt"] as? JsonObject?:return goal
         if(receipt["sessionClosed"]!=JsonPrimitive(true)||receipt["toolFreeAnswer"]!=JsonPrimitive(false))return goal

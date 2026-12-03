@@ -304,24 +304,46 @@ class GoalSegmentAutopilotTest {
             StepEvidence("read_project_file",VerificationState.VERIFIED,"Read",auditId="complete-read",outcomeProof=goalOutcomeDigest(read)))
         val captured=request(listOf(step)).copy(goal=goal,goalSegment=segment(goal))
 
-        val settled=reconcileProjectReadCriteria(captured,goal)
+        val settled=reconcileExactReadCriteria(captured,goal)
         assertEquals(GoalCriterionStatus.VERIFIED,settled.criteria.first().status)
         assertEquals(listOf("tool-run:complete-read"),settled.criteria.first().evidence)
         assertEquals(writeCriterion,settled.criteria.last())
         assertFalse(goalCompletionProofsMatch(captured,settled))
-        assertEquals(settled,reconcileProjectReadCriteria(captured,settled))
+        assertEquals(settled,reconcileExactReadCriteria(captured,settled))
 
         val onlyRead=goal.copy(criteria=listOf(readCriterion))
         val readRequest=captured.copy(goal=onlyRead,goalSegment=segment(onlyRead))
-        val reconciled=reconcileProjectReadCriteria(readRequest,onlyRead)
+        val reconciled=reconcileExactReadCriteria(readRequest,onlyRead)
         assertTrue(goalCompletionProofsMatch(readRequest,reconciled))
         assertEquals(GoalSegmentDecision.Complete,decide(readRequest,status="completed",errorCode=null,goal=reconciled))
         pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT,decide(readRequest,status="completed",errorCode=null,goal=reconciled,unknown=true))
-        assertEquals(onlyRead,reconcileProjectReadCriteria(readRequest.copy(previousSteps=emptyList()),onlyRead))
+        assertEquals(onlyRead,reconcileExactReadCriteria(readRequest.copy(previousSteps=emptyList()),onlyRead))
         val newer=onlyRead.copy(linkedRunIds=onlyRead.linkedRunIds+"newer")
-        assertEquals(newer,reconcileProjectReadCriteria(readRequest,newer))
+        assertEquals(newer,reconcileExactReadCriteria(readRequest,newer))
         val edited=onlyRead.copy(outcome="새 목표")
-        assertEquals(edited,reconcileProjectReadCriteria(readRequest,edited))
+        assertEquals(edited,reconcileExactReadCriteria(readRequest,edited))
+    }
+
+    @Test fun publicPageProofRequiresTheExactObservedBodyAndDoesNotProveItsAnalysis() {
+        val url="https://go.dev/doc/faq"
+        val target=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url)
+        val call=ToolCall("faq","read_webpage",buildJsonObject {put("url",url)})
+        val content=buildJsonObject {put("url",url);put("text","Public body");put("untrustedSourceData",true)}
+        val result=ToolResult(call.id,true,content.toString(),VerificationState.VERIFIED,"Read")
+        val step=HarnessStep(call,StepEvidence(call.name,VerificationState.VERIFIED,"Read",
+            auditId="body-read",outcomeProof=goalOutcomeProof(call,result)))
+        assertEquals(goalOutcomeDigest(target),step.evidence.outcomeProof)
+        val criterion=GoalCriterion("page",target.publicPageReadCriterion(),proofTarget=target)
+        assertTrue(goalCriterionMatches(criterion,step))
+        assertFalse(goalCriterionMatches(criterion.copy(text="페이지 안의 요건 분석 완료"),step))
+        assertNull(goalOutcomeProof(call,result.copy(success=false,effectNotApplied=true,verification=VerificationState.FAILED)))
+        for((field,value) in listOf("url" to JsonPrimitive("https://go.dev/doc/"),"text" to JsonPrimitive(" "),"untrustedSourceData" to JsonPrimitive(false))) {
+            assertNull(goalOutcomeProof(call,result.copy(content=JsonObject(content+(field to value)).toString())))
+        }
+        val section="$url#history"
+        val sectionCall=call.copy(arguments=JsonObject(call.arguments+("url" to JsonPrimitive(section))))
+        val sectionResult=result.copy(content=JsonObject(content+("url" to JsonPrimitive(section))).toString())
+        assertNull(goalOutcomeProof(sectionCall,sectionResult))
     }
 
     @Test fun knownPendingFileReadbackQueuesOnlyTheBoundReadWithoutDroppingPriorMutation() {

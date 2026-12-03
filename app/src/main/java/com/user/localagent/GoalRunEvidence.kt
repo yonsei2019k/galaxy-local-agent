@@ -129,6 +129,14 @@ internal fun goalOutcomeProof(call:ToolCall,result:ToolResult):String? {
     if(!goalCriterionEvidenceTool(call.name)||result.content.length>40_000)return null
     val actual=runCatching {Json.parseToJsonElement(result.content).jsonObject}.getOrNull()?:return null
     connectorGoalProof(call,actual)?.let {return goalOutcomeDigest(it)}
+    if(call.name=="read_webpage") {
+        val url=(call.arguments["url"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
+        val text=(actual["text"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
+        if(actual["url"]!=JsonPrimitive(url)||actual["untrustedSourceData"]!=JsonPrimitive(true)||text.isBlank()||
+            ConversationPrivacy.matchKind(text)==ConversationPrivacy.MatchKind.CREDENTIAL)return null
+        val proof=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url)
+        return runCatching {proof.validate();goalOutcomeDigest(proof)}.getOrNull()
+    }
     if(call.name!=PcBrowserToolCatalog.READ) {
         val sha=(actual["sha256"] as? JsonPrimitive)?.takeIf {it.isString}?.content
         if(sha==null||!sha.matches(Regex("[a-f0-9]{64}")))return null
@@ -208,14 +216,19 @@ internal fun goalCriterionMatches(criterion:GoalCriterion,step:HarnessStep,goal:
             goal!=null && it==it.reviewedDraft(goal) && criterion.text==it.connectorCriterion()) &&
         (it.kind !in setOf(GoalProofKind.GMAIL_SENT,GoalProofKind.CALENDAR_EVENT,GoalProofKind.KAIRB_CERTIFICATE)||criterion.text==it.connectorCriterion())&&
         (it.kind!=GoalProofKind.PROJECT_FILE||criterion.text==it.projectFileCriterion())&&
-        (it.kind!=GoalProofKind.PROJECT_FILE_READ||step.tool=="read_project_file" &&
-            step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied &&
-            criterion.text==it.projectFileReadCriterion())&&
+        when(it.kind) {
+            GoalProofKind.PROJECT_FILE_READ -> exactReadStepMatches(step,"read_project_file") && criterion.text==it.projectFileReadCriterion()
+            GoalProofKind.PUBLIC_PAGE_READ -> exactReadStepMatches(step,"read_webpage") && criterion.text==it.publicPageReadCriterion()
+            else -> true
+        }&&
         (it.kind!=GoalProofKind.KAIRB_COMPLETED_COURSE||criterion.text==it.courseListCriterion())&&
             (it.kind!=GoalProofKind.BROWSER_PDF_SOURCE||criterion.text==it.browserPdfCriterion())&&
             (it.kind!=GoalProofKind.BROWSER_PLAYBACK_ENDED||criterion.text==it.playbackCriterion())&&
             (if(it.kind==GoalProofKind.PDF_EMAIL_DRAFT)goal?.let {work->GoalPdfEmail.draftDigest(work,it)} else goalOutcomeDigest(it))?.let {digest->digest==step.evidence.outcomeProof}==true
     }==true
+
+private fun exactReadStepMatches(step:HarnessStep,tool:String):Boolean =
+    step.tool==tool && step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied
 
 internal fun goalMilestoneKey(step:HarnessStep):String? =
     if(step.evidence.outcomeProof!=null) "proof:"+step.evidence.outcomeProof
@@ -229,7 +242,7 @@ internal fun goalMilestoneKey(step:HarnessStep):String? =
         goalProgressKey(step)
     else null
 
-internal fun goalCriterionEvidenceTool(tool:String):Boolean=tool in setOf("prepare_email","save_public_pdf","save_browser_pdf","write_project_file","read_project_file",PcBrowserToolCatalog.READ,"send_gmail_message","create_google_calendar_event")
+internal fun goalCriterionEvidenceTool(tool:String):Boolean=tool in setOf("prepare_email","save_public_pdf","save_browser_pdf","write_project_file","read_project_file","read_webpage",PcBrowserToolCatalog.READ,"send_gmail_message","create_google_calendar_event")
 
 internal fun goalCriterionEvidence(request:QueuedChatRequest,current:List<HarnessStep>):Map<String,HarnessStep> =
     (request.goalLedger.map {it.step}+current).mapNotNull {step->
@@ -237,10 +250,11 @@ internal fun goalCriterionEvidence(request:QueuedChatRequest,current:List<Harnes
     }.toMap()
 
 /** Reconcile only exact reads. A delivered answer can't prove a write or another criterion. */
-internal fun reconcileProjectReadCriteria(request:QueuedChatRequest,goal:GoalDefinition):GoalDefinition {
+internal fun reconcileExactReadCriteria(request:QueuedChatRequest,goal:GoalDefinition):GoalDefinition {
     if(goal.status!=GoalStatus.ACTIVE || request.goalSegment==null ||
         request.goal?.let {sameGoalWork(it,goal)}!=true || goal.linkedRunIds.lastOrNull()!=request.runId)return goal
-    val pending=goal.criteria.filter {it.status==GoalCriterionStatus.PENDING && it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_READ}
+    val pending=goal.criteria.filter {it.status==GoalCriterionStatus.PENDING &&
+        it.proofTarget?.kind in setOf(GoalProofKind.PROJECT_FILE_READ,GoalProofKind.PUBLIC_PAGE_READ)}
     if(pending.isEmpty())return goal
     val audits=goalCriterionEvidence(request,request.previousSteps)
     val recovered=pending.mapNotNull {criterion->

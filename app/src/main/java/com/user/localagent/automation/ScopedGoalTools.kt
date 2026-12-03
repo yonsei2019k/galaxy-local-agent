@@ -56,6 +56,12 @@ class ScopedGoalTools(private val scope:ChatAccessScope,private val store:GoalTo
                                 })
                     else if(proof.kind in setOf(GoalProofKind.GMAIL_SENT,GoalProofKind.CALENDAR_EVENT,GoalProofKind.KAIRB_CERTIFICATE))
                         draft.criteria[index].text==proof.connectorCriterion() && proof.matchesOwnerConnectorFields(ownerInstruction)
+                    else if(proof.kind==GoalProofKind.PUBLIC_PAGE_READ)
+                        draft.criteria[index].text==proof.publicPageReadCriterion() &&
+                            (Regex("""(?<!\S)"""+Regex.escape(proof.target)+"""(?=\s|$)""").containsMatchIn(ownerInstruction) ||
+                                listOf('"' to '"','“' to '”','「' to '」').any { (open,close) ->
+                                    "$open${proof.target}$close" in ownerInstruction
+                                })
                     else if(proof.kind==GoalProofKind.PROJECT_FILE_READ)
                         draft.criteria[index].text==proof.projectFileReadCriterion() &&
                             Regex("""(?<![\p{L}\p{N}._/\\-])"""+Regex.escape(proof.target)+"""(?![\p{L}\p{N}._/\\-])""").containsMatchIn(ownerInstruction)

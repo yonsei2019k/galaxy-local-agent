@@ -59,6 +59,26 @@ class ScopedGoalToolsTest {
             assertEquals(expected,store.value!!.criteria.single().proofTarget)
         }
     }
+    @Test fun publicPageReadProofRequiresTheExplicitOwnerUrl()=runBlocking {
+        val proof=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,"https://go.dev/doc/faq")
+        val create=ToolCall("page-goal",GoalToolCatalog.CREATE,buildJsonObject {
+            put("outcome","공식 본문 확인")
+            put("criteria",buildJsonArray {add(proof.publicPageReadCriterion())})
+            put("proofTargets",buildJsonArray {add(buildJsonObject {
+                put("criterionIndex",0);put("kind",proof.kind.name);put("target",proof.target)
+            })})
+        })
+        for((instruction,expected) in listOf(
+            "대체 자료 https://go.dev/doc/faq 본문을 확인해 줘" to proof,
+            "https://go.dev/doc/faq/other 본문을 확인해 줘" to null
+        )) {
+            val store=MemoryStore(scope)
+            val tools=ScopedGoalTools(scope,store,{GoalToolCatalog.names},"caller",
+                GoalToolLifecycle {error("lifecycle must not run")},ownerInstruction=instruction)
+            tools.execute(create)
+            assertEquals(expected,store.value!!.criteria.single().proofTarget)
+        }
+    }
     @Test fun staleVersionAndChangedFullAccessCannotMutateOrQuiesce()=runBlocking {
         val store=MemoryStore(scope,goal().copy(updatedAt=2))
         assertTrue(runCatching {tools(store).execute(call(GoalToolCatalog.CLEAR))}.isFailure)
