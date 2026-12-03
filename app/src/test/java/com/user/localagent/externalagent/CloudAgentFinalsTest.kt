@@ -142,6 +142,21 @@ class CloudAgentFinalsTest {
         assertEquals("- <https://example.org/official> · 본문을 읽었어요",links.first())
         assertEquals(1,links.count{it.contains("/official")})
         assertTrue(links.none{it.contains("/hidden")})
+        val shopping=observed("search_shopping","""{"success":true,"shopping":true,"privateSourcesRead":false,
+            "purchaseExecuted":false,"untrustedSourceData":true,"items":[
+            {"url":"https://prod.danawa.com/info/?pcode=20312480"},
+            {"url":"https://prod.danawa.com/info/?pcode=20312480&session=synthetic"},
+            {"url":"https://example.org/info/?pcode=20312480"}]}""")
+        assertEquals(listOf("https://prod.danawa.com/info/?pcode=20312480"), CloudPublicSearchProjection.links(shopping))
+        assertTrue(CloudPublicSearchProjection.links(PhoneAgentExecution(
+            id,"binding",3,shopping.proposal,shopping.result,true)).isEmpty())
+
+        val blockedResult = read.result.copy(success=false,
+            verification=com.user.localagent.core.VerificationState.FAILED, verificationSummary="HTTP_STATUS_403",
+            effectNotApplied=true)
+        val blocked = PhoneAgentExecution(id,"binding",3,read.proposal,blockedResult)
+        assertEquals("공개 검색과 페이지 읽기에서 자료 1건을 확인했어요. 요청하신 결과는 아직 확인하지 못했어요. 일부 사이트는 접근을 제한했어요.",
+            CloudAgentFinals.incompletePublicReadAnswer(listOf(shopping, blocked, hidden)))
     }
 
     @Test fun partialBrowserReportUsesOnlyHostCountsAndRecordedSteps(){

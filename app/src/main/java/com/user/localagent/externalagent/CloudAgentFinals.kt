@@ -32,6 +32,19 @@ object CloudAgentFinals {
     internal fun incompleteComment(resultState:String,answer:String?):String? =
         answer?.takeIf { resultState=="partial" || resultState=="failed" }?.let(::visibleAnswer)
 
+    internal fun incompletePublicReadAnswer(observations: Collection<PhoneAgentExecution>): String? {
+        val reads = observations.filter { !it.withheldFromCloud && it.proposal.tool in ExternalAgentContract.PUBLIC_WEB_READS }
+        if (reads.isEmpty()) return null
+        val count = reads.count { it.result.success && it.result.verification == VerificationState.VERIFIED && !it.result.effectNotApplied }
+        val refused = reads.any {
+            !it.result.success && it.result.verification == VerificationState.FAILED &&
+                it.result.verificationSummary in setOf("ACCESS_CHALLENGE", "HTTP_STATUS_401", "HTTP_STATUS_403", "HTTP_STATUS_418")
+        }
+        val result = if (count > 0) "공개 검색과 페이지 읽기에서 자료 ${count}건을 확인했어요. 요청하신 결과는 아직 확인하지 못했어요."
+            else "공개 자료를 조회했지만 요청하신 결과를 확인하지 못했어요."
+        return if (refused) "$result 일부 사이트는 접근을 제한했어요." else result
+    }
+
     /** Removes the old host prefix from display and sharing without mutating saved replies. */
     fun visibleAnswer(answer: String): String {
         var body = answer

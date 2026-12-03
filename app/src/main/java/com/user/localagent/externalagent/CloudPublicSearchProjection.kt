@@ -63,11 +63,14 @@ internal object CloudPublicSearchProjection {
         val tool = execution.proposal.tool
         val content = when (tool) {
             "search_web" -> from(tool, result)?.content ?: return emptyList()
-            "read_webpage" -> result.content
+            "read_webpage", "search_shopping" -> result.content
             else -> return emptyList()
         }
         val data = runCatching { Json.parseToJsonElement(content) }.getOrNull() as? JsonObject ?: return emptyList()
         if (data["untrustedSourceData"] != JsonPrimitive(true)) return emptyList()
+        if (tool == "search_shopping" && (data["shopping"] != JsonPrimitive(true) ||
+                data["success"] != JsonPrimitive(true) || data["privateSourcesRead"] != JsonPrimitive(false) ||
+                data["purchaseExecuted"] != JsonPrimitive(false))) return emptyList()
         return if (tool == "read_webpage") listOfNotNull(safeUrl(data))
         else (data["items"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::safeUrl) }
     }
@@ -86,8 +89,10 @@ internal object CloudPublicSearchProjection {
     private fun safeUrl(row: JsonObject): String? {
         val url = safeField(row, "url", 2048) ?: return null
         val uri = runCatching { PublicWebSafety.requireHttps(url) }.getOrNull() ?: return null
+        val publicProductCode = uri.host.equals("prod.danawa.com", ignoreCase = true) &&
+            uri.rawPath == "/info/" && uri.rawQuery?.matches(Regex("pcode=[1-9][0-9]{0,11}")) == true
         return url.takeIf { '#' !in it && '%' !in it &&
-            (uri.rawQuery == null || PublicWebSafety.isPublicLodgingLocator(uri))
+            (uri.rawQuery == null || PublicWebSafety.isPublicLodgingLocator(uri) || publicProductCode)
         }
     }
 

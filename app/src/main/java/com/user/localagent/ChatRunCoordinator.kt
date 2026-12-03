@@ -3174,8 +3174,13 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 actual.all {it.result.effectNotApplied||it.result.verification==VerificationState.VERIFIED}&&
                 actual.any {it.result.success||com.user.localagent.core.ToolInterruptionPolicy.hasNoMutation(it.proposal.tool)})
             val reason=if(browserProgress!=null)"허락이 바뀌어 멈춤" else notice
+            val publicPlan=accepted?.requiredTools?.let { it.isNotEmpty() && ExternalAgentContract.PUBLIC_WEB_READS.containsAll(it) }==true
+            val publicSummary=if((request.mode==AgentWorkMode.RESEARCH.wireName || publicPlan) &&
+                ModelStatusText.choose(modelText,completed=false)==null && authorityPermitted()){
+                CloudAgentFinals.incompletePublicReadAnswer(actual)
+            }else null
             publishActionFinal(request,requestAuthorizedTools,reason,true,
-                if(canContinue)"partial_verified_tool_budget" else "execution_not_verified",modelText=modelText)
+                if(canContinue)"partial_verified_tool_budget" else "execution_not_verified",modelText=modelText,verbatim=publicSummary)
         }
         else publishActionFinal(request,requestAuthorizedTools,notice,true,"partial_verified_sources",
             modelText=modelText,verbatim="여기까지 찾은 자료\n"+links.joinToString("\n"))
