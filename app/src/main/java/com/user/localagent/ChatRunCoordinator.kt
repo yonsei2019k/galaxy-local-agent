@@ -1243,7 +1243,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             return@withLock
         }
         if(goal.status==GoalStatus.PAUSED&&parent.status=="interrupted"&&
-            parent.errorCode in setOf("process_restarted",GoalAutopilotPauseReason.UNKNOWN_EFFECT.code)&&
+            (parent.errorCode=="process_restarted"||parent.errorCode in InterruptedGoalFileCheck.pendingReasons)&&
             InterruptedGoalFileCheck.KEY in parent.contextJson) {
             val request=requireGoalRunBinding(goal,parent)
             requireGoalSegmentScope(request,access)
@@ -3304,7 +3304,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
 
     private suspend fun observeInterruptedGoalFile(parent:com.user.localagent.data.ChatRunRecord,request:QueuedChatRequest,
         access:com.user.localagent.data.ChatAccessScope) {
-        if(parent.status!="interrupted"||parent.errorCode!=GoalAutopilotPauseReason.UNKNOWN_EFFECT.code||!request.allowTools)return
+        if(parent.status!="interrupted"||parent.errorCode !in InterruptedGoalFileCheck.pendingReasons||!request.allowTools)return
         val saved=Json.parseToJsonElement(parent.contextJson).jsonObject
         val file=InterruptedGoalFileCheck.load(saved,goalJournalBinding(request,access.scopeKey))?:return
         val workspace=app.workspaceFor(request.projectId)
@@ -3330,8 +3330,17 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                 lease.use {
                     if(!stillAllowed())return@withTimeoutOrNull
                     requireCapturedGoalAuthority(request)
-                    val digest=workspace.hashForAudit(file.path,file.size)
-                    if(!file.matches(digest.path,digest.sha256,digest.bytes))return@withTimeoutOrNull
+                    val digest=try {workspace.hashForAudit(file.path,file.size)}
+                    catch(_:com.user.localagent.workspace.ProjectFileAuditLimitExceeded){null}
+                    if(digest==null||!file.matches(digest.path,digest.sha256,digest.bytes)){
+                        goalMutation.withLock {
+                            if(!stillAllowed()||pendingGoalStops.containsKey(request.threadId)||
+                                (goalStopEpochs[request.threadId]?:0L)!=stopEpoch)return@withLock
+                            requireCapturedGoalAuthority(request)
+                            app.repository.chat.recordInterruptedGoalFileMismatch(parent)
+                        }
+                        return@withTimeoutOrNull
+                    }
                     goalMutation.withLock {
                         if(!stillAllowed())return@withLock
                         requireCapturedGoalAuthority(request)

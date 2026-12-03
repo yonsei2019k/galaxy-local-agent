@@ -3,6 +3,7 @@ package com.user.localagent.data
 import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.user.localagent.GoalAutopilotPauseReason
 import com.user.localagent.GoalFileReadback
 import com.user.localagent.InterruptedGoalFileCheck
 import com.user.localagent.QueuedChatRequest
@@ -905,9 +906,18 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         dao.run(run.copy(contextJson=saved,updatedAt=now()))
     }
 
+    /** Preserve the original write request and checkpoint for a later safe recheck. */
+    internal suspend fun recordInterruptedGoalFileMismatch(expected:ChatRunRecord)=database.withTransaction {
+        val run=checkNotNull(dao.run(expected.id))
+        check(run==expected&&run.status=="interrupted"&&run.errorCode in InterruptedGoalFileCheck.pendingReasons)
+        checkBinding(run)
+        val code=GoalAutopilotPauseReason.FILE_READBACK_MISMATCH.code
+        if(run.errorCode!=code)dao.run(run.copy(updatedAt=now(),errorCode=code))
+    }
+
     internal suspend fun recordInterruptedGoalFileMatch(expected:ChatRunRecord,reconciled:String?=null):ChatRunRecord=database.withTransaction {
         val run=checkNotNull(dao.run(expected.id))
-        check(run==expected&&run.status=="interrupted"&&run.errorCode=="goal_autopilot_unknown_effect")
+        check(run==expected&&run.status=="interrupted"&&run.errorCode in InterruptedGoalFileCheck.pendingReasons)
         checkBinding(run)
         val context=Json.parseToJsonElement(run.contextJson).jsonObject
         val marker=context[InterruptedGoalFileCheck.KEY] as? JsonObject?:error("파일 저장 기록이 없습니다.")

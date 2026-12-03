@@ -21,6 +21,8 @@ data class ProjectFile(val path:String,val directory:Boolean,val bytes:Long?)
 data class ProjectSelection(val name:String,val external:Boolean,val writable:Boolean)
 
 /** Private default project, or a persisted SAF tree chosen by the owner. No shell or app-private bypass. */
+internal class ProjectFileAuditLimitExceeded:IllegalArgumentException("파일이 해시 관찰 한도보다 큽니다.")
+
 class ProjectWorkspace(context:Context,private val workspaceId:String="default") {
     private val context=context.applicationContext
     init {require(workspaceId.matches(Regex("[a-zA-Z0-9-]{1,80}")))}
@@ -127,10 +129,11 @@ class ProjectWorkspace(context:Context,private val workspaceId:String="default")
                 (if(cursor.isNull(0))null else cursor.getLong(0)) to (if(cursor.isNull(1))null else cursor.getLong(1))
             }?:error("프로젝트 파일 정보를 읽지 못했습니다.")
         }
-        val before=version();require(before.first==null||before.first!!<=maxBytes){"파일이 해시 관찰 한도보다 큽니다."}
+        val before=version()
+        if(before.first?.let {it>maxBytes}==true)throw ProjectFileAuditLimitExceeded()
         val digest=MessageDigest.getInstance("SHA-256");var count=0L
         val input=target?.inputStream()?:resolver.openInputStream(checkNotNull(uri))?:error("파일을 읽지 못했습니다.")
-        input.use{stream->val buffer=ByteArray(8192);while(true){currentCoroutineContext().ensureActive();val n=stream.read(buffer,0,minOf(buffer.size.toLong(),maxBytes-count+1).toInt());if(n<0)break;count+=n;require(count<=maxBytes){"파일이 해시 관찰 한도를 초과했습니다."};digest.update(buffer,0,n)}}
+        input.use{stream->val buffer=ByteArray(8192);while(true){currentCoroutineContext().ensureActive();val n=stream.read(buffer,0,minOf(buffer.size.toLong(),maxBytes-count+1).toInt());if(n<0)break;count+=n;if(count>maxBytes)throw ProjectFileAuditLimitExceeded();digest.update(buffer,0,n)}}
         val after=version();require(before==after&&(after.first==null||after.first==count)){"관찰 중 파일이 변경되어 중복 근거로 사용하지 않았습니다."}
         ProjectFileDigest(parts.joinToString("/"),count,digest.digest().joinToString(""){"%02x".format(it)})
     }}}

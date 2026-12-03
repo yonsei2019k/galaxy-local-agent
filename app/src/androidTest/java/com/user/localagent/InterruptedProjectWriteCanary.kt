@@ -20,7 +20,11 @@ import java.util.UUID
 /** Simulates losing the provider result just after an isolated write commits. Recovery and the successor are real. */
 @RunWith(AndroidJUnit4::class)
 class InterruptedProjectWriteCanary {
-    @Test fun recoversTheCommittedWriteWithoutAnotherDispatch() = runBlocking(Dispatchers.IO) {
+    @Test fun recoversTheCommittedWriteWithoutAnotherDispatch() = verifyRecovery(replaced=false)
+
+    @Test fun doesNotRepeatTheWriteIfTheFileWasReplaced() = verifyRecovery(replaced=true)
+
+    private fun verifyRecovery(replaced:Boolean) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("interruptedProjectWriteApproved")=="true")
@@ -43,6 +47,7 @@ class InterruptedProjectWriteCanary {
         val access=chat.accessScope(room.id)
         val path="result.txt"
         val secret="RECOVER-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
+        val currentContent=if(replaced)"Existing content added after the observed dispatch: "+secret else secret
         fun status(value:String)=test.sendStatus(2,Bundle().apply {putString("writeRecoveryStage",value)})
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
@@ -72,14 +77,35 @@ class InterruptedProjectWriteCanary {
             val active=Json.parseToJsonElement(request.toJson()).jsonObject
             chat.updateRunContext(parent.id,JsonObject(active+("sharedEngineState" to checkpoint)).toString())
             chat.recordDispatchedGoalFile(parent.id,InterruptedGoalFileCheck.marker(call,intended,0),binding)
-            workspace.write(path,secret)
+            workspace.write(path,currentContent)
             chat.updateRun(parent.id,"interrupted",errorCode="process_restarted")
             status("file_written_and_receipt_not_recorded")
 
             coordinator.recoverVisibleGoal(parent.id,room.id)
+            if(replaced) {
+                withTimeout(30_000) {
+                    while(chat.run(parent.id)?.errorCode!=GoalAutopilotPauseReason.FILE_READBACK_MISMATCH.code)delay(250)
+                }
+                val recorded=checkNotNull(chat.run(parent.id))
+                check(recorded.status=="interrupted" && goalRunEffectsUnresolved(recorded,access.scopeKey))
+                val recovered=QueuedChatRequest.fromJson(recorded.contextJson)
+                check(recovered.previousSteps.isEmpty() && recovered.readbackObligations==null)
+                val live=checkNotNull(coordinator.goals.loadGuarded(access))
+                check(live.status==GoalStatus.PAUSED && live.linkedRunIds==listOf(parent.id))
+                check(chat.runsForThread(room.id).single()==recorded)
+                check(app.repository.forThread(room.id).toolRunEvidence(InterruptedGoalFileCheck.auditId(parent.id,call.id))==null)
+                check(coordinator.pendingActions.value.none {it.threadId==room.id})
+                check(workspace.read(path)==currentContent)
+                status("replacement_preserved_no_replay_or_false_completion")
+                workspace.write(path,secret,com.user.localagent.workspace.ProjectWorkspace.sha256(currentContent))
+                coordinator.recoverVisibleGoal(parent.id,room.id)
+                status("owner_restored_expected_file_for_recheck")
+            }
             withTimeout(100_000) {
                 while(true) {
                     val row=checkNotNull(chat.run(parent.id))
+                    if(replaced && row.errorCode==GoalAutopilotPauseReason.FILE_READBACK_MISMATCH.code)
+                        coordinator.recoverVisibleGoal(parent.id,room.id)
                     val saved=QueuedChatRequest.fromJson(row.contextJson)
                     val step=saved.previousSteps.singleOrNull()
                     if(step?.evidence?.state==VerificationState.VERIFIED) {

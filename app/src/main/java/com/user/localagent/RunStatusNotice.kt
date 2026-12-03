@@ -138,7 +138,9 @@ internal object RunStatusLabels {
 
     fun card(status:String,errorCode:String?,context:JsonObject,canOpenLogin:Boolean=false,
         hasGoalSuccessor:Boolean=false,canContinueAnswer:Boolean=false):RunStatusCard {
+        val fileMismatch=GoalAutopilotPauseReason.FILE_READBACK_MISMATCH
         val phase=when {
+            errorCode==fileMismatch.code->"interrupted"
             status in setOf("paused","completed")&&hasGoalSuccessor->"handed_off"
             status=="paused"&&canOpenLogin&&errorCode in BrowserAuthContinuation.reopenablePauses->"waiting_login"
             status in setOf("paused","interrupted","failed","cancelled")&&canContinueAnswer&&
@@ -146,7 +148,8 @@ internal object RunStatusLabels {
             else->phaseId(status,errorCode,context)
         }
         // Older cloud runs saved a reply button even when their checkpoint could not accept an answer.
-        val notice=read(context)?.takeUnless { it.action=="reply" && phase!="waiting_reply" } ?:legacyReasons[errorCode]
+        val notice=if(errorCode==fileMismatch.code)RunNotice(fileMismatch.label,instruction="어떤 파일 내용을 남길지 확인")
+        else read(context)?.takeUnless { it.action=="reply" && phase!="waiting_reply" } ?:legacyReasons[errorCode]
             ?:GoalAutopilotPauseReason.entries.find {it.code==errorCode}?.let {RunNotice(it.label)}
         val action=when {
             phase=="handed_off"||phase=="waiting_text_resume"->null

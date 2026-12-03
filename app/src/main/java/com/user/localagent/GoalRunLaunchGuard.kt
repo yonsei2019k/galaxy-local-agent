@@ -109,6 +109,7 @@ data class GoalSegmentBinding(
 internal enum class GoalAutopilotPauseReason(val code:String) {
     LEGACY_CONTEXT("goal_autopilot_legacy_context"), STOPPED("goal_autopilot_stopped"),
     UNKNOWN_EFFECT("goal_autopilot_unknown_effect"), FAILED_STEP("goal_autopilot_failed_step"),
+    FILE_READBACK_MISMATCH("goal_autopilot_file_readback_mismatch"),
     OWNER_HANDOFF("goal_autopilot_owner_handoff"), APPROVAL_EXPIRED("goal_autopilot_approval_expired"), REQUIRED_READBACK("goal_autopilot_required_readback"),
     SEGMENT_BUDGET("goal_autopilot_segment_budget"), TOOL_BUDGET("goal_autopilot_tool_budget"),
     TIME_BUDGET("goal_autopilot_time_budget"), NO_PROGRESS("goal_autopilot_no_progress"),
@@ -123,6 +124,7 @@ internal enum class GoalAutopilotPauseReason(val code:String) {
         TIME_BUDGET->"정한 시간을 다 씀"
         NO_PROGRESS->"세 번 해도 다음 차례를 못 찾음"
         UNKNOWN_EFFECT->"마지막 일이 됐는지 아직 모름"
+        FILE_READBACK_MISMATCH->"파일 내용이 저장하려던 내용과 다름"
         FAILED_STEP->"바꾼 뒤 결과를 못 봄"
         OWNER_HANDOFF->"직접 확인이 필요함"
         APPROVAL_EXPIRED->"승인 대기 시간 지남 · 새 승인 필요"
@@ -139,6 +141,7 @@ internal enum class GoalAutopilotPauseReason(val code:String) {
         TIME_BUDGET->"이번 구간의 활동 시간 한도에 도달했어요. 확인한 결과는 남겨뒀어요."
         NO_PROGRESS->"세 차례 이어서 시도했지만 다음 단계로 넘어갈 단서를 찾지 못했어요. 어디까지 진행했는지 작업 내역에서 볼 수 있어요."
         UNKNOWN_EFFECT->"마지막 요청이 처리됐는지 확인이 필요해요. 같은 요청이 두 번 처리될 수 있어 잠시 멈췄어요."
+        FILE_READBACK_MISMATCH->"파일을 다시 확인했는데 저장하려던 내용과 달라요. 현재 파일은 그대로 뒀어요. 어떤 내용을 남길지 알려 주세요."
         FAILED_STEP->"변경을 시도한 뒤 결과를 확인하지 못했어요. 앞에서 확인한 내용은 작업 내역에 남아 있어요."
         OWNER_HANDOFF->"추가 지시나 외부 앱의 실제 결과 확인이 필요해 일시 정지했습니다."
         APPROVAL_EXPIRED->"승인 시간 만료 · 해당 동작 실행 전 · 새 승인 필요"

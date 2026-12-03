@@ -8,6 +8,16 @@ import org.junit.Test
 class RunStatusNoticeTest {
     private val technical=Regex("_|\\b(read_screen|screen_action|UNKNOWN_EFFECT|null|true|false)\\b|[a-z]+[A-Z]")
 
+    @Test fun interruptedFileConflictShowsTheCurrentReasonInsteadOfAnOldAction(){
+        val stale=RunStatusLabels.write(buildJsonObject {},RunNotice("이전 로그인 확인","open_login"))
+        val card=RunStatusLabels.card("interrupted",GoalAutopilotPauseReason.FILE_READBACK_MISMATCH.code,
+            stale,canOpenLogin=true,canContinueAnswer=true)
+        assertEquals("interrupted",card.phase)
+        assertEquals("파일 내용이 저장하려던 내용과 다름",card.reason)
+        assertEquals("어떤 파일 내용을 남길지 확인",card.instruction)
+        assertNull(card.action)
+    }
+
     @Test fun everyRegisteredToolHasAPlainReportLabel(){
         val missing=ToolRegistry.definitions.keys.filter {ToolReportLabels.label(it)==ToolReportLabels.UNKNOWN}
         assertTrue("도구 이름표 없음: $missing",missing.isEmpty())

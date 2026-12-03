@@ -48,6 +48,7 @@ internal object InterruptedGoalFileCheck {
     const val KEY="hostDispatchedGoalFileV1"
     const val MATCHED="hostInterruptedGoalFileMatches"
     const val RECEIPT="hostRecoveredGoalFile"
+    val pendingReasons=setOf(GoalAutopilotPauseReason.UNKNOWN_EFFECT.code,GoalAutopilotPauseReason.FILE_READBACK_MISMATCH.code)
     private val hashPattern=Regex("[a-f0-9]{64}")
 
     fun marker(call:ToolCall,file:GoalFileReadback,stepCount:Int?=null)=buildJsonObject {
