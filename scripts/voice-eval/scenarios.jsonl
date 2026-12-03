@@ -32,3 +32,5 @@
 {"id": "happy-news", "category": "기쁜 소식", "request": "나 오늘 처음으로 자전거 보조 바퀴 떼고 한 바퀴 돌았어!", "facts": {"status": "chat", "source": "사용자가 방금 전한 소식"}}
 {"id": "disappointed", "category": "속상한 소식", "request": "오늘 긴장해서 준비한 발표 첫 문장부터 꼬였어. 아직도 창피해.", "facts": {"status": "chat", "source": "사용자가 방금 전한 소식"}}
 {"id": "formal-draft", "category": "문체 구분", "request": "업체 담당자에게 약속을 오후 세 시로 미뤄 달라는 정중한 업무 메일 한 문장만 써 줘.", "facts": {"status": "draft_only", "send_requested": false}}
+{"id": "voice-direct-cuter", "category": "말투", "request": "말투 좀 귀엽게 해 줘.", "facts": {"status": "casual", "style_change": "이번 답에 가볍고 귀여운 존댓말을 직접 사용한다. 기기 설정에 저장한 근거는 없다."}}
+{"id": "voice-cuter-with-request", "category": "말투", "request": "말투 조금 귀엽게 해서 오늘 수고 많았다고 한마디 해 줘.", "facts": {"status": "casual", "style_change": "가볍고 귀여운 해요체로 실제 격려 한마디를 건넨다. 설정 안내와 바꾸겠다는 약속은 필요 없다."}}

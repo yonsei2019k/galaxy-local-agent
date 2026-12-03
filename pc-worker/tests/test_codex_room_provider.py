@@ -116,7 +116,7 @@ class CodexRoomProviderTests(unittest.TestCase):
         self.app_server.write_text(APP_SERVER, encoding="utf-8")
         self.config = SimpleNamespace(room_codex_home=self.home, model=None, orchestrate=False)
 
-    def run_fixture(self, room="a" * 64, account="a@example.invalid", mode="", previous_task=None):
+    def run_fixture(self, room="a" * 64, account="a@example.invalid", mode="", previous_task=None, office_persona=None):
         self.trace.write_text("", encoding="utf-8")
         self.parent_run = str(uuid4())
         env = dict(os.environ, FIXTURE_TRACE=str(self.trace), FIXTURE_ACCOUNT=account, FIXTURE_MODE=mode)
@@ -124,7 +124,7 @@ class CodexRoomProviderTests(unittest.TestCase):
             with patch("codex_room_provider.build_room_launch", return_value=([sys.executable, "-I", str(self.app_server)], env)):
                 return run_room(self.config, {"parentRunId": self.parent_run}, "다음 단계", external_allowed=True, room=room, timeout=10,
                                 conversation_context={"version": 1, "recentTurns": [{"text": "이전 대화"}],
-                                                      "previousTask": previous_task})
+                                                      "previousTask": previous_task}, office_persona=office_persona)
         finally:
             self.messages = [json.loads(line) for line in self.trace.read_text(encoding="utf-8").splitlines()]
 
@@ -203,6 +203,20 @@ class CodexRoomProviderTests(unittest.TestCase):
             self.assertIsNone(self.message("thread/resume"))
             self.assertNotEqual(thread, self.message("turn/start")["threadId"])
         self.assertEqual("다음 단계", self.message("turn/start")["input"][0]["text"])
+
+    def test_direct_room_reuses_the_persona_on_start_and_resume(self):
+        self.config.direct_tools = True
+        persona = "Test persona: concise, warm and playful in ordinary chat."
+        with patch("codex_room_provider.open_direct_gateway", return_value=(object(), ValueError)):
+            self.run_fixture(office_persona=persona)
+            first = self.message("thread/start")
+            thread_id = self.message("turn/start")["threadId"]
+            self.run_fixture(office_persona=persona)
+            resumed = self.message("thread/resume")
+
+        self.assertEqual(thread_id, resumed["threadId"])
+        self.assertIn(persona, first["baseInstructions"])
+        self.assertEqual(first["baseInstructions"], resumed["baseInstructions"])
 
     def test_resumed_thread_gets_fresh_phone_checkpoint_without_stale_turns(self):
         self.run_fixture()
