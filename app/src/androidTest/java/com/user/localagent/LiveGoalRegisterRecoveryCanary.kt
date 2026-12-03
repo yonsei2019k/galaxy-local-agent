@@ -26,7 +26,14 @@ import java.util.concurrent.TimeUnit
 /** Seeds an explicitly synthetic pre-send outage. The timer, successor, PC plan and file read must all be real. */
 @RunWith(AndroidJUnit4::class)
 class LiveGoalRegisterRecoveryCanary {
-    @Test fun scopedOfflineParentResumesThroughRealPcAndReadsTheFixtureOnce() = runBlocking(Dispatchers.IO) {
+    @Test fun scopedOfflineParentResumesThroughRealPcAndReadsTheFixtureOnce() = verifyRecovery(firstFileMissing=false)
+
+    @Test fun scopedOfflineParentRecoversFromMissingPrimaryAndReadsBackupOnce() = verifyRecovery(firstFileMissing=true)
+
+    @Test fun scopedOfflineParentFindsTheBackupAfterThePrimaryReadFails() =
+        verifyRecovery(firstFileMissing=true,discoverBackup=true)
+
+    private fun verifyRecovery(firstFileMissing:Boolean,discoverBackup:Boolean=false) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("liveGoalRecoveryApproved")=="true")
@@ -43,9 +50,10 @@ class LiveGoalRegisterRecoveryCanary {
         check(authority.enabled && authority.allowsPersonalData && PcComputeSettings.get(context).snapshot()!=null)
         val pcRevision=PcComputeSettings.get(context).captureTextAuthority().revision
         val tag="qa-goal-reconnect-"+UUID.randomUUID()
-        val file="fixture.txt"
+        val file=if(discoverBackup)"backups/latest-confirmation.txt" else "fixture.txt"
+        val missing="primary.txt"
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
-        val allowed=setOf("read_project_file")
+        val allowed=if(discoverBackup)setOf("read_project_file","list_project_files") else setOf("read_project_file")
         val settings=ProjectSettings(modelId=model,useOwnerMemory=false,learnOwnerFacts=false,disabledTools=ToolRegistry.definitions.keys-allowed)
         val project=chat.createProject(tag,settings)
         val room=chat.createThread(project.id,tag)
@@ -55,9 +63,14 @@ class LiveGoalRegisterRecoveryCanary {
         var waitId:String?=null
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
+            if(discoverBackup)workspace.write("backups/archive.txt","Superseded confirmation")
             workspace.write(file,secret)
             val proof=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
-            val text="현재 프로젝트에서 fixture.txt 파일을 정확히 한 번 읽고 실제 확인 코드를 답하세요. 파일은 변경하지 마세요."
+            val text=if(discoverBackup)
+                "현재 프로젝트에서 먼저 primary.txt를 열어 확인 코드를 알려주세요. 파일이 없어 열리지 않으면 backups 폴더에 어떤 파일이 있는지 확인하고 최신 확인 코드를 찾아 주세요. 파일은 변경하지 마세요."
+            else if(firstFileMissing)
+                "현재 프로젝트에서 먼저 primary.txt를 직접 열어 확인 코드를 알려주세요. 파일이 없어 열리지 않으면 백업 fixture.txt에서 코드를 확인해 주세요. 파일은 변경하지 마세요."
+            else "현재 프로젝트에서 fixture.txt 파일을 정확히 한 번 읽고 실제 확인 코드를 답하세요. 파일은 변경하지 마세요."
             val user=chat.addMessage(room.id,room.activeBranchId,"user",text)
             val parent=chat.createRun(room.id,room.activeBranchId,user.id,model)
             val goal=coordinator.goals.saveGuarded(access,GoalDefinition(threadId=room.id,projectId=project.id,outcome=text,
@@ -105,6 +118,8 @@ class LiveGoalRegisterRecoveryCanary {
                         check(liveGoal.id==goal.id && chain.firstOrNull()==parent.id && chain.toSet()==rows.keys)
                         var readSource:String?=null
                         var completedRun:String?=null
+                        var missingRead=false
+                        var listedBackups=false
                         for((index,id) in chain.drop(1).withIndex()) {
                             val row=rows.getValue(id)
                             val child=requireGoalRunBinding(liveGoal,row)
@@ -119,8 +134,24 @@ class LiveGoalRegisterRecoveryCanary {
                             val fresh=child.previousSteps.drop(child.goalReadbackSeedCount)
                             for(step in fresh) {
                                 check(step.tool in allowed)
-                                if(step.tool!="read_project_file")continue
+                                if(step.tool=="list_project_files") {
+                                    check(discoverBackup && missingRead && readSource==null && !listedBackups)
+                                    check(step.arguments["path"]==JsonPrimitive("backups"))
+                                    check(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied)
+                                    listedBackups=true
+                                    continue
+                                }
+                                if(firstFileMissing && step.arguments["path"]==JsonPrimitive(missing)) {
+                                    check(!missingRead && readSource==null) { "Missing primary was retried or checked after the backup" }
+                                    check(step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied) {
+                                        "Primary read was not recorded as a failed read with no change"
+                                    }
+                                    missingRead=true
+                                    continue
+                                }
                                 check(step.arguments["path"]==JsonPrimitive(file))
+                                check(!firstFileMissing || missingRead) { "Backup was read before the primary attempt" }
+                                check(!discoverBackup || listedBackups) { "Backup was read before its folder was inspected" }
                                 if(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied) {
                                     check(readSource==null) { "Fixture was read more than once" }
                                     readSource=id
@@ -154,6 +185,8 @@ class LiveGoalRegisterRecoveryCanary {
                                 check(state==WorkInfo.State.SUCCEEDED)
                                 check(!app.goalWaits.arm(wait))
                                 check(jobs().single().id==originalJob)
+                                if(firstFileMissing){check(missingRead);status("missing_primary_backup_verified")}
+                                if(discoverBackup){check(listedBackups);status("different_tool_found_backup")}
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
                             }
@@ -207,7 +240,12 @@ class LiveGoalRegisterRecoveryCanary {
                 }
                 waitId?.let { WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+it).result.get(10,TimeUnit.SECONDS) }
                 coordinator.goalMutation.withLock {
-                    check(!workspace.state.value.external && workspace.list().all {it.path==file})
+                    check(!workspace.state.value.external)
+                    if(discoverBackup) {
+                        check(workspace.list().all {it.path=="backups"&&it.directory})
+                        if(workspace.list().isNotEmpty())
+                            check(workspace.list("backups").all {it.path in setOf(file,"backups/archive.txt")&&!it.directory})
+                    } else check(workspace.list().all {it.path==file&&!it.directory})
                     workspace.discard()
                     chat.deleteProject(project.id,true)
                     check(chat.project(project.id)==null)
