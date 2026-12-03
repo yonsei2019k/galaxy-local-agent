@@ -1,5 +1,8 @@
 package com.user.localagent.web
 
+import com.user.localagent.core.ToolCall
+import com.user.localagent.core.VerificationState
+import com.user.localagent.tools.publicSearchToolResult
 import kotlinx.serialization.json.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -70,6 +73,22 @@ class WebResearchResultTest {
         assertTrue(summary.contains("example.com: 페이지 확인 시간 초과"))
         assertTrue(Json.parseToJsonElement(research.toToolJson()).jsonObject.getValue("partial").jsonPrimitive.boolean)
         assertFalse(summary.contains("판매처"))
+    }
+
+    @Test fun sellerMismatchPreservesComparisonWithoutVerifyingSellerOrShipping() {
+        val comparison=document.copy(section="comparison",price="1000",currency="KRW",merchant="다른 판매처")
+        val research=result(shopping=true,items=listOf(comparison),store="coupang",partial=true)
+        val call=ToolCall("shop","search_shopping",buildJsonObject {})
+        val tool=publicSearchToolResult(call,Json.parseToJsonElement(research.toToolJson()).jsonObject)
+        assertFalse(tool.success)
+        assertTrue(tool.effectNotApplied)
+        assertEquals(VerificationState.FAILED,tool.verification)
+        val data=Json.parseToJsonElement(tool.content).jsonObject
+        assertEquals("REQUESTED_SELLER_UNVERIFIED",data.getValue("reason").jsonPrimitive.content)
+        val row=data.getValue("items").jsonArray.single().jsonObject
+        assertEquals("다른 판매처",row.getValue("merchant").jsonPrimitive.content)
+        assertEquals("1000",row.getValue("price").jsonPrimitive.content)
+        assertEquals(JsonNull,row.getValue("shipping"))
     }
 
     @Test fun shoppingWithoutPriceKeepsSellerCheckAndPurchaseBoundary() {

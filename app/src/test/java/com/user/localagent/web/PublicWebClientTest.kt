@@ -232,6 +232,26 @@ class PublicWebClientTest {
         assertEquals(2,report.requestCount)
     }
 
+    @Test fun wrongStoreHitDoesNotUseUpFallbackOrHideMatchingDirectLink()=runBlocking {
+        val records=buildJsonArray {add(product("21","샤오미 공기청정기 AC-M18-SC","120000","공기청정기","쿠팡"))}
+        val web=client {url,_->response(url,when {
+            url.contains("danawa")->react(records)
+            url.contains("duckduckgo")->"""
+                <a class="result__a" href="https://item.gmarket.co.kr/products/123">샤오미 공기청정기 AC-M18-SC</a>
+            """
+            else->"""
+                <a href="https://www.coupang.com/vp/products/456"><h3>샤오미 공기청정기 AC-M18-SC</h3></a>
+            """
+        })}
+        val limited=web.searchShopping("샤오미 공기청정기 AC-M18-SC","coupang",limit=1,maxRequests=2)
+        assertEquals(2,limited.requestCount)
+        assertEquals("https://prod.danawa.com/info/?pcode=21",limited.items.single().url)
+        val report=web.searchShopping("샤오미 공기청정기 AC-M18-SC","coupang",limit=1)
+        assertEquals(3,report.requestCount)
+        assertEquals("https://www.coupang.com/vp/products/456",report.items.single().url)
+        assertNull(report.items.single().offer)
+    }
+
     @Test fun additionalPlannerStoresUseTheirActualHostAndStayWithinSearchBudget()=runBlocking {
         for((store,host)in listOf("11st" to "www.11st.co.kr","gmarket" to "item.gmarket.co.kr","amazon" to "www.amazon.co.jp")){
             val web=client {url,_->response(url,if(url.contains("danawa"))react(buildJsonArray {})else

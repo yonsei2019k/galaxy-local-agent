@@ -120,7 +120,8 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
     suspend fun search(query:String,limit:Int=5,maxRequests:Int=3):WebSearchReport =
         searchInternal(query,limit,maxRequests,strictProductIdentity=false)
 
-    private suspend fun searchInternal(query:String,limit:Int,maxRequests:Int,strictProductIdentity:Boolean):WebSearchReport {
+    private suspend fun searchInternal(query:String,limit:Int,maxRequests:Int,strictProductIdentity:Boolean,
+        requiredStore:String?=null):WebSearchReport {
         val clean=validateQuery(query)
         require(limit in 1..10){"검색 결과 개수는 1~10개입니다."}
         require(maxRequests in 1..3)
@@ -139,7 +140,9 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
                 val body=decode(response)
                 check(!isChallenge(body)){"접근 확인 또는 CAPTCHA가 필요합니다."}
                 val items=(when(source){"Bing RSS"->parseRss(body,stamp);"Yahoo Search"->parseYahoo(body,stamp);else->parseDuck(body,stamp)}).filter {
-                    siteScopeMatches(clean,it.url)&&(!strictProductIdentity||(relevant(clean,it.title+" "+it.snippet,it.url)&&!isAccessory(clean,it.title)))
+                    siteScopeMatches(clean,it.url)&&
+                        (requiredStore==null||storeHostMatches(requiredStore,URI(it.url).host))&&
+                        (!strictProductIdentity||(relevant(clean,it.title+" "+it.snippet,it.url)&&!isAccessory(clean,it.title)))
                 }
                 if(items.isNotEmpty())return WebSearchReport(clean,items.distinctBy {it.url}.take(limit),stamp,errors.toList(),errors.isNotEmpty(),requests)
                 errors+="$source: 공개 검색 결과가 없거나 응답 형식이 변경됐습니다."
@@ -200,12 +203,13 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
         catch(error:Exception){WebSearchReport(clean,emptyList(),stamp,listOf("Danawa: ${publicFailure(error)}"),true,1)}
         val storeTerm=when(wanted){"coupang","쿠팡"->"쿠팡";"naver","네이버"->"네이버";"11st","11번가"->"11번가";"gmarket","g마켓","지마켓"->"G마켓";"amazon","아마존"->"Amazon";else->""}
         if(maxRequests>1&&(storeTerm.isNotEmpty()||comparison.items.isEmpty())){
-            val discovered=searchInternal("$searchTerms $storeTerm".trim(),limit,maxRequests-1,strictProductIdentity=true)
-            val links=discovered.items.filter {item->
-                val host=URI(item.url).host.lowercase(Locale.ROOT)
-                if(storeTerm.isEmpty())true else storeHostMatches(wanted,host)
-            }.map {it.copy(merchant=storeTerm.ifBlank {null})}
-            return comparison.copy(items=(comparison.items+links).distinctBy {it.url}.take(limit),errors=(comparison.errors+discovered.errors).distinct(),partial=true,requestCount=comparison.requestCount+discovered.requestCount)
+            val discovered=searchInternal("$searchTerms $storeTerm".trim(),limit,maxRequests-1,
+                strictProductIdentity=true,requiredStore=wanted?.takeIf {storeTerm.isNotEmpty()})
+            val links=discovered.items.map {it.copy(merchant=storeTerm.ifBlank {null})}
+            val directAlreadyPresent=comparison.items.any {storeHostMatches(wanted,URI(it.url).host)}
+            val retained=if(storeTerm.isNotEmpty()&&!directAlreadyPresent)
+                links.take(1)+comparison.items+links.drop(1) else comparison.items+links
+            return comparison.copy(items=retained.distinctBy {it.url}.take(limit),errors=(comparison.errors+discovered.errors).distinct(),partial=true,requestCount=comparison.requestCount+discovered.requestCount)
         }
         return comparison
     }

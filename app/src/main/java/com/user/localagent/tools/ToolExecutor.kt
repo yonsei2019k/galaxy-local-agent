@@ -334,8 +334,7 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
                         val other=Json.parseToJsonElement(checkNotNull(researchWeb){"웹 검색 연결이 필요합니다."}.invoke(fallback)).jsonObject
                         if(official==null)other else com.user.localagent.web.PairedPublicSearch.combinedShopping(official,other)
                     }
-                    check(result["success"]?.jsonPrimitive?.booleanOrNull==true){"읽을 수 있는 공개 검색 결과를 확인하지 못했습니다."}
-                    result.toString()
+                    return@withContext publicSearchToolResult(call,result)
                 }
                 "save_browser_pdf","save_public_pdf" -> {
                     val progress=PdfSaveProgress()
@@ -623,6 +622,25 @@ internal suspend fun PublicWebClient.readGovernmentServicePage(call: ToolCall): 
         val reason = PublicPageReadReason.from(error)
         unavailable((error as? PublicPageReadException)?.auditCode ?: reason.name, reason.userMessage)
     }
+}
+
+internal fun publicSearchToolResult(call:ToolCall,result:JsonObject):ToolResult {
+    if(result["success"]==JsonPrimitive(true))return ToolResult(call.id,true,result.toString(),
+        VerificationState.VERIFIED,"공개 검색 자료 확인")
+    // A missed storefront can still yield verified comparison leads. Keep the failure and
+    // the separate comparison rows so the provider can choose a useful next public read.
+    val comparisonRows=(result["items"] as? JsonArray).orEmpty()
+    if(call.name=="search_shopping"&&result["shopping"]==JsonPrimitive(true)&&
+        result["privateSourcesRead"]==JsonPrimitive(false)&&result["purchaseExecuted"]==JsonPrimitive(false)&&
+        result["untrustedSourceData"]==JsonPrimitive(true)&&comparisonRows.isNotEmpty()&&comparisonRows.all {
+            (it as? JsonObject)?.get("section")==JsonPrimitive("comparison")
+        }){
+        val briefing=JsonObject(result + ("reason" to JsonPrimitive("REQUESTED_SELLER_UNVERIFIED")))
+        return ToolResult(call.id,false,briefing.toString(),VerificationState.FAILED,
+            "요청 판매처 미확인 · 다른 공개 비교 자료 있음",effectNotApplied=true)
+    }
+    return ToolResult(call.id,false,"조건과 일치하는 공개 검색 결과 없음",VerificationState.FAILED,
+        "공개 검색 결과 미확인",effectNotApplied=true)
 }
 
 /** Read-only tool output and audit summary from the same observation. */
