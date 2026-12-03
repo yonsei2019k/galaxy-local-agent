@@ -2,6 +2,7 @@ package com.user.localagent.externalagent
 
 import com.user.localagent.JipsooniVoice
 import com.user.localagent.core.ConversationPrivacy
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -39,6 +40,8 @@ class PcExternalAgentProviderTest {
         var supportsRoom:Boolean?=null
         var expectedRoom:String?=null
         var busyLaunches=0
+        var launchFault:IOException?=null
+        var providerMissing=false
         var beforeSupportReply:suspend ()->Unit={}
         var personaTimeout=false
         var retryAuthority:(Boolean)->Boolean={true}
@@ -115,9 +118,11 @@ class PcExternalAgentProviderTest {
                     expectedPersona?.let{put("officePersona",it)};put("ownerRequest",request);expectedContext?.let{put("conversationContext",it)}
                     if (expectedProvider != "codex") put("provider", expectedProvider)
                     expectedRoom?.let{put("roomSessionKey",it)}
-                });if(busyLaunches>0){busyLaunches--;throw PcAgentProviderBusy()};provider()}
+                });if(busyLaunches>0){busyLaunches--;throw PcAgentProviderBusy()};launchFault?.let{throw it};provider()}
                 path.endsWith("/provider-cancel")->{check(method=="POST"&&body==buildJsonObject{});provider()}
-                path.endsWith("/provider")->{check(method=="GET"&&body==null);provider()}
+                path.endsWith("/provider")->{check(method=="GET"&&body==null)
+                    if(providerMissing)throw PcAgentBridgeRejected("PROVIDER_NOT_STARTED")
+                    provider()}
                 path.endsWith("/evidence")->{check(method=="GET"&&body==null);evidence()}
                 else->snapshot()
             }
@@ -199,6 +204,25 @@ class PcExternalAgentProviderTest {
         assertTrue(checks>=2)
         assertEquals(listOf("PROVIDER_BUSY" to 2),retries)
     }
+    @Test fun lostLaunchReplyReadsTheExistingProviderOnceWithoutRelaunching()=runBlocking {
+        for(mode in listOf("started","missing","revoked")) {
+            val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
+            client.register(c)
+            val fault=PcAgentBridgeTimeout("SYNTHETIC_LAUNCH_TIMEOUT",java.net.SocketTimeoutException())
+            wire.launchFault=fault
+            wire.providerMissing=mode=="missing"
+            wire.retryAuthority={assertFalse(it);mode!="revoked"}
+            val response=runCatching {client.launchProvider(request)}
+            when(mode){
+                "started"->assertEquals("FINISHED",response.getOrThrow().getValue("state").jsonPrimitive.content)
+                "missing"->assertSame(fault,response.exceptionOrNull())
+                else->assertEquals("BRIDGE_AUTHORITY_CHANGED",response.exceptionOrNull()?.message)
+            }
+            assertEquals("BRIDGE_PROVIDER_ALREADY_DISPATCHED",runCatching {client.launchProvider(request)}.exceptionOrNull()?.message)
+            assertEquals(1,wire.calls.count {it.first.endsWith("/launch")})
+            assertEquals(if(mode=="revoked")0 else 1,wire.calls.count {it.first.endsWith("/provider")})
+        }
+    }
     @Test fun launchRequiresExactCapturedOwnerTextAndAReportCannotBecomePhoneExecutionEvidence()=runBlocking {
         val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
         client.register(c);client.poll();val count=wire.calls.size
@@ -232,24 +256,20 @@ class PcExternalAgentProviderTest {
 
     @Test fun officePersonaIsSentOnlyWhenThePcAdvertisesSupport()=runBlocking {
         assertTrue(PcAgentBridgeTransport.acceptsPath("/v1/agent/sessions/$session/persona-capabilities"))
+        val persona="[사무실 인격] 합성 인격 문구"
+        for(support in listOf(null,false,true)) {
+            val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
+            client.register(c)
+            wire.personaSupport=support
+            wire.expectedPersona=persona.takeIf {support==true}
+            client.launchProvider(request,officePersona=persona)
+            assertEquals(wire.expectedPersona,wire.calls.last().second!!["officePersona"]?.jsonPrimitive?.content)
+            assertEquals(request,wire.calls.last().second!!.getValue("ownerRequest").jsonPrimitive.content)
+        }
         val c=capture();val wire=Wire(c);val client=PcExternalAgentClient(c,wire)
         client.register(c)
-        val persona="[사무실 인격] 합성 인격 문구"
-        // Older worker: no route, so the launch omits the persona instead of failing.
-        client.launchProvider(request,officePersona=persona)
-        assertFalse(wire.calls.last().second!!.containsKey("officePersona"))
-        // Advertised but unsupported version: still omitted.
-        wire.personaSupport=false
-        client.launchProvider(request,officePersona=persona)
-        assertFalse(wire.calls.last().second!!.containsKey("officePersona"))
-        // Supported: sent exactly once in the launch body, owner request unchanged.
-        wire.personaSupport=true;wire.expectedPersona=persona
-        client.launchProvider(request,officePersona=persona)
-        assertEquals(persona,wire.calls.last().second!!.getValue("officePersona").jsonPrimitive.content)
-        assertEquals(request,wire.calls.last().second!!.getValue("ownerRequest").jsonPrimitive.content)
         // No persona for an ordinary room: no capability round-trip at all.
         val before=wire.calls.count{it.first.endsWith("/persona-capabilities")}
-        wire.expectedPersona=null
         client.launchProvider(request)
         assertEquals(before,wire.calls.count{it.first.endsWith("/persona-capabilities")})
         // Malformed persona text is rejected on the phone before any upload.
@@ -257,13 +277,15 @@ class PcExternalAgentProviderTest {
         assertTrue(runCatching{client.launchProvider(request,officePersona="bad\u0000text")}.isFailure)
         assertEquals(launches,wire.calls.count{it.first.endsWith("/launch")})
         // A longer optional persona still carries a normal, unchanged request.
+        val longWire=Wire(c);val longClient=PcExternalAgentClient(c,longWire)
+        longClient.register(c)
         var starts=0
-        val result=client.launchProvider(request,officePersona="x".repeat(6001),onLaunchRequest={starts++})
+        val result=longClient.launchProvider(request,officePersona="x".repeat(6001),onLaunchRequest={starts++})
         assertNotNull(result["state"])
         assertEquals(1,starts)
-        assertEquals(launches+1,wire.calls.count{it.first.endsWith("/launch")})
-        assertFalse(wire.calls.last().second!!.containsKey("officePersona"))
-        assertEquals(request,wire.calls.last().second!!.getValue("ownerRequest").jsonPrimitive.content)
+        assertEquals(1,longWire.calls.count{it.first.endsWith("/launch")})
+        assertFalse(longWire.calls.last().second!!.containsKey("officePersona"))
+        assertEquals(request,longWire.calls.last().second!!.getValue("ownerRequest").jsonPrimitive.content)
     }
 
     @Test fun optionalPersonaDoesNotTurnRevocationOrCancellationIntoProviderLaunch()=runBlocking {

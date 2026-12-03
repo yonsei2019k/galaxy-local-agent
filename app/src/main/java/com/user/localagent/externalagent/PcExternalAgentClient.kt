@@ -3,6 +3,7 @@ package com.user.localagent.externalagent
 import com.user.localagent.core.ToolResult
 import java.io.IOException
 import java.net.SocketException
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -16,6 +17,7 @@ class PcExternalAgentClient(
 ):ExternalAgentClient {
     private var sessionId:String?=null
     private var phoneCapability:String?=null
+    private val launchDispatched=AtomicBoolean(false)
     @Volatile private var networkCancelled=false
     private class ReadRetryDenied(cause:Exception?=null):IllegalStateException("BRIDGE_AUTHORITY_CHANGED",cause)
     private val claims=mutableMapOf<String,Long>()
@@ -76,11 +78,15 @@ class PcExternalAgentClient(
         currentCoroutineContext().ensureActive()
         if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
     }
-    private suspend fun readStateAfterLostReply(error:IOException,operation:String):JsonObject {
+    private suspend fun readStateAfterLostReply(error:IOException,operation:String,suffix:String="",
+        beforeRead:suspend ()->Unit={}):JsonObject {
         if(error !is PcAgentBridgeTimeout&&error !is SocketException)throw error
         prepareRecoveryRead(sessionStatus=false)
+        beforeRead()
+        currentCoroutineContext().ensureActive()
+        if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
         onRetry(operation,2)
-        val polled=transport.exchange(path(),"GET",phoneCapability=checkNotNull(phoneCapability))
+        val polled=transport.exchange(path(suffix),"GET",phoneCapability=checkNotNull(phoneCapability))
         currentCoroutineContext().ensureActive()
         if(networkCancelled)throw CancellationException("BRIDGE_CANCELLED")
         return ExternalAgentContract.parseObject(polled)
@@ -268,13 +274,23 @@ class PcExternalAgentClient(
         }
         repeat(3){attempt->
             beforeLaunch()
+            if(attempt==0)check(launchDispatched.compareAndSet(false,true)){"BRIDGE_PROVIDER_ALREADY_DISPATCHED"}
+            onLaunchRequest()
             try {
-                onLaunchRequest()
                 return provider(call("POST","/launch",request))
             }catch(error:PcAgentProviderBusy){
                 if(attempt==2)throw error
                 onRetry("PROVIDER_BUSY",attempt+2)
                 delay(1_000L*(attempt+1))
+            }catch(error:IOException){
+                // The broker has one immutable provider child per session. A lost reply only permits a status read.
+                val recovered=try {readStateAfterLostReply(error,"PC_BRIDGE_PROVIDER_START_READ","/provider",beforeLaunch)}
+                catch(rejected:PcAgentBridgeRejected){
+                    if(rejected.code=="PROVIDER_NOT_STARTED")throw error
+                    throw rejected
+                }
+                if(recovered["state"]==JsonPrimitive("CANCELLING"))throw error
+                return provider(recovered)
             }
         }
         error("Unreachable launch retry")

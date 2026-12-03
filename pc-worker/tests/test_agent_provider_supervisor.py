@@ -64,8 +64,11 @@ class ProviderSupervisorTests(unittest.TestCase):
 
     def test_launch_deduplicates_after_finish_and_report_has_no_effect_verification(self):
         bridge, manager = self.fixture()
+        with self.assertRaisesRegex(BridgeError, "PROVIDER_NOT_STARTED"):
+            manager.status(OWNER, SID, "phone")
         manager.launch(OWNER, SID, "phone", "synthetic owner request")
         report = self.finished(manager)
+        self.assertEqual(report, manager.status(OWNER, SID, "phone"))
         manager.launch(OWNER, SID, "phone", "synthetic owner request")
         bridge.bootstrap_agent.assert_called_once()
         self.assertEqual({"state", "report", "errorCode"}, set(report))
