@@ -90,6 +90,11 @@ class GoalRecoveryReadbackTest {
         assertEquals(call.arguments,steps.single().arguments)
         assertEquals(VerificationState.VERIFIED,steps.single().evidence.state)
         assertNotNull(steps.single().evidence.outcomeProof)
+        assertEquals(InterruptedGoalFileCheck.auditId(request.runId,call.id),steps.single().evidence.auditId)
+        assertNotEquals(InterruptedGoalFileCheck.auditId("other-run",call.id),steps.single().evidence.auditId)
+        val oldAttempt=com.user.localagent.core.HarnessStep(call,pending.evidence.copy(state=VerificationState.VERIFIED,auditId=null))
+        assertEquals(steps.single().evidence,InterruptedGoalFileCheck.verifiedSteps(
+            request.copy(previousSteps=listOf(oldAttempt)),restored,index,result).single().evidence)
         assertSame(steps,InterruptedGoalFileCheck.verifiedSteps(request.copy(previousSteps=steps),restored,index,result))
         assertNull(InterruptedGoalFileCheck.dispatched(InterruptedGoalFileCheck.marker(call,expected)))
     }

@@ -80,15 +80,17 @@ internal object InterruptedGoalFileCheck {
         call to count
     }.getOrNull()
 
+    fun auditId(runId:String,callId:String):String="file-readback:"+goalDigest(runId+":"+callId)
+
     fun verifiedSteps(request:QueuedChatRequest,call:ToolCall,count:Int,result:ToolResult):List<HarnessStep> {
         check(count in request.goalReadbackSeedCount..request.previousSteps.size)
         val existing=request.previousSteps.drop(count).singleOrNull()
         check(request.previousSteps.size==count||existing?.let {it.tool==call.name&&it.arguments==call.arguments}==true)
-        if(existing?.evidence?.state==VerificationState.VERIFIED)return request.previousSteps
         val evidence=goalToolStepEvidence(call,result).copy(
             progressDigest=observedGoalProgress(call,result),
-            auditId="file-readback:"+goalDigest(request.runId+":"+call.id),
+            auditId=auditId(request.runId,call.id),
             outcomeProof=goalOutcomeProof(call,result))
+        if(existing?.evidence==evidence)return request.previousSteps
         return request.previousSteps.take(count)+HarnessStep(call,evidence)
     }
 }

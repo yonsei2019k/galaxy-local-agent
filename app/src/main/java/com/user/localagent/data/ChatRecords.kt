@@ -3,7 +3,11 @@ package com.user.localagent.data
 import androidx.room.*
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.user.localagent.GoalFileReadback
+import com.user.localagent.InterruptedGoalFileCheck
 import com.user.localagent.QueuedChatRequest
+import com.user.localagent.core.VerificationState
+import com.user.localagent.goalOutcomeProof
 import com.user.localagent.core.ConversationPrivacy
 import com.user.localagent.core.ScheduledReadAdmission
 import com.user.localagent.core.ScheduledReadCancellation
@@ -906,7 +910,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         check(run==expected&&run.status=="interrupted"&&run.errorCode=="goal_autopilot_unknown_effect")
         checkBinding(run)
         val context=Json.parseToJsonElement(run.contextJson).jsonObject
-        check(context[com.user.localagent.InterruptedGoalFileCheck.KEY] is JsonObject)
+        val marker=context[InterruptedGoalFileCheck.KEY] as? JsonObject?:error("파일 저장 기록이 없습니다.")
         if(reconciled!=null){
             require(reconciled.length<=2_000_000)
             val next=run.copy(contextJson=com.user.localagent.ChatExecutionReport.retain(run.contextJson,reconciled),
@@ -914,6 +918,20 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             val request=com.user.localagent.QueuedChatRequest.fromJson(next.contextJson)
             val scope=checkNotNull(request.goalSegment).scopeKey
             check(!com.user.localagent.goalRunEffectsUnresolved(next,scope))
+            val (call,index)=checkNotNull(InterruptedGoalFileCheck.dispatched(marker))
+            val file=checkNotNull(GoalFileReadback.intended(call))
+            val receipt=Json.parseToJsonElement(next.contextJson).jsonObject[InterruptedGoalFileCheck.RECEIPT]
+            check(receipt==InterruptedGoalFileCheck.marker(call,file))
+            val step=request.previousSteps.getOrNull(index)
+            val result=checkNotNull(file.confirmed(call,file.path,file.sha256,file.size))
+            val auditId=InterruptedGoalFileCheck.auditId(run.id,call.id)
+            check(step?.tool==call.name&&step.arguments==call.arguments&&step.evidence.auditId==auditId&&
+                step.evidence.state==VerificationState.VERIFIED&&!step.evidence.effectNotApplied&&
+                step.evidence.outcomeProof==goalOutcomeProof(call,result))
+            val audit=ToolRunRecord(id=auditId,name=call.name,success=true,
+                summary="VERIFIED · 저장한 파일의 내용 일치 확인",runId=run.id,threadId=run.threadId)
+            database.dao().toolRun(audit)
+            check(database.dao().toolRunById(auditId)==audit)
             dao.run(next)
             return@withTransaction next
         }
