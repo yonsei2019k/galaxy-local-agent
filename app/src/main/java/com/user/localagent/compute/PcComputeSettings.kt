@@ -63,10 +63,7 @@ class PcComputeSettings private constructor(private val context:Context) {
         val overlay=json["overlayEndpoint"]?.jsonPrimitive?.contentOrNull?.also{PcComputeContract.endpoint(it)}
         return PcConnection(id,endpoint,token,certificate,port,overlay)
     }
-    fun updateEndpoint(endpoint:String)=synchronized(lock){
-        PcComputeContract.endpoint(endpoint)
-        connection=connection?.copy(endpoint=endpoint);persist()
-    }
+    internal fun captureHealthRoute():Pair<PcConnection,Long>?=synchronized(lock){connection?.let{it to revision}}
     /** An old request may remember a route only while the same pairing is still selected. */
     internal fun updateEndpointIfSamePair(expected:PcConnection,endpoint:String):Boolean=synchronized(lock){
         val current=connection?:return@synchronized false
@@ -74,10 +71,13 @@ class PcComputeSettings private constructor(private val context:Context) {
         PcComputeContract.endpoint(endpoint)
         connection=current.copy(endpoint=endpoint);persist();true
     }
-    /** Learned from the authenticated PC while reachable, so the phone can reach it away from home. */
-    fun updateOverlay(endpoint:String)=synchronized(lock){
-        PcComputeContract.endpoint(endpoint)
-        if(connection?.overlayEndpoint!=endpoint){connection=connection?.copy(overlayEndpoint=endpoint);persist()}
+    /** Accept the route and its advertised fallback together while the probed authority is still current. */
+    internal fun acceptHealthRoute(probed:PcConnection,expectedRevision:Long,body:JsonObject,
+        requireComputeOwner:Boolean):PcConnection?=synchronized(lock){
+        val verified=verifiedPcHealthRoute(connection,revision,probed,expectedRevision,body,requireComputeOwner)
+            ?:return@synchronized null
+        if(verified!=connection){connection=verified;persist()}
+        verified
     }
     fun automaticText(enabled:Boolean)=synchronized(lock){if(mutable.value.automaticText!=enabled)advanceAuthorization();mutable.value=mutable.value.copy(automaticText=enabled);persist()}
     fun preferPcImages(enabled:Boolean)=synchronized(lock){if(mutable.value.preferPcImages!=enabled)advanceAuthorization();mutable.value=mutable.value.copy(preferPcImages=enabled);persist()}

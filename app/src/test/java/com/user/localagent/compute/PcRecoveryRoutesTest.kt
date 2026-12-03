@@ -3,12 +3,32 @@ package com.user.localagent.compute
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 
 class PcRecoveryRoutesTest {
     // Synthetic route labels: no live pairing or network request is used.
     private val original=PcConnection("fixture","old-lan","fixture-token","fixture-pin",overlayEndpoint="overlay")
+
+    @Test fun healthMustMatchTheCurrentPairAndAuthorizationBeforeSavingEitherRoute(){
+        val recovered=original.copy(endpoint="https://100.64.0.1:18434")
+        val health=buildJsonObject {
+            put("service","ZipHapCompute");put("serverId",original.serverId)
+            put("compute_owner_binding",1);put("overlayEndpoint",recovered.endpoint)
+        }
+        assertEquals(recovered.copy(overlayEndpoint=recovered.endpoint),verifiedPcHealthRoute(original,4,recovered,4,health,true))
+        assertNull(verifiedPcHealthRoute(null,5,recovered,4,health,true))
+        assertNull(verifiedPcHealthRoute(original,5,recovered,4,health,true))
+        assertNull(verifiedPcHealthRoute(original.copy(token="replacement"),4,recovered,4,health,true))
+        assertNull(verifiedPcHealthRoute(original,4,recovered,4,JsonObject(health+("serverId" to JsonPrimitive("other"))),true))
+        assertNull(verifiedPcHealthRoute(original,4,recovered,4,JsonObject(health-"compute_owner_binding"),true))
+        val invalidOverlay=JsonObject(health+("overlayEndpoint" to JsonPrimitive("https://example.org:18434")))
+        assertEquals(recovered,verifiedPcHealthRoute(original,4,recovered,4,invalidOverlay,true))
+    }
 
     @Test fun samePairRouteChangeRetainsOriginalAuthorityAndPrefersSavedRoute(){
         val saved=original.copy(endpoint="new-lan",overlayEndpoint="new-overlay")

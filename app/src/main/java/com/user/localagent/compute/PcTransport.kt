@@ -146,34 +146,38 @@ class PcTransport(context:Context) {
     }
 
     private suspend fun probe(computeOwner:String?,classifyOffline:Boolean=false):PcConnection?=withContext(Dispatchers.IO){
-        var config=settings.snapshot()?:return@withContext null
+        val (config,revision)=settings.captureHealthRoute()?:return@withContext null
         if(!PcLocalNetwork.allowed(context)){
             settings.report("PC 사용에 로컬 네트워크 권한이 필요합니다. 허용 전에는 AI 작업을 실행하지 않습니다.")
             return@withContext null
         }
         var onlyConnectionFailures=true
-        suspend fun check(candidate:PcConnection):Boolean=try {
-            val result=json(candidate,"/v1/health",timeout=4000,computeOwner=computeOwner)
-            result["overlayEndpoint"]?.jsonPrimitive?.contentOrNull?.let {overlay->runCatching{settings.updateOverlay(overlay)}}
-            val valid=result["service"]?.jsonPrimitive?.content=="ZipHapCompute"&&result["serverId"]?.jsonPrimitive?.content==candidate.serverId&&
-                (computeOwner==null||result["compute_owner_binding"]?.jsonPrimitive?.intOrNull==1)
-            if(valid){lastReachableAt=System.currentTimeMillis();lastReachableNetwork=networkHandle();lastHealth=result}
-            else onlyConnectionFailures=false
-            valid
-        }catch(cancel:CancellationException){throw cancel}catch(error:Exception){
-            if(!registrationConnectionFailure(error))onlyConnectionFailures=false
-            false
+        fun stillCurrent()=settings.captureHealthRoute()?.let{(selected,currentRevision)->
+            currentRevision==revision&&selected.samePair(config)
+        }==true
+        fun check(candidate:PcConnection):PcConnection? {
+            if(!stillCurrent())return null
+            return try {
+                val result=json(candidate,"/v1/health",timeout=4000,computeOwner=computeOwner)
+                val verified=settings.acceptHealthRoute(candidate,revision,result,computeOwner!=null)
+                if(verified!=null){lastReachableAt=System.currentTimeMillis();lastReachableNetwork=networkHandle();lastHealth=result}
+                else onlyConnectionFailures=false
+                verified
+            }catch(cancel:CancellationException){throw cancel}catch(error:Exception){
+                if(!registrationConnectionFailure(error))onlyConnectionFailures=false
+                null
+            }
         }
-        if(check(config)){settings.report("PC 사용 가능 · 작업과 결과는 스마트폰에서 관리");return@withContext config}
-        if(System.currentTimeMillis()-lastDiscovery>15_000){
+        check(config)?.let{settings.report("PC 사용 가능 · 작업과 결과는 스마트폰에서 관리");return@withContext it}
+        config.overlayEndpoint?.takeIf{it!=config.endpoint}?.let {overlay->
+            check(config.copy(endpoint=overlay))?.let{settings.report("PC 연결 확인됨 · Tailscale");return@withContext it}
+        }
+        if(stillCurrent()&&System.currentTimeMillis()-lastDiscovery>15_000){
             lastDiscovery=System.currentTimeMillis()
             val found=discover(config)
-            if(found!=null&&check(found)){settings.updateEndpoint(found.endpoint);settings.report("PC 연결 확인됨");return@withContext found}
+            found?.let(::check)?.let{settings.report("PC 연결 확인됨");return@withContext it}
         }
-        settings.snapshot()?.overlayEndpoint?.takeIf{it!=config.endpoint}?.let {overlay->
-            val remote=config.copy(endpoint=overlay)
-            if(check(remote)){settings.updateEndpoint(overlay);settings.report("PC 연결 확인됨 · Tailscale");return@withContext remote}
-        }
+        if(!stillCurrent())return@withContext null
         settings.report("PC 응답 없음 · 집 밖이면 휴대폰의 Tailscale을 켜주세요")
         if(classifyOffline && onlyConnectionFailures)throw PcRegistrationOffline()
         null
