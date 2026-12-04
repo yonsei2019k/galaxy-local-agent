@@ -8,6 +8,7 @@ import androidx.work.WorkInfo
 import androidx.work.NetworkType
 import androidx.work.await
 import com.user.localagent.core.DailyReadSchedule
+import com.user.localagent.core.ScheduledGmailBinding
 import com.user.localagent.core.ScheduledReadPolicy
 import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadToolCatalog
@@ -573,12 +574,55 @@ class ScheduledReadStoreValidation {
         }
     }
 
+    @Test fun futureGmailOccurrenceRequiresNetworkAndRearmsWithoutDuplication() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = (context.applicationContext as LocalAgentApplication).container
+        val chat = app.repository.chat
+        val system = WorkManager.getInstance(context)
+        val project = chat.createProject("QA Gmail network ${UUID.randomUUID()}",
+            ProjectSettings(memoryMode = "off", useOwnerMemory = false, learnOwnerFacts = false))
+        try {
+            val room = chat.createThread(project.id, "QA Gmail network")
+            val owner = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+            val first = Instant.now().plusSeconds(3_600).atOffset(ZoneOffset.UTC)
+            val due = first.toInstant().toEpochMilli()
+            val binding = ScheduledGmailBinding("newer_than:1d subject:fixture", "a".repeat(64), 1)
+            val plan = chat.scheduleRead(owner.id, "Gmail network fixture", "Collect headlines", due,
+                ScheduledReadPolicy.GMAIL_TOOL,
+                daily = DailyReadSchedule(first.toLocalTime().toString(), "UTC"), gmail = binding)
+            val workName = "${plan.id}-at-$due"
+            try {
+                app.scheduledReads.rearm(plan.id, due)
+                val original = system.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS).single()
+                assertEquals(WorkInfo.State.ENQUEUED, original.state)
+                assertEquals(NetworkType.CONNECTED, original.constraints.requiredNetworkType)
+
+                app.scheduledReads.rearm(plan.id, due)
+                val restored = system.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS).single()
+                assertEquals(original.id, restored.id)
+                assertEquals(0, restored.runAttemptCount)
+                assertNull(chat.run(ScheduledReadPolicy.occurrenceId(plan.id, due)))
+            } finally {
+                withContext(NonCancellable) {
+                    val cancel = ToolCall(UUID.randomUUID().toString(), ScheduledReadToolCatalog.CANCEL,
+                        buildJsonObject { put("scheduleId", plan.id) })
+                    app.scheduledReads.execute(cancel, owner.id)
+                }
+            }
+            assertEquals("cancelled", chat.run(plan.id)?.status)
+            assertEquals(WorkInfo.State.CANCELLED,
+                system.getWorkInfosForUniqueWork(workName).get(5, TimeUnit.SECONDS).single().state)
+        } finally {
+            withContext(NonCancellable) { chat.deleteProject(project.id) }
+        }
+    }
+
     @Test fun scheduledGmailKeepsItsExactApprovalAndDropsOutputAfterAccountChange() = runBlocking(Dispatchers.IO) {
         isolated { chat ->
             val room = chat.createThread(null, "QA Gmail schedule")
             val owner = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
             val due = Instant.parse("2035-07-18T22:40:00Z").toEpochMilli()
-            val binding = com.user.localagent.core.ScheduledGmailBinding("newer_than:1d subject:market", "a".repeat(64), 3)
+            val binding = ScheduledGmailBinding("newer_than:1d subject:market", "a".repeat(64), 3)
             val plan = chat.scheduleRead(owner.id, "Market brief", "Collect headlines", due,
                 ScheduledReadPolicy.GMAIL_TOOL, daily=DailyReadSchedule("07:40", "Asia/Seoul"), gmail=binding)
             val occurrence = checkNotNull(chat.promoteDailyScheduledRead(plan.id, due, due).occurrenceId)

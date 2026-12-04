@@ -61,7 +61,7 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
                     due, text("readTool"), ScheduledReadToolCatalog.clockReceiptOnly(call), daily, gmail)
                 if (record.status == ScheduledReadPolicy.SCHEDULED) {
                     try {
-                        recovery.rearm(record.id, due)
+                        rearm(record.id, due)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (error: Exception) {
@@ -129,16 +129,19 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
 
     suspend fun restore(rebaseClock: Boolean = false): Boolean =
         restoreScheduledEntries(app.repository.chat.pendingScheduledReadWakeups(), { (id, due) ->
-            recovery.rearm(id, due, rebaseClock)
+            rearm(id, due, rebaseClock)
         }) { error ->
             FailureLog.record(context, "scheduled_read_restore", error, "schedule_rearm_failed")
         }
+
+    internal suspend fun rearm(id: String, dueAt: Long, rebaseClock: Boolean = false) =
+        recovery.rearm(id, dueAt, rebaseClock)
 
     internal suspend fun deliverDaily(id: String, dueAt: Long): Boolean {
         val dispatch = app.repository.chat.promoteDailyScheduledRead(id, dueAt)
         if (dispatch.early) return true
         dispatch.occurrenceId?.let { app.scopedRuns.deliverScheduledRead(it) }
-        dispatch.nextDueAt?.let { recovery.rearm(id, it) }
+        dispatch.nextDueAt?.let { rearm(id, it) }
         // Keep the worker alive while the admitted run is waiting for its turn or producing its reply.
         dispatch.occurrenceId?.let { app.repository.chat.awaitScheduledRead(it) }
         return false
