@@ -171,16 +171,13 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
           assert.equal(await page.locator('#work-old-web + .message').count(), 1);
           assert.equal(await page.locator('#work-old-web').getByText('신청 안내 확인').count(), 1);
         }
-        if (['conceptRunning', 'devicePaused', 'receipts'].includes(name)) {
-          const tabs = page.getByRole('navigation', { name: '빠른 이동' });
-          assert.equal(await tabs.locator('button svg[data-clay]').count(), 4);
-          const layout = await tabs.evaluate(nav => {
-            const boxes = [...nav.querySelectorAll('button')].map(button => button.getBoundingClientRect());
-            return { widths: boxes.map(box => Math.round(box.width)), rows: new Set(boxes.map(box => box.y)).size };
-          });
-          assert.equal(layout.rows, 1);
-          assert.ok(Math.max(...layout.widths) - Math.min(...layout.widths) <= 1);
-          assert.ok(layout.widths[0] >= 60);
+        // Design 2.0 phase 2: no bottom tabs; the header keeps only the menu and the character.
+        assert.equal(await page.locator('.bottom-nav, nav[aria-label="빠른 이동"]').count(), 0);
+        if (!customDist) assert.equal(await page.locator('.topbar--center .topbar-actions').count(), 0);
+        if (!customDist && name === 'conceptRunning') {
+          const row = page.getByTestId('header-progress');
+          assert.equal(await row.locator('svg[data-clay="running"]').count(), 1);
+          assert.equal(await row.getByRole('progressbar').count(), 1);
         }
         if (name === 'camping') {
           await page.locator('.stay-top').click();
@@ -294,7 +291,7 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
   }
 }
 
-test('compact header keeps its room title centered between 48px actions', { skip: customDist }, async t => {
+test('compact header keeps its room title centered between the menu and an empty mirror column', { skip: customDist }, async t => {
   const page = await browser.newPage({ viewport: { width: 320, height: 568 }, reducedMotion });
   try {
     await page.addInitScript(() => { window.ziphapNative = { postMessage() {} }; });
@@ -307,15 +304,16 @@ test('compact header keeps its room title centered between 48px actions', { skip
       const snapshot = { ...fixture, threads: [{ id: fixture.threadId, selected: true, title }] };
       await page.waitForFunction(next => {
         window.dispatchEvent(new CustomEvent('ziphap:snapshot', { detail: next }));
-        return document.querySelector('.topbar--center .topbar-title')?.textContent === next.threads[0].title &&
-          !!document.querySelector('.topbar--center .header-work--round') === !!next.tasks.length;
+        return document.querySelector('.topbar--center .topbar-title')?.textContent === next.threads[0].title;
       }, snapshot, { polling: 50, timeout: 5000 });
       const bounds = await page.locator('.topbar--center').evaluate(async header => {
         await document.fonts.ready;
         const title = header.querySelector('.topbar-title');
         const rect = title.getBoundingClientRect();
         const menu = header.querySelector('.menu-button').getBoundingClientRect();
-        const actions = header.querySelector('.topbar-actions').getBoundingClientRect();
+        // No right-side buttons any more: the empty right column mirrors the menu so the title stays centered.
+        const style = getComputedStyle(header);
+        const actions = { left: header.getBoundingClientRect().right - parseFloat(style.paddingRight) - menu.width };
         const buttons = [...header.querySelectorAll('button')].filter(button => button.offsetWidth > 0);
         return {
           before: rect.left - menu.right,
@@ -334,3 +332,73 @@ test('compact header keeps its room title centered between 48px actions', { skip
     }
   } finally { await page.close(); }
 });
+
+// Design 2.0 phase 2 fixtures: the drawer, the character menu sheet and the progress row, at the three phone widths.
+const phase2Shots = process.env.CHAT_VISUAL_PHASE2_DIR;
+for (const [width, height] of widths) {
+  test(`design 2.0 drawer, character menu and progress row @${width}`, { skip: customDist }, async () => {
+    const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion });
+    const suffix = `${width}${reducedMotion === 'reduce' ? '-reduced' : ''}`;
+    const save = async file => {
+      await page.evaluate(async () => {
+        await document.fonts.ready;
+        for (const animation of document.getAnimations()) {
+          if (animation.effect?.getComputedTiming().iterations !== Infinity) animation.finish();
+        }
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      });
+      await page.screenshot({ path: path.join(shotDir, `${file}-${width}.png`) });
+      if (phase2Shots) await page.screenshot({ path: path.join(phase2Shots, `${file}-${suffix}.png`) });
+    };
+    try {
+      await page.addInitScript(() => { window.ziphapNative = { postMessage() {} }; });
+      await page.goto(base);
+      await page.waitForSelector('#root > *');
+      const send = async snapshot => page.waitForFunction(([event, detail]) => {
+        window.dispatchEvent(new CustomEvent(event, { detail }));
+        return !!document.querySelector('.topbar--center .character-button');
+      }, [SNAPSHOT_EVENT, snapshot], { polling: 50, timeout: 5000 });
+      await send(fixtures.empty);
+      await save('phase2-empty');
+      // Drawer: search, 새 대화, recent, destinations, 나의 집순이 card at the bottom.
+      await page.getByRole('button', { name: '대화 및 앱 메뉴 열기' }).click();
+      const drawer = page.locator('dialog.mobile-sidebar[open] [data-testid="drawer"]');
+      await drawer.waitFor();
+      const labels = await drawer.locator('.zu-row-title, .drawer-search span').allInnerTexts();
+      assert.deepEqual(labels.slice(0, 7), ['대화 찾기', '새 대화', '대화 A', '할 수 있는 일', '보관함', '앱과 서비스 연결', '설정']);
+      assert.equal(await drawer.getByTestId('drawer-me-card').count(), 1);
+      const card = await drawer.getByTestId('drawer-me-card').boundingBox();
+      assert.ok(card.y + card.height <= height, 'the 나의 집순이 card is on screen');
+      await save('phase2-drawer');
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('dialog.mobile-sidebar[open]', { state: 'detached' }).catch(() => {});
+      await page.waitForFunction(() => !document.querySelector('dialog.mobile-sidebar[open]'));
+      // Character menu sheet.
+      await page.getByRole('button', { name: '집순이 메뉴 열기' }).click();
+      const sheet = page.locator('dialog[open][aria-label="집순이 메뉴"]');
+      await sheet.waitFor();
+      assert.deepEqual(await sheet.locator('.zu-row-title').allInnerTexts(), ['새 대화', '이 대화', '나의 집순이']);
+      assert.equal(await sheet.getByRole('button', { name: '모습·이름 바꾸기' }).count(), 1);
+      await save('phase2-character-menu');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+      // Picker with the name field.
+      await page.getByRole('button', { name: '집순이 메뉴 열기' }).click();
+      await sheet.getByRole('button', { name: '모습·이름 바꾸기' }).click();
+      await page.locator('dialog.character-sheet[open] .character-name input').waitFor();
+      await save('phase2-picker');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('dialog[open]'));
+      // Progress row while work runs, then the menu with its work row.
+      await send(fixtures.conceptRunning);
+      await page.getByTestId('header-progress').waitFor();
+      await save('phase2-progress');
+      await page.getByRole('button', { name: '집순이 메뉴 열기' }).click();
+      await sheet.waitFor();
+      assert.deepEqual(await sheet.locator('.zu-row-title').allInnerTexts(), ['새 대화', '진행 중인 작업', '이 대화', '나의 집순이']);
+      await save('phase2-character-menu-work');
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      assert.equal(overflow, 0, 'no horizontal overflow');
+    } finally { await page.close(); }
+  });
+}

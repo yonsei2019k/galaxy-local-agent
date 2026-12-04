@@ -81,40 +81,6 @@ private val Panel = ZipHapColors.NavySurface
 private val Accent = ZipHapColors.Periwinkle
 private val Mint = ZipHapColors.Mint
 
-private val destinations = listOf(
-    Triple(0, "기본 채팅", com.user.localagent.runtime.R.drawable.zi_chat),
-    Triple(DISCOVER_TAB, "둘러보기", com.user.localagent.runtime.R.drawable.zi_compass),
-    Triple(6, "보관함", com.user.localagent.runtime.R.drawable.zi_archive),
-    Triple(4, "나의 집순이", com.user.localagent.runtime.R.drawable.zi_person),
-)
-
-@Composable
-private fun DestinationBar(current: Int, open: (Int) -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().background(ZipHapColors.Surface)
-            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
-    ) {
-        HorizontalDivider(color = ZipHapColors.Divider)
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            destinations.forEach { (id, label, icon) ->
-                val selected = current == id
-                val tint = if (selected) ZipHapTokens.CobaltText else ZipHapColors.TextSecondary
-                Tab(selected, onClick = { if (!selected) open(id) }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
-                    Box(
-                        Modifier.padding(top = 4.dp).size(width = 44.dp, height = 26.dp)
-                            .background(if (selected) ZipHapColors.CobaltSoft else Color.Transparent, RoundedCornerShape(ZipHapTokens.RadiusPill)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ZipIcon(icon, null, tint = tint, size = 22.dp)
-                    }
-                    Text(label, Modifier.padding(horizontal = 2.dp, vertical = 2.dp), textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelSmall, color = tint)
-                }
-            }
-        }
-    }
-}
-
 data class ChatLine(val id:String = UUID.randomUUID().toString(), val role:String, val text:String,val requestText:String?=null,val createdAt:Long?=null)
 data class PendingAction(val call:ToolCall, val decision:CompletableDeferred<Boolean>,val remember:MutableStateFlow<Boolean> = MutableStateFlow(false),val runId:String="",val threadId:String="",val projectId:String?=null,val reviewText:String?=null,
     val recipientChoices:List<com.user.localagent.core.ContactCandidate> =emptyList(),val selectedRecipient:MutableStateFlow<String?> = MutableStateFlow(null),val branchId:String=""){
@@ -489,12 +455,18 @@ class MainActivity : ComponentActivity() {
             }){Text("연결하고 선택")}},dismissButton={TextButton(onClick={externalAgentConsentThread.value=null}){Text("취소")}})}
         var tab by rememberSaveable {mutableIntStateOf(0)}
         var contactsFromDiscover by rememberSaveable { mutableStateOf(false) }
+        // 연락처 moved under 앱과 서비스 연결 > 내 휴대폰 (design 2.0): back returns to the connections page.
+        var contactsFromConnections by rememberSaveable { mutableStateOf(false) }
+        // 설정 opened from the chat drawer: back from the settings home returns to the chat, not to 나의 집순이.
+        var settingsFromChat by rememberSaveable { mutableStateOf(false) }
         var settingsPage by rememberSaveable {mutableStateOf(SettingsPage.HOME)}
         var panelFromSettings by rememberSaveable {mutableStateOf(false)}
         var manualSettings by rememberSaveable {mutableStateOf(false)}
         var showServiceCatalog by rememberSaveable {mutableStateOf(false)}
         fun openPanel(destination:Int,fromSettings:Boolean=false){
             contactsFromDiscover = destination == CONTACTS_TAB && tab == DISCOVER_TAB
+            contactsFromConnections = false
+            if(!fromSettings)settingsFromChat = false
             settingsPage=SettingsPage.HOME
             panelFromSettings=fromSettings
             manualSettings=fromSettings
@@ -539,7 +511,7 @@ class MainActivity : ComponentActivity() {
         var attachmentPickerBranch by rememberSaveable{mutableStateOf<String?>(null)}
         val officeOpen=composerThreadId==ZipHapRoom.OFFICE.threadId
         val calendarGranted by officeCalendarReadGranted.collectAsState()
-        val characterSettings=remember {getSharedPreferences("jipsooni-character",MODE_PRIVATE)}
+        val characterSettings=remember {getSharedPreferences(com.user.localagent.ui.CharacterPreference.PREFS,MODE_PRIVATE)}
         var character by remember {mutableStateOf(com.user.localagent.ui.CharacterPreference.load(characterSettings))}
         // 나의 집순이 > 집순이 모습 바꾸기: asks the chat WebView to open its one picker; the web acknowledges it.
         var characterPickerEpoch by remember {mutableStateOf<Long?>(null)}
@@ -681,16 +653,15 @@ class MainActivity : ComponentActivity() {
         val assistantBusy by app.runs.busy.collectAsState()
         val imageWork by app.imageStudio.state.collectAsState()
         val onConnectionAsk:(String)->Unit={request->connectionsOpen=false;openPanel(0);send(request)}
-        val showDestinationBar = (!connectionsOpen || connectionSheet) &&
-            (tab in setOf(6, DISCOVER_TAB) || tab == 4 && !manualSettings)
+        // Design 2.0: no bottom tab bar; every destination opens from the chat drawer or the character menu.
         Scaffold(containerColor=Background,
-            bottomBar = { if (showDestinationBar) DestinationBar(tab) { openPanel(it) } },
             contentWindowInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)) {padding->
             if(connectionsOpen&&!connectionSheet){
                 Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()){
                     com.user.localagent.connections.ConnectionsPage(window,connectionServiceId,false,
                         assistantBusy||imageWork.running||RuntimeGate.benchmark.get(),{connectionsOpen=false},connectNol,
-                        ::openDefaultMap,onConnectionAsk,{status.value=it})
+                        ::openDefaultMap,onConnectionAsk,{status.value=it},
+                        onContacts={connectionsOpen=false;openPanel(CONTACTS_TAB);contactsFromConnections=true})
                 }
             }
             else if(tab==0&&chatScreenUnavailable){
@@ -821,7 +792,7 @@ class MainActivity : ComponentActivity() {
                     put("showOfficeGuide",officeOpen&&!officeGuideDismissed)
                     if(officeOpen)put("officeCalendarReadGranted",calendarGranted)
                     put("threads",buildJsonArray{if(composerThreadId.isNotBlank())add(buildJsonObject{
-                        put("id",composerThreadId);put("title","집순이");put("selected",true)
+                        put("id",composerThreadId);put("title",character.name);put("selected",true)
                     })})
                     put("models",buildJsonArray{modelChoices.forEach{(id,label)->add(buildJsonObject{put("id",id);put("label",label)})}})
                     put("attachments",buildJsonArray{attachments.forEach{add(buildJsonObject{put("id",it.id);put("name",it.name)})}})
@@ -1044,6 +1015,7 @@ class MainActivity : ComponentActivity() {
                                     "email"->openConnections("gmail")
                                     "maps"->openDefaultMap()
                                     "privacy"->{openPanel(4);manualSettings=true;settingsPage=SettingsPage.PRIVACY}
+                                    "appSettings"->{openPanel(4);manualSettings=true;settingsPage=SettingsPage.HOME;settingsFromChat=true}
                                     else->openPanel(when(panel){"chat"->0;"images"->7;"tools"->3;"projects"->10;"history"->6;else->4})
                                 }
                             }
@@ -1137,13 +1109,15 @@ class MainActivity : ComponentActivity() {
                 if(connectionsOpen&&connectionSheet){
                     com.user.localagent.connections.ConnectionsPage(window,connectionServiceId,true,
                         assistantBusy||imageWork.running||RuntimeGate.benchmark.get(),{connectionsOpen=false},connectNol,
-                        ::openDefaultMap,onConnectionAsk,{status.value=it})
+                        ::openDefaultMap,onConnectionAsk,{status.value=it},
+                        onContacts={connectionsOpen=false;openPanel(CONTACTS_TAB);contactsFromConnections=true})
                 }
-                if(launchIntroPending) LaunchIntro(launchIntroChatReady,{launchIntroPending=false},Modifier.matchParentSize())
+                if(launchIntroPending) LaunchIntro(launchIntroChatReady,{launchIntroPending=false},Modifier.matchParentSize(),name=character.name)
                 }
             }
             else Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).navigationBarsPadding().padding(horizontal=ZipHapTokens.Gutter)) {
-                val returnsToSettings = panelFromSettings || (tab == 4 && manualSettings)
+                val settingsHomeFromChat = tab == 4 && manualSettings && settingsPage == SettingsPage.HOME && settingsFromChat
+                val returnsToSettings = panelFromSettings || (tab == 4 && manualSettings && !settingsHomeFromChat)
                 fun showManual(link:SettingsLink) {
                     if(link==SettingsLink.VOICE) {openPanel(1,fromSettings=true);return}
                     if(link==SettingsLink.CONNECTIONS) {openConnections();return}
@@ -1157,20 +1131,23 @@ class MainActivity : ComponentActivity() {
                 }
                 fun returnToParent(){
                     when {
+                        tab == CONTACTS_TAB && contactsFromConnections -> {openPanel(0);openConnections()}
                         tab == CONTACTS_TAB && contactsFromDiscover -> openPanel(DISCOVER_TAB)
-                        panelFromSettings -> {openPanel(4);showManual(SettingsLink.MANUAL)}
+                        settingsHomeFromChat -> {openPanel(0);refreshVisibleHistory()}
+                        panelFromSettings -> {val fromChat=settingsFromChat;openPanel(4);showManual(SettingsLink.MANUAL);settingsFromChat=fromChat}
                         tab==4 && settingsPage!=SettingsPage.HOME -> showManual(SettingsLink.MANUAL)
                         tab==4 && manualSettings -> openPanel(4)
                         else -> {openPanel(0);refreshVisibleHistory()}
                     }
                 }
                 androidx.activity.compose.BackHandler {returnToParent()}
-                val title=if(tab==4&&settingsPage==SettingsPage.HOME&&!manualSettings)"나의 집순이"
+                val title=if(tab==4&&settingsPage==SettingsPage.HOME&&!manualSettings)"나의 ${character.name}"
                     else if(tab==4)settingsPage.title
                     else if(tab==DISCOVER_TAB&&showServiceCatalog)"앱과 서비스"
                     else listOf("","음성을 글로 바꾸기","","파일 작업","설정","","보관함","이미지 작업실","","웹·쇼핑 검색","프로젝트","연락처","둘러보기","대화 검색")[tab]
                 val backLabel = when {
                     returnsToSettings -> "설정으로 돌아가기"
+                    tab == CONTACTS_TAB && contactsFromConnections -> "앱과 서비스 연결로 돌아가기"
                     tab == CONTACTS_TAB && contactsFromDiscover -> "둘러보기로 돌아가기"
                     else -> "대화로 돌아가기"
                 }

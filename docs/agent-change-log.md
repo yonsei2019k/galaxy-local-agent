@@ -1,3 +1,16 @@
+## 2026-12-05 | 디자인 2.0 2단계: 아래 탭 제거, 서랍 개편, 집순이 메뉴, 이름 바꾸기 (브랜치 claude/design-v2-simplify)
+
+- 계획 1장·8장(소유자 결정). 길 찾기만 바꿨고 권한·승인·도구 판정, 고정 채팅 문장은 바꾸지 않았다.
+- 아래 탭: 웹 `BottomNavigation`과 네이티브 `DestinationBar`(보관함·둘러보기·나의 집순이 화면 아래)를 없앴다.
+- 서랍(웹 `Workspace.tsx` `Drawer`): 대화 찾기 → 새 대화 → 최근(열린 대화 한 줄, ⋯ 메뉴) → 할 수 있는 일 · 보관함 · 앱과 서비스 연결 · 설정 → 맨 아래 나의 집순이 카드(집순이 40, 이름, "모습 · 한 일 · 사용량"). 기본 채팅·연락처·이 대화 항목은 뺐다. 자주 맡는 알바 칩은 그대로 둔다.
+- 머리: 왼쪽 메뉴와 가운데 집순이 44(`"<이름> 메뉴 열기"`)와 대화 이름만 남겼다. 오른쪽 '이 대화'와 시계 버튼, 연필 배지를 없앴다. 집순이를 누르면 `Sheet`가 열린다: 얼굴·이름·"모습·이름 바꾸기" 알약, 새 대화 · 진행 중인 작업(작업이 있을 때만) · 이 대화 · 나의 <이름>.
+- 진행 줄(`HeaderProgress`): 살아 있는 작업이 있을 때만 머리 아래에 점토 running 아이콘, 작업 제목·경과 시간, 진행 막대(진행 수치가 있으면 확정 막대, 실행 중이면 흐르는 막대)를 보여 주고 누르면 작업 목록이 열린다. 웹 로그인 카드가 열려 있으면 그 자리로 스크롤한다.
+- 옮긴 기능의 새 자리: 기본 채팅 → 새 대화(`navigate chat` + 입력창 포커스)와 최근 줄. 연락처 → 앱과 서비스 연결 > 내 휴대폰 > 연락처(권한이 있으면 '열기'로 같은 `ContactsDirectory`, 없으면 '허용', 뒤로 가면 연결 화면). 이 대화 → 최근 줄 ⋯와 집순이 메뉴(같은 `manageThreads`). 작업 시계 → 진행 줄과 집순이 메뉴. 설정은 새 `navigate appSettings`(설정 첫 화면, 뒤로 가면 대화)로 열고 나의 집순이는 기존 `settings`를 쓴다.
+- 이름: `CharacterPreference.name`(기본 "집순이", 예전 저장값은 기본값), `normalizeName`은 앞뒤 공백 제거·NFC 정규화 뒤 한글·영문·숫자와 한 칸 공백만, 1~12자. `ReactBridgePolicy`/`accepts`가 setCharacter `field=name`을 같은 규칙으로 받는다. 웹 `normalizeCharacterName`도 같은 규칙이다. 머리, 빈 화면, 답변 작성자(`authorLabel` 기본값), 대화 이름(네이티브 스냅숏의 대화 제목), 서랍 카드, 집순이 메뉴, 접근성 이름, 나의 <이름> 화면 제목, 설정 도우미 인사, 시작 화면 접근성 문구가 이름을 쓴다. 앱 이름 "집합"과 문서·시험 고정 글은 그대로다.
+- 모델: 이름이 기본값과 다를 때만 `JipsooniVoice.guidance(name)`이 말투 지침 끝에 `The owner named you "<name>"; use that name when you refer to yourself.` 한 문장을 붙인다. 검증된 이름만 따옴표 안에 넣는다. `ChatRunCoordinator.JIPSOONI_VOICE`가 요청마다 저장값을 읽어 로컬·클라우드 두 `officePersona` 경로에 같이 들어가고, 설정 도우미도 같은 함수를 쓴다.
+- 시험: web vitest 246건(새: 서랍 순서·탭 없음, 옮긴 기능, 집순이 메뉴, 진행 줄, 이름 바꾸기·거부·표시), Gradle core 1219건·android-runtime 1496건 실패 0, 두 lintRelease 통과. JVM `CharacterNameTest` 8건(이름 검증, 브리지, 예전 값 기본값, 프롬프트 한 문장, 시작 화면 문구, 연락처 줄, appSettings). 화면 하네스 `chat-visual` 103건(일반·움직임 줄이기, 새 서랍·메뉴·진행 줄 장면 360/393/412), `character-situations` 14건씩. 생성기 `--check` 2종, scripts/tests 164건(기존 `test_context_anchor_query` 9건 오류만 남음, voice-guard 통과). 그림: `.local/sdd/2026-12-05-design-v2/shots/phase2/`.
+- APK 조립, 기기 설치, 실기 확인은 하지 않았다. 설치된 APK에는 이 변경이 없다.
+
 ## 2026-12-05 | 디자인 2.0 1단계: 토큰, 공용 부품 6종, 아이콘 규칙 (브랜치 claude/design-v2-simplify)
 
 - 계획: `.local/sdd/2026-12-05-design-v2/2026-12-05-design-2.0-simplify-plan.md` 6장 1단계만 했다. 메뉴 구조와 화면별 적용, 집순이 광택은 하지 않았다. 기능·권한·승인 판정은 바꾸지 않았다.

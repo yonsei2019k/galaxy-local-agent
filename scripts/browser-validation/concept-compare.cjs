@@ -61,7 +61,8 @@ async function shoot(browser, base, name, snapshot, { drawer = false } = {}) {
     const box = await page.locator(selector).first().boundingBox();
     return box ? page.screenshot({ clip: { x: 0, y: box.y - 6, width: 393, height: box.height + 12 } }) : null;
   };
-  const parts = { bar: await clip('.bottom-nav'), composer: await clip('.composer-footer') };
+  // Design 2.0: the bottom tab bar is gone; the header and the composer are the two chrome strips.
+  const parts = { bar: await clip('.topbar'), composer: await clip('.composer-footer') };
   await page.close();
   return { full: buffer, ...parts, name };
 }
@@ -89,7 +90,7 @@ async function characterEntry(browser, base) {
     clip: { x: 0, y: header.y, width: 393, height: header.height + 4 } });
   await page.screenshot({ path: path.join(out, 'character-entry-empty-chat.png') });
   await send({ ...scenes.empty, openCharacterPicker: 1 });
-  await page.waitForSelector('dialog[aria-label="집순이 모습 바꾸기"][open]');
+  await page.waitForSelector('dialog.character-sheet[open]');
   await settle();
   await page.screenshot({ path: path.join(out, 'character-entry-picker-open.png') });
   await page.close();

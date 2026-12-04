@@ -2422,7 +2422,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
 
     private val JIPSOONI_TASK_GUIDANCE = JipsooniVoice.TASK_GUIDANCE
 
-    private val JIPSOONI_VOICE = JipsooniVoice.GUIDANCE
+    // Read per request so a rename applies to the next local or cloud run (both persona paths use this).
+    private val JIPSOONI_VOICE get() = JipsooniVoice.guidance(com.user.localagent.ui.CharacterPreference.savedName(context))
 
     internal fun officeTeamRun(id: String): Boolean = executionForRun(id)?.activeRequest?.officeStage != null
 

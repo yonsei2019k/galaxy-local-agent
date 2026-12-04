@@ -64,7 +64,7 @@ internal fun connectionStartPage(id:String?):String? =
 @Composable
 internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolean, busy:Boolean,
     onClose:()->Unit,onConnectNol:suspend ()->Boolean,onMap:()->Unit,onAsk:(String)->Unit,
-    onStatus:(String)->Unit,modifier:Modifier=Modifier) {
+    onStatus:(String)->Unit,modifier:Modifier=Modifier,onContacts:(()->Unit)?=null) {
     val context=LocalContext.current
     var selected by rememberSaveable(initialService) {mutableStateOf(connectionStartPage(initialService))}
     var revision by remember {mutableIntStateOf(0)}
@@ -119,8 +119,15 @@ internal fun ConnectionsPage(window:Window, initialService:String?, sheet:Boolea
                             ZipSection("내 휴대폰") {
                                 ConnectionRow("캘린더",R.drawable.zi_clay_calendar,permissionStatus(calendar),
                                     action=if(calendar)"설정" else "허용"){if(calendar)openAppPermissions(context) else requestCalendar.launch(Manifest.permission.READ_CALENDAR)}
-                                ConnectionRow("연락처",R.drawable.zi_clay_contacts,permissionStatus(contacts),
-                                    action=if(contacts)"설정" else "허용"){if(contacts)openAppPermissions(context) else requestContacts.launch(Manifest.permission.READ_CONTACTS)}
+                                // Design 2.0: the drawer's 연락처 entry lives here. With access, the row opens the same contacts list.
+                                ConnectionRow("연락처",R.drawable.zi_clay_contacts,permissionStatus(contacts),tag="connection-contacts",
+                                    action=contactsRowAction(contacts,onContacts!=null)){
+                                    when {
+                                        !contacts->requestContacts.launch(Manifest.permission.READ_CONTACTS)
+                                        onContacts!=null->onContacts()
+                                        else->openAppPermissions(context)
+                                    }
+                                }
                                 ConnectionRow("위치·지도",R.drawable.zi_clay_explore,ConnectionBadge.CHECK.status(),action="지도 열기",onOpen=onMap)
                                 ConnectionRow("다른 앱 화면 접근",R.drawable.zi_clay_phone,
                                     ZipStatus(screenAccess,if(screenAccess=="허용됨")ZipStatusTone.Ok else ZipStatusTone.Attention),
@@ -245,6 +252,13 @@ internal fun ConnectionRow(label:String,icon:Int,status:ZipStatus?,tag:String?=n
 private fun GroupLabel(text:String){
     Text(text,Modifier.padding(start=14.dp,end=14.dp,top=8.dp,bottom=2.dp),
         style=MaterialTheme.typography.labelMedium,color=ZipHapColors.TextSecondary)
+}
+
+/** The contacts row's action: ask for access first; with access open the contacts list (or the permission settings). */
+internal fun contactsRowAction(granted:Boolean,canOpenList:Boolean):String = when {
+    !granted->"허용"
+    canOpenList->"열기"
+    else->"설정"
 }
 
 /** Opens or closes one account group in the saved "|"-joined list of open groups. */
