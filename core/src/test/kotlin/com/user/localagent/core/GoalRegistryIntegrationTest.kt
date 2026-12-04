@@ -38,6 +38,21 @@ class GoalRegistryIntegrationTest {
             "removeCriterionIds" to strings("criterion-remove"))))
     }
 
+    @Test fun exportedGoalGuidanceFitsLegacyPcMetadataBoundsWithoutLosingProofKinds(){
+        val exported=Json.parseToJsonElement(ToolRegistry.schemaJson()).jsonArray.map{it.jsonObject}
+        for(tool in exported) {
+            assertTrue(tool.getValue("name").jsonPrimitive.content,
+                (tool["description"]?.jsonPrimitive?.content?.length ?: 0)<=2048)
+        }
+        val targets=properties(GoalToolCatalog.CREATE).getValue("proofTargets").jsonObject
+        val proofGuide=targets.getValue("description").jsonPrimitive.content
+        val targetGuide=targets.getValue("items").jsonObject.getValue("properties").jsonObject
+            .getValue("target").jsonObject.getValue("description").jsonPrimitive.content
+        assertTrue(proofGuide.length<=2048)
+        assertTrue(targetGuide.length<=2048)
+        for(kind in GoalProofKind.entries)assertTrue(kind.name,kind.name in proofGuide || kind.name in targetGuide)
+    }
+
     @Test fun registryRejectsForgedGoalProofAndMalformedGoalArrays(){
         reject(GoalToolCatalog.CREATE,args("outcome" to JsonPrimitive("합성 결과"),"criteria" to strings()))
         reject(GoalToolCatalog.CREATE,args("outcome" to JsonPrimitive("합성 결과"),"criteria" to JsonArray(List(17){JsonPrimitive("기준 $it")})))

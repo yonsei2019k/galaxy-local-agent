@@ -26,7 +26,9 @@ object GoalToolCatalog {
             "textField" to text(false,10),"criterionId" to text(false,100),"constraintIndex" to Argument("integer",false),"textOffset" to Argument("integer",false),"textLimit" to Argument("integer",false)),
             "Read this conversation's goal and criteria page (offset0/limit8, limit1..16), or one exact text fragment using textField=outcome|criterion|constraint. Field reads require copied goalId/expectedUpdatedAt; criterion requires criterionId, constraint requires constraintIndex0..12000 and the host checks the actual list. textOffset0..12000/default0, textLimit1..900/default900 is an upper bound; follow the actual returned next offset if fewer exact characters fit the context. Field reads cannot mix criteriaOffset/criteriaLimit. Read continuations for hidden text; a preview does not authorize a whole-field replacement. Private context only, never goal completion evidence."),
         ToolDefinition(CREATE,Risk.LOW,mapOf("outcome" to text(),"criteria" to Argument("array"),"constraints" to Argument("array",false),"proofTargets" to Argument("array",false)),
-            "Create a draft goal when the owner asks for a result requiring multiple dependent steps or an automatic wait. Preserve the exact requested scope. No existing goal may be replaced. Optional proofTargets link a zero-based criterion index to a known exact PUBLIC_PDF_SOURCE HTTPS URL, BROWSER_PDF_SOURCE owner-provided HTTPS URL, PROJECT_FILE relative path with the entire criterion 프로젝트 파일 「exact path」 저장 확인, or KAIRB_COMPLETED_COURSE exact owner-provided title for presence in the official completed-course list. For BROWSER_PDF_SOURCE use the entire criterion 브라우저에서 「exact URL」 PDF 원본 저장. For KAIRB proof the entire criterion must be 'KAIRB 수강완료 목록에서 「exact title」 확인', with the literal title inside the brackets. This does not verify year, certificate storage or delivery. BROWSER_PLAYBACK_ENDED uses the exact owner-provided HTTPS player URL with criterion 브라우저에서 「exact URL」 영상 재생 종료 확인. It requires observed media progress and the same player ending near its duration. It does not prove recorded attendance or course completion. KAIRB_CERTIFICATE target is a compact JSON array string [year,title] using a four-digit year string and the exact course title, criterion KAIRB year년 「title」 이수증 PDF 확인. Match both fields from the issued PDF. PDF_EMAIL_DRAFT target is [recipient,subject], criterion 「recipient」에게 보낼 「subject」 메일에 지정한 PDF를 모두 첨부해 초안까지만 준비. Declare a separate typed PDF source for every attachment. Only an explicit owner draft-only scope supports this completion. GMAIL_SENT target is a compact JSON array string [recipient,subject], criterion 보낸편지함에서 「recipient」에게 보낸 「subject」 확인. CALENDAR_EVENT target is [calendarId,title,start,end] with ISO offsets, criterion 캘린더 「calendarId」에서 「title」 일정 확인 (start ~ end). Use exact owner-supplied fields. Other requirements such as attachments or actual delivery need separate checks. Use only an exact target from the request or observed sources. Explain any criteriaNeedingOwnerConfirmation to the owner before starting. For PROJECT_FILE_READ use the exact owner-provided relative path and criterion 프로젝트 파일 「exact path」 내용 읽기 확인. Verify it with a complete read_project_file result. PUBLIC_PAGE_READ uses the exact owner-provided public HTTPS URL without a query or fragment and criterion 공개 페이지 「exact URL」 본문 읽기 확인. Verify it only after a page-body read of the exact URL. Declare separate criteria for analysis or downstream effects. This grants no new permissions."),
+            "Create a draft goal when the owner requests dependent steps or an automatic wait. Preserve the exact scope and any existing goal. " +
+                "Use proofTargets only for an exact target from the request or observed sources. Follow the criterion wording and verification rules in its schema. " +
+                "Explain criteriaNeedingOwnerConfirmation before starting. Declare separate criteria for analysis, delivery, or downstream effects. This grants no new permissions."),
         ToolDefinition(UPDATE,Risk.LOW,version+mapOf("outcome" to text(false),"criteria" to Argument("array",false),"removeCriterionIds" to Argument("array",false),"constraints" to Argument("array",false),"textEdits" to Argument("array",false)),
             "Edit the actual goal using copied goalId/expectedUpdatedAt. For partial changes use textEdits1..8: {field,criterionId? only criterion,constraintIndex? only constraint,oldText1..900,newText0..2000}. One edit per actual field identity; oldText must match uniquely in that field and occur in its actual model-delivered fragment. Preserve all other text. textEdits cannot mix outcome/criteria/constraints/removeCriterionIds. Whole-field replacements additionally require host proof of the actual complete field delivered to this model; previews are insufficient. criteria patches preserve omitted IDs; missing id adds a criterion. Changed work quiesces linked runs and resets proof/status, identical work preserves real evidence. No status/evidence/run links accepted."),
         ToolDefinition(START,Risk.LOW,version,
@@ -172,7 +174,10 @@ object GoalToolCatalog {
 
     fun argumentSchema(tool:String,key:String):JsonObject? {
         if(tool !in names)return null
-        fun textSchema(max:Int,min:Int=1)=buildJsonObject {put("type","string");put("minLength",min);put("maxLength",max)}
+        fun textSchema(max:Int,min:Int=1,description:String?=null)=buildJsonObject {
+            put("type","string");put("minLength",min);put("maxLength",max)
+            description?.let{put("description",it)}
+        }
         fun fieldSchema(field:String?=null)=buildJsonObject {put("type","string");put("enum",JsonArray((field?.let {listOf(it)}?:textFields.toList()).map(::JsonPrimitive)))}
         fun indexSchema()=buildJsonObject {put("type","integer");put("minimum",0);put("maximum",12000)}
         return when {
@@ -197,12 +202,29 @@ object GoalToolCatalog {
             }
             tool==CREATE&&key=="proofTargets"->buildJsonObject {
                 put("type","array");put("maxItems",16)
+                put("description",
+                    "Bind each proof target to a zero-based criterion index. PUBLIC_PDF_SOURCE uses a known exact HTTPS URL. " +
+                        "BROWSER_PDF_SOURCE uses the owner's exact HTTPS URL and criterion 브라우저에서 「exact URL」 PDF 원본 저장. " +
+                        "PROJECT_FILE uses an exact relative path and criterion 프로젝트 파일 「exact path」 저장 확인. " +
+                        "PROJECT_FILE_READ uses the owner's exact relative path and criterion 프로젝트 파일 「exact path」 내용 읽기 확인, verified by a complete read_project_file result. " +
+                        "PUBLIC_PAGE_READ uses the owner's exact public HTTPS URL without query or fragment and criterion 공개 페이지 「exact URL」 본문 읽기 확인, verified by reading the exact page body.")
                 put("items",buildJsonObject {
                     put("type","object");put("additionalProperties",false)
                     put("properties",buildJsonObject {
                         put("criterionIndex",buildJsonObject {put("type","integer");put("minimum",0);put("maximum",15)})
                         put("kind",buildJsonObject {put("type","string");put("enum",JsonArray(GoalProofKind.entries.map {JsonPrimitive(it.name)}))})
-                        put("target",textSchema(500))
+                        put("target",textSchema(500,description=
+                            "KAIRB_COMPLETED_COURSE uses the owner's exact title and criterion KAIRB 수강완료 목록에서 「exact title」 확인. " +
+                                "Verify presence in the official completed list. Year, certificate storage and delivery require separate evidence. " +
+                                "BROWSER_PLAYBACK_ENDED uses the owner's exact HTTPS player URL and criterion 브라우저에서 「exact URL」 영상 재생 종료 확인. " +
+                                "Observe progress and the same player ending near its duration. Attendance and course completion require separate evidence. " +
+                                "KAIRB_CERTIFICATE uses a compact JSON array string [year,title] with a four-digit year string and exact title, " +
+                                "criterion KAIRB year년 「title」 이수증 PDF 확인. Match both in the issued PDF. " +
+                                "PDF_EMAIL_DRAFT uses [recipient,subject] and criterion 「recipient」에게 보낼 「subject」 메일에 지정한 PDF를 모두 첨부해 초안까지만 준비. " +
+                                "Require explicit draft-only scope and a separate typed PDF source for each attachment. " +
+                                "GMAIL_SENT uses a compact JSON array string [recipient,subject] and criterion 보낸편지함에서 「recipient」에게 보낸 「subject」 확인. " +
+                                "CALENDAR_EVENT uses [calendarId,title,start,end] with ISO offsets and criterion 캘린더 「calendarId」에서 「title」 일정 확인 (start ~ end). " +
+                                "Match exact owner-supplied fields. Attachments and actual delivery require separate checks."))
                     })
                     put("required",JsonArray(listOf("criterionIndex","kind","target").map(::JsonPrimitive)))
                 })
