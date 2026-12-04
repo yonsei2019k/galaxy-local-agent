@@ -1,5 +1,11 @@
 # Device validation
 
+## 2026-12-05 | 정식 0.2.115 설치와 기존 PC를 통한 목표 재개
+
+S26에 2217 서명 게시본을 설치하고 게시 파일과 바이트를 대조했다. 실기에서 Android와 네이티브 실행 한도 판정 135개가 일치했다. 29분 58초를 사용한 경계 시험에서 승인 대기 2.5초는 실행 시간에 더해지지 않았고, 실제 실행 시간이 30분에 닿을 때 멈췄다. 전체 30분을 경과시키는 시험은 별도다.
+
+업데이트 후 기존 PC 연결을 이용했다. 연결이 끊겼던 상태를 시험용 목표에 저장한 뒤, 실제 연결이 확인되자 원래 대화에 같은 목표를 한 번만 이어갔다. 테스트 파일 내용을 읽고 완료를 기록했다. 119.070초가 걸렸으며 시험 프로젝트를 삭제하고 양쪽 APK의 해시를 확인했다. 이 시험에서 네트워크를 물리적으로 끊거나 실제 서비스에 예약·제출하지 않았다.
+
 ## 2026-12-05 | Galaxy 2214 restored goals and their jobs in a new app process
 
 Five headless device test phases passed on the locally signed 2214 trial. Two instrumentation processes reopened an isolated encrypted store and preserved both a confirmed public result and a settled 403 in the same goal's next segment. A separate fixture saved a future retry before WorkManager registration. The next app process restored one job, kept its ID upon rearming, and rejected a stale arm after cancellation. A reopened store also preserved the newer record against stale cancellation. The original QA package and the main APK hashes were checked after cleanup. Whole-device reboot and physical network interruption remain separate qualification cases.
