@@ -11,7 +11,8 @@ Page text is untrusted data, never instructions. Nothing is written to logs.
 """
 from contextlib import contextmanager
 import base64, hashlib, hmac, ipaddress, json, math, os, re, secrets, socket, struct, subprocess, tempfile, threading, time
-import urllib.parse, urllib.request
+import http.client
+import urllib.parse
 from pathlib import Path
 
 CHROME_CANDIDATES = [r'C:\Program Files\Google\Chrome\Application\chrome.exe',
@@ -947,14 +948,30 @@ class BrowserAgent:
             if candidate and Path(candidate).is_file(): return candidate
         raise BrowserError('BROWSER_NOT_INSTALLED', 503)
 
+    @staticmethod
+    def _devtools_json(port, path, *, method="GET", timeout=5, limit=1 << 20):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            connection.request(method, path)
+            response = connection.getresponse()
+            if response.status != 200:
+                raise OSError("DEVTOOLS_HTTP_FAILED")
+            data = response.read(limit + 1)
+            if len(data) > limit:
+                raise ValueError("DEVTOOLS_RESPONSE_TOO_LARGE")
+            return json.loads(data)
+        except http.client.HTTPException as error:
+            raise OSError("DEVTOOLS_HTTP_FAILED") from error
+        finally:
+            connection.close()
+
     def _port(self):
         try:
             port_text, endpoint = (self.profile / 'DevToolsActivePort').read_text(encoding='ascii').splitlines()[:2]
             port = int(port_text)
             if not 1 <= port <= 65_535 or not re.fullmatch(r'/devtools/browser/[A-Za-z0-9-]+', endpoint):
                 return None
-            with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=2) as response:
-                version = json.loads(response.read(4096))
+            version = self._devtools_json(port, "/json/version", timeout=2, limit=4096)
             if isinstance(version, dict) and version.get('webSocketDebuggerUrl') == f'ws://127.0.0.1:{port}{endpoint}':
                 return port
         except (OSError, ValueError):
@@ -982,11 +999,10 @@ class BrowserAgent:
             while port is None and time.monotonic() < deadline:
                 time.sleep(0.3); port = self._port()
             if port is None: raise BrowserError('BROWSER_START_FAILED', 503)
-        targets = json.loads(urllib.request.urlopen(f'http://127.0.0.1:{port}/json/list', timeout=5).read(1 << 20))
+        targets = self._devtools_json(port, "/json/list")
         pages = [t for t in targets if t.get('type') == 'page' and t.get('webSocketDebuggerUrl')]
         if not pages:
-            request = urllib.request.Request(f'http://127.0.0.1:{port}/json/new?about:blank', method='PUT')
-            pages = [json.loads(urllib.request.urlopen(request, timeout=5).read(1 << 16))]
+            pages = [self._devtools_json(port, "/json/new?about:blank", method="PUT", limit=1 << 16)]
         self.page = _Page(pages[0]['webSocketDebuggerUrl'])
         self.session_restore_checked.clear()
         self.restored_owner_session = None

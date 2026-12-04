@@ -1,5 +1,5 @@
 import base64, os, sys, tempfile, unittest
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deployed'))
 import browser_agent as b
@@ -13,11 +13,19 @@ class BrowserStartup(unittest.TestCase):
             (agent.profile / "DevToolsActivePort").write_text("8123\n/devtools/browser/expected\n", encoding="ascii")
             for remote, port in ((expected, 8123), (expected.replace("expected", "other"), None)):
                 with self.subTest(port=port):
-                    response = MagicMock()
-                    response.__enter__.return_value.read.return_value = b.json.dumps(
-                        {"webSocketDebuggerUrl": remote}).encode()
-                    with patch.object(b.urllib.request, "urlopen", return_value=response):
+                    with patch.object(agent, "_devtools_json", return_value={"webSocketDebuggerUrl": remote}):
                         self.assertEqual(port, agent._port())
+
+    def test_devtools_http_stays_on_loopback_and_does_not_follow_redirects(self):
+        with patch.object(b.http.client, "HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 302
+            with self.assertRaisesRegex(OSError, "DEVTOOLS_HTTP_FAILED"):
+                b.BrowserAgent._devtools_json(8123, "/json/version")
+            connection.assert_called_once_with("127.0.0.1", 8123, timeout=5)
+            connection.return_value.request.assert_called_once_with("GET", "/json/version")
+            response.read.assert_not_called()
+            connection.return_value.close.assert_called_once()
 
     def test_waits_for_existing_launcher_without_spawning_during_port_delay(self):
         agent = b.BrowserAgent(profile="unused")
@@ -25,10 +33,10 @@ class BrowserStartup(unittest.TestCase):
         process.poll.return_value = None
         agent.process = process
         url = "ws://127.0.0.1:8123/devtools/page/fixture"
-        response = b.json.dumps([{"type": "page", "webSocketDebuggerUrl": url}]).encode()
+        response = [{"type": "page", "webSocketDebuggerUrl": url}]
         with (patch.object(agent, "_port", side_effect=[None, 8123]), patch.object(b.time, "sleep"),
               patch.object(b.subprocess, "Popen") as spawn, patch.object(b, "_Page") as page,
-              patch.object(b.urllib.request, "urlopen", return_value=Mock(**{"read.return_value": response}))):
+              patch.object(agent, "_devtools_json", return_value=response)):
             agent._ensure()
         spawn.assert_not_called()
         page.assert_called_once_with(url)
@@ -39,10 +47,10 @@ class BrowserStartup(unittest.TestCase):
         agent.process = Mock()
         agent.process.poll.return_value = 0
         url = "ws://127.0.0.1:8123/devtools/page/fixture"
-        response = b.json.dumps([{"type": "page", "webSocketDebuggerUrl": url}]).encode()
+        response = [{"type": "page", "webSocketDebuggerUrl": url}]
         with (patch.object(agent, "_port", return_value=8123), patch.object(b.subprocess, "Popen") as spawn,
               patch.object(b, "_Page") as page,
-              patch.object(b.urllib.request, "urlopen", return_value=Mock(**{"read.return_value": response}))):
+              patch.object(agent, "_devtools_json", return_value=response)):
             agent._ensure()
         spawn.assert_not_called()
         page.assert_called_once_with(url)
@@ -182,7 +190,17 @@ class ChromiumWorkflows(unittest.TestCase):
     def setUp(self):
         self.agent = b.BrowserAgent()
         self.addCleanup(self.agent.dispose)
-        self.agent._ensure()
+        try:
+            self.agent._ensure()
+        except b.BrowserError as error:
+            if error.code != "BROWSER_START_FAILED":
+                raise
+            process = self.agent.process
+            port_file_present = (self.agent.profile / "DevToolsActivePort").is_file()
+            launcher_exit = process.poll() if process is not None else "not started"
+            raise AssertionError(
+                f"Chromium startup timed out (port file present: {port_file_present}, launcher exit: {launcher_exit})"
+            ) from error
 
     def open_fixture(self, html):
         page = self.agent.page
