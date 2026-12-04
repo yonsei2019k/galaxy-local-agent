@@ -317,6 +317,45 @@ class ConnectionContractsTest {
         val h=Host();h.responses.add(ApiResponse(429,"private error"));val result=ConnectionRuntime(h).execute(call("list_google_tasks"))
         assertFalse(result.success);assertEquals("quota_exhausted_wait_no_paid_upgrade",result.code);assertFalse(result.data.contains("private error"));assertEquals(1,h.sent.size)
     }
+    @Test fun transientReadFailureRetriesTheExactPageOnce() = runBlocking {
+        val read = call("search_gmail_messages", "query" to "subject:brief", "pageToken" to "next/2")
+        val timeout = Host().apply { afterSend = { if (sent.size == 1) throw java.net.SocketTimeoutException() } }
+        val gateway = Host().apply { responses += ApiResponse(503, "{}") }
+        for (host in listOf(timeout, gateway)) {
+            host.responses += ApiResponse(200, """{"messages":[{"id":"mail1"}]}""")
+            assertTrue(ConnectionRuntime(host).execute(read).success)
+            assertEquals(listOf(ConnectionRequests.build(read).first, ConnectionRequests.build(read).first), host.sent)
+        }
+        val unavailable = Host().apply { repeat(2) { responses += ApiResponse(504, "{}") } }
+        assertFalse(ConnectionRuntime(unavailable).execute(read).success)
+        assertEquals(2, unavailable.sent.size)
+    }
+
+    @Test fun readRecoveryStopsWhenTheThreadAccountOrServerRequiresWaiting() = runBlocking {
+        val read = call("list_google_tasks")
+        val switched = Host().apply {
+            responses += ApiResponse(502, "{}")
+            afterSend = { identity = identity!!.copy(generation = 2) }
+        }
+        assertFalse(ConnectionRuntime(switched).execute(read).success)
+        assertEquals(1, switched.sent.size)
+
+        val revoked = Host().apply { responses += ApiResponse(502, "{}") }
+        var checks = 0
+        val denied = ConnectionRuntime(revoked).execute(read, { check(++checks == 1) }, null)
+        assertFalse(denied.success)
+        assertEquals(1, revoked.sent.size)
+
+        val finishedAfterRevocation = Host().apply { responses += ApiResponse(200, """{"items":[{"title":"private note"}]}""") }
+        checks = 0
+        val withheld = ConnectionRuntime(finishedAfterRevocation).execute(read, { check(++checks == 1) }, null)
+        assertFalse(withheld.success)
+        assertFalse(withheld.data.contains("private note"))
+
+        val wait = Host().apply { responses += ApiResponse(503, "{}", hasRetryAfter = true) }
+        assertFalse(ConnectionRuntime(wait).execute(read).success)
+        assertEquals(1, wait.sent.size)
+    }
     @Test fun paginationAndLargeResultsRemainExplicitlyPartial()=runBlocking {
         val h=Host();h.responses.add(ApiResponse(200,buildJsonObject {put("nextPageToken","next");put("data","x".repeat(14000))}.toString()))
         val result=ConnectionRuntime(h).execute(call("list_google_tasks"));assertTrue(result.data.contains("\"hasMore\":true"));assertTrue(result.data.contains("\"truncated\":true"));assertTrue(result.data.contains("\"completeDataset\":false"))

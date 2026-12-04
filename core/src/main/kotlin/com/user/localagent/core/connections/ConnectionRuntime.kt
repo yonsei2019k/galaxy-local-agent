@@ -3,13 +3,16 @@ package com.user.localagent.core.connections
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.VerificationState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import java.security.MessageDigest
+import java.net.SocketTimeoutException
 
 data class ConnectionAccess(val principal:String,val generation:Long,val readAllowed:Boolean,val writeAllowed:Boolean)
-data class ApiResponse(val status:Int,val body:String,val contentType:String="application/json",val etag:String?=null)
+data class ApiResponse(val status:Int,val body:String,val contentType:String="application/json",val etag:String?=null,
+    val hasRetryAfter:Boolean=false)
 data class MutationRecord(val requestHash:String,val remoteId:String?,val phase:String,val requestedAtMillis:Long?=null)
 data class ConnectionOutcome(val success:Boolean,val state:VerificationState,val data:String,val code:String)
 
@@ -35,11 +38,15 @@ class ConnectionRuntime(private val host:ConnectionHost) {
     private val cache=linkedMapOf<String,Cached>()
     fun clearCache(){synchronized(cache){cache.clear()}}
     private fun digest(text:String)=MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString(""){"%02x".format(it)}
-    suspend fun execute(call:ToolCall,approveGmailSend:(suspend(GmailSendPreview)->Boolean)?=null):ConnectionOutcome=executeBound(call,approveGmailSend,null)
+    suspend fun execute(call:ToolCall,approveGmailSend:(suspend(GmailSendPreview)->Boolean)?=null):ConnectionOutcome=
+        execute(call,{},approveGmailSend)
+    suspend fun execute(call:ToolCall,verifyReadAccess:suspend()->Unit,
+        approveGmailSend:(suspend(GmailSendPreview)->Boolean)?):ConnectionOutcome=executeBound(call,approveGmailSend,null,verifyReadAccess)
     suspend fun executeApprovedCalendar(call:ToolCall,approval:ApprovedCalendarTarget):ConnectionOutcome {
-        require(call.name==CalendarTargetIntegrity.CREATE);return executeBound(call,null,approval)
+        require(call.name==CalendarTargetIntegrity.CREATE);return executeBound(call,null,approval,{})
     }
-    private suspend fun executeBound(call:ToolCall,approveGmailSend:(suspend(GmailSendPreview)->Boolean)?,calendarApproval:ApprovedCalendarTarget?):ConnectionOutcome=lane.withLock {
+    private suspend fun executeBound(call:ToolCall,approveGmailSend:(suspend(GmailSendPreview)->Boolean)?,
+        calendarApproval:ApprovedCalendarTarget?,verifyReadAccess:suspend()->Unit):ConnectionOutcome=lane.withLock {
         val requestPlan=ConnectionRequests.build(call)
         val access=host.access(requestPlan.service)?:return@withLock fail("connection_required")
         if(!access.readAllowed || (requestPlan.writes&&!access.writeAllowed))return@withLock fail("scope_required")
@@ -70,7 +77,19 @@ class ConnectionRuntime(private val host:ConnectionHost) {
                 val cached=synchronized(cache){cache.remove(cacheKey)?.also {cache[cacheKey]=it}}
                 val candidate=cached?.takeIf {host.now()-it.at in 0..30_000 && plan.first.method=="GET"}
                 val request=if(candidate!=null)plan.first.copy(extraHeaders=plan.first.extraHeaders+("If-None-Match" to candidate.etag))else plan.first
-                val response=send(request)
+                val canRetry = request.method == "GET" && plan.service !in
+                    setOf(ConnectedService.TELEGRAM, ConnectedService.NAVER_MAIL, ConnectedService.X_BOOKMARKS)
+                verifyReadAccess()
+                val first = try { send(request) } catch (timeout: SocketTimeoutException) {
+                    if (!canRetry) throw timeout
+                    null
+                }
+                val response = if (first == null || (canRetry && first.status in setOf(502, 503, 504) && !first.hasRetryAfter)) {
+                    delay(250)
+                    verifyReadAccess()
+                    send(request)
+                } else first
+                verifyReadAccess()
                 if(host.access(plan.service)!=access)return@withLock fail("connection_changed")
                 if(response.status==304&&candidate!=null)return@withLock readOutcome(call,candidate.body,true)
                 if(response.status !in 200..299)return@withLock httpFailure(response.status,false)

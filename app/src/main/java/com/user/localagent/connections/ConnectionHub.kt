@@ -106,7 +106,8 @@ class ConnectionHub private constructor(private val context:Context,
         try {
             val initialAccess=store.connection(service)?.let {ConnectionAccess(it.principal,it.generation,true,it.writeAllowed)}
             val scopedCall=ConnectionExecutionScope.bind(call,hostRunId)
-            val outcome=if(calendarApproval!=null)runtime(service).executeApprovedCalendar(scopedCall,calendarApproval)else runtime(service).execute(scopedCall,approveGmailSend)
+            val outcome=if(calendarApproval!=null)runtime(service).executeApprovedCalendar(scopedCall,calendarApproval)
+                else runtime(service).execute(scopedCall,verifyAccess,approveGmailSend)
             if(outcome.success&&initialAccess!=null)store.markVerified(service,initialAccess)
             ToolResult(call.id,outcome.success,outcome.data,outcome.state,outcome.code)
         }catch(cancel:CancellationException){throw cancel}catch(_:Exception){ToolResult(call.id,false,"연결 인자 또는 계정 설정을 확인해주세요.",VerificationState.FAILED,"connection_failed")}
@@ -168,7 +169,8 @@ class ConnectionHub private constructor(private val context:Context,
             request.body?.let {body->connection.doOutput=true;connection.setRequestProperty("Content-Type",request.contentType);connection.outputStream.use {it.write(body.toByteArray(Charsets.UTF_8))}}
             val status=connection.responseCode
             if(status in 300..399&&status!=304)return@withContext ApiResponse(status,"{}")
-            if(status !in 200..299&&status!=304)return@withContext ApiResponse(status,"{}")
+            if(status !in 200..299&&status!=304)return@withContext ApiResponse(status,"{}",
+                hasRetryAfter=connection.getHeaderField("Retry-After")!=null)
             val bytes=java.io.ByteArrayOutputStream()
             if(status!=304)connection.inputStream.use {input->val buffer=ByteArray(8192);while(true){currentCoroutineContext().ensureActive();val count=input.read(buffer);if(count<0)break;require(bytes.size()+count<=2*1024*1024){"응답 크기 제한"};bytes.write(buffer,0,count)}}
             val decoder=Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
