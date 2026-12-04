@@ -9,9 +9,9 @@ permissions:
 env:
   # Run 53 published 2102. Local signed upgrades reserved 2103 through 2106.
   # Signed S26 canaries reserved 2150, 2152, 2154 and 2156. The next OTA starts at 2157.
-  # Run 118 built 2175. Locally signed pilot builds reached 2178.
+  # Run 154 reserved 2214 for a locally signed Galaxy canary.
   RELEASE_VERSION_OFFSET: 2060
-  LAST_LOCAL_PILOT_CODE: 2178
+  LAST_LOCAL_PILOT_CODE: 2214
   RELEASE_TRAIN_START_CODE: 2102
   ZIPHAP_OUTLOOK_CLIENT_ID: ${{ vars.ZIPHAP_OUTLOOK_CLIENT_ID }}
   ZIPHAP_OUTLOOK_TENANT: ${{ vars.ZIPHAP_OUTLOOK_TENANT }}
