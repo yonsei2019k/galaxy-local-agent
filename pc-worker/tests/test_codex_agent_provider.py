@@ -287,7 +287,7 @@ class OwnedProcessTreeTests(unittest.TestCase):
                     except ProcessLookupError:return False
                     try:
                         stat=Path(f"/proc/{descendant}/stat").read_text()
-                    except FileNotFoundError:
+                    except (FileNotFoundError, ProcessLookupError):
                         return False
                     return stat.rsplit(")",1)[1].split()[0] != "Z"
                 end=time.monotonic()+5
