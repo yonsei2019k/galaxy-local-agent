@@ -221,6 +221,28 @@ class Policy(unittest.TestCase):
         self.assertIsNone(agent.pending)
         agent._read.assert_not_called()
 
+    def test_two_popup_observation_timeouts_leave_the_action_unverified(self):
+        from unittest.mock import Mock
+
+        agent = b.BrowserAgent(profile='unused')
+        agent.page = Mock(target_id='original')
+        agent.page.call.side_effect = b.BrowserError('DEVTOOLS_TIMEOUT', 504)
+        agent._settle = Mock()
+        agent._read = Mock(side_effect=AssertionError('The original tab cannot verify an unread popup'))
+        agent.snapshot = {'id': 'old'}
+        agent.pending = object()
+
+        result = agent._observe_action('click', {'ref': 'e1'}, {'label': 'Next'}, {'original'},
+                                       'https://booking.example/find')
+
+        self.assertEqual(result, {
+            'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': 'POPUP_CONNECTION_LOST', 'dataOnly': True,
+        })
+        self.assertEqual(agent.page.call.call_count, 2)
+        self.assertIsNone(agent.snapshot)
+        self.assertIsNone(agent.pending)
+        agent._read.assert_not_called()
+
     def test_public_korail_lookup_block_is_not_a_transaction_receipt(self):
         known = 'https://www.korail.com/ticket/search/general'
         agent = b.BrowserAgent(profile='unused')

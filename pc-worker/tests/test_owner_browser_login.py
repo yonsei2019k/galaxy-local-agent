@@ -404,13 +404,29 @@ class OwnerLogin(unittest.TestCase):
                 def open_popup():
                     opened = agent.open({'url': origin + '/'})
                     control = next(e for e in opened['elements'] if e['label'] == '수강하기')
-                    # The active page socket still works while HTTP discovery is unavailable.
-                    with patch.object(agent, '_port', return_value=None):
-                        return agent.act({'snapshotId':opened['snapshotId'],'ref':control['ref'],'action':'click'})
+                    original_call = agent.page.call
+                    target_reads = 0
+
+                    def page_call(method, *args, **kwargs):
+                        nonlocal target_reads
+                        if method == 'Target.getTargets':
+                            target_reads += 1
+                            if target_reads == 2:
+                                raise browser.BrowserError('DEVTOOLS_TIMEOUT', 504)
+                        return original_call(method, *args, **kwargs)
+
+                    # Fail the first observation after dispatch, while the live socket
+                    # still works and the test browser's HTTP check is unavailable.
+                    with patch.object(agent, '_port', return_value=None), patch.object(agent.page, 'call', page_call), \
+                            patch.object(agent, '_click', wraps=agent._click) as click:
+                        result = agent.act({'snapshotId':opened['snapshotId'],'ref':control['ref'],'action':'click'})
+                    return result, target_reads, click.call_count
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(open_popup)
-                    result = wait_for_worker(future, context.pages[0])
+                    result, target_reads, clicks = wait_for_worker(future, context.pages[0])
                 self.assertEqual(result['url'], origin + '/player')
+                self.assertEqual(target_reads, 3)
+                self.assertEqual(clicks, 1)
                 self.assertIn('동영상 재생', [e['label'] for e in result['elements']])
         finally:
             agent.dispose()

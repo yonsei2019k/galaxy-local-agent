@@ -1000,10 +1000,15 @@ class BrowserAgent:
         source = urllib.parse.urlsplit(source_url)
         if source.scheme != 'https':
             return
-        try:
-            targets = opener.call('Target.getTargets', timeout=3)['targetInfos']
-        except (BrowserError, OSError, ValueError, KeyError):
-            return
+        for _ in range(2):
+            try:
+                targets = opener.call('Target.getTargets', timeout=3)['targetInfos']
+                break
+            except (BrowserError, OSError, ValueError, KeyError):
+                # Retry only the observation. The action may already have opened a tab.
+                continue
+        else:
+            return 'POPUP_CONNECTION_LOST'
         opened = [t for t in targets if t['targetId'] not in before and t.get('type') == 'page' and
                   t.get('openerId') == opener.target_id]
         if not opened:
@@ -1029,7 +1034,7 @@ class BrowserAgent:
                 return 'EXTERNAL_POPUP'
         except (BrowserError, OSError, ValueError):
             new_page.close()
-            raise
+            return 'POPUP_CONNECTION_LOST'
         self.page = new_page
         opener.close()
         self.snapshot = None
