@@ -353,7 +353,9 @@ class ConnectionContractsTest {
         assertFalse(withheld.data.contains("private note"))
 
         val wait = Host().apply { responses += ApiResponse(503, "{}", hasRetryAfter = true) }
-        assertFalse(ConnectionRuntime(wait).execute(read).success)
+        val waiting = ConnectionRuntime(wait).execute(read)
+        assertFalse(waiting.success)
+        assertEquals("service_requested_delay", waiting.code)
         assertEquals(1, wait.sent.size)
     }
     @Test fun paginationAndLargeResultsRemainExplicitlyPartial()=runBlocking {

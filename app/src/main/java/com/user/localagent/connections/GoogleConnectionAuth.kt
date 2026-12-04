@@ -8,6 +8,7 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.user.localagent.core.connections.ConnectedService
 import com.user.localagent.core.connections.GoogleAuthorizationPlan
 import com.user.localagent.core.connections.ConnectionAccess
@@ -19,6 +20,12 @@ import kotlinx.coroutines.withContext
 
 class GoogleConsentNeeded(val pending:PendingIntent):IllegalStateException("구글 연결 화면에서 계정과 권한을 확인해주세요.")
 internal class GoogleAuthorizationRejected:IllegalStateException("Google 계정을 다시 연결해 주세요.")
+
+internal fun googleAuthorizationStatus(code: Int): Int = when (code) {
+    CommonStatusCodes.NETWORK_ERROR -> 503
+    CommonStatusCodes.TIMEOUT -> 504
+    else -> 401
+}
 
 class GoogleConnectionAuth(context:Context,private val store:ConnectionStore) {
     private val client=Identity.getAuthorizationClient(context.applicationContext)

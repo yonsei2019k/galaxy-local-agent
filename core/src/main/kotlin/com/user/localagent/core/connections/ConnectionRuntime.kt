@@ -92,6 +92,8 @@ class ConnectionRuntime(private val host:ConnectionHost) {
                 verifyReadAccess()
                 if(host.access(plan.service)!=access)return@withLock fail("connection_changed")
                 if(response.status==304&&candidate!=null)return@withLock readOutcome(call,candidate.body,true)
+                if (response.status in setOf(502, 503, 504) && response.hasRetryAfter)
+                    return@withLock fail("service_requested_delay")
                 if(response.status !in 200..299)return@withLock httpFailure(response.status,false)
                 if(call.name=="read_drive_text_file")require(response.contentType.startsWith("text/")||response.contentType.contains("json")){"not_a_text_file"}
                 val outcome=readOutcome(call,response.body,false)

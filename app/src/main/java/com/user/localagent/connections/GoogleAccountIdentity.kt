@@ -5,6 +5,8 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.serialization.json.*
 
+internal class GoogleIdentityUnavailable(val status: Int, val hasRetryAfter: Boolean) : IllegalStateException()
+
 data class VerifiedGoogleAccount(val principal:String,val email:String) {
     override fun toString()="VerifiedGoogleAccount(identity withheld)"
 }
@@ -23,8 +25,7 @@ object GoogleAccountIdentity {
             connection.instanceFollowRedirects=false;connection.connectTimeout=10_000;connection.readTimeout=10_000
             connection.setRequestProperty("Authorization","Bearer $token");connection.setRequestProperty("Cache-Control","no-store")
             val status=connection.responseCode
-            if(status==401)throw GoogleAuthorizationRejected()
-            check(status==200){"구글 계정 식별 정보를 확인하지 못했습니다."}
+            verifyStatus(status, connection.getHeaderField("Retry-After") != null)
             val output=java.io.ByteArrayOutputStream()
             connection.inputStream.use {input->val buffer=ByteArray(2048);while(true){val count=input.read(buffer);if(count<0)break;require(output.size()+count<=16_384);output.write(buffer,0,count)}}
             val data=Json.parseToJsonElement(output.toString(Charsets.UTF_8.name())).jsonObject
@@ -35,5 +36,11 @@ object GoogleAccountIdentity {
             synchronized(cache){cache[key]=Cached(account,now);while(cache.size>8)cache.remove(cache.keys.first())}
             return account
         }finally{connection.disconnect()}
+    }
+
+    internal fun verifyStatus(status: Int, hasRetryAfter: Boolean) {
+        if (status == 401) throw GoogleAuthorizationRejected()
+        if (status in setOf(429, 502, 503, 504)) throw GoogleIdentityUnavailable(status, hasRetryAfter)
+        check(status == 200) { "구글 계정 식별 정보를 확인하지 못했습니다." }
     }
 }

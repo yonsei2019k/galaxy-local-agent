@@ -8,6 +8,7 @@ import com.user.localagent.core.ToolResult
 import com.user.localagent.core.VerificationState
 import com.user.localagent.core.connections.*
 import java.net.URL
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 import kotlinx.coroutines.CancellationException
@@ -54,9 +55,11 @@ class ConnectionHub private constructor(private val context:Context,
                 catch(cancel:CancellationException){throw cancel}
                 catch(_:GoogleConsentNeeded){requireGoogleReconnect(service,expectedAccess);return ApiResponse(401,"{}")}
                 catch(_:GoogleAuthorizationRejected){requireGoogleReconnect(service,expectedAccess);return ApiResponse(401,"{}")}
+                catch(error:GoogleIdentityUnavailable){return ApiResponse(error.status,"{}",hasRetryAfter=error.hasRetryAfter)}
+                catch(_:SocketTimeoutException){return ApiResponse(504,"{}")}
                 catch(error:ApiException){
                     if(service.google&&error.statusCode==CommonStatusCodes.SIGN_IN_REQUIRED)requireGoogleReconnect(service,expectedAccess)
-                    return ApiResponse(401,"{}")
+                    return ApiResponse(if(service.google)googleAuthorizationStatus(error.statusCode) else 401,"{}")
                 }
                 catch(_:Exception){return ApiResponse(401,"{}")}
             if(!service.google && !service.outlook && tokenPrincipal(token)!=state.principal)return ApiResponse(401,"{}")
