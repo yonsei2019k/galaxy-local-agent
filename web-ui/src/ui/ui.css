@@ -1,0 +1,81 @@
+/* Design 2.0 shared components (2026-12-05). Same names and sizes as the Compose parts in ZipComponents.kt:
+   TopBar, LargeTitle, ListGroup/ListRow, StatusChip, Pill, Sheet. Every value comes from tokens.css.
+   Rules: white page, one light grey for groups, no lines or borders (space separates: 4 between rows, 24 between
+   groups), black line icons only inside buttons, clay icons only at the leading edge of rows and in empty states.
+   Class names use the zu- prefix so they never collide with the older screen styles. */
+
+.zu-page { background: var(--color-page); color: var(--color-text-strong); font-family: var(--font-ui); }
+.zu-groups { display: flex; flex-direction: column; gap: var(--group-gap); }
+
+/* 1. Top bar: left button, centre slot, one optional right action; 56 high. */
+.zu-topbar { display: grid; grid-template-columns: var(--touch-min) minmax(0, 1fr) minmax(var(--touch-min), auto); align-items: center; gap: var(--space-2); min-height: var(--top-bar-height); padding: 0 var(--space-2); }
+.zu-topbar-center { display: flex; justify-content: center; align-items: center; min-width: 0; }
+.zu-topbar-title { margin: 0; overflow: hidden; color: var(--color-text-strong); font-size: var(--type-title-size); font-weight: var(--type-title-weight); line-height: var(--type-title-line); text-overflow: ellipsis; white-space: nowrap; }
+.zu-topbar-end { display: flex; justify-content: flex-end; }
+
+/* Round icon button: 40 circle inside a 48 touch target, one black line icon. */
+.zu-iconbutton { display: grid; place-items: center; width: var(--touch-min); height: var(--touch-min); padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; color: var(--color-text-strong); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.zu-iconbutton > span { display: grid; place-items: center; width: var(--icon-button); height: var(--icon-button); border-radius: var(--radius-pill); background: var(--color-group); }
+.zu-iconbutton:hover > span, .zu-iconbutton:active > span { background: var(--color-group-pressed); }
+.zu-iconbutton svg { width: 20px; height: 20px; }
+
+/* 2. Large title: 28/900. */
+.zu-largetitle { display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-1) var(--gutter) var(--space-3); }
+.zu-largetitle h1 { margin: 0; color: var(--color-text-strong); font-size: var(--type-display-size); font-weight: var(--type-display-weight); line-height: var(--type-display-line); letter-spacing: var(--ls-display); }
+.zu-largetitle p { margin: 0; color: var(--color-text-secondary); font-size: var(--type-body-size); line-height: var(--type-body-line); }
+
+/* 3. Grouped list: grey group (radius 20), rows 4 apart, no dividers. */
+.zu-group { display: flex; flex-direction: column; gap: var(--space-2); margin: 0; }
+.zu-group-label { margin: 0; padding: 0 var(--space-3); color: var(--color-text-secondary); font-size: var(--type-small-size); font-weight: var(--type-small-weight-strong); line-height: var(--type-small-line); }
+.zu-group-rows { display: flex; flex-direction: column; gap: var(--row-gap); margin: 0; padding: var(--row-gap); border-radius: var(--radius-card); background: var(--color-group); list-style: none; }
+.zu-group-rows > li { display: block; }
+.zu-row { display: flex; align-items: center; gap: var(--space-3); box-sizing: border-box; width: 100%; min-height: var(--row-min-height); padding: 6px var(--space-3); border: 0; border-radius: var(--space-4); background: transparent; color: inherit; font: inherit; text-align: left; -webkit-tap-highlight-color: transparent; }
+button.zu-row { cursor: pointer; }
+button.zu-row:hover, button.zu-row:active { background: var(--color-group-pressed); }
+.zu-row:disabled, .zu-row[aria-disabled="true"] { opacity: .45; cursor: default; }
+.zu-row .clay { flex: none; width: var(--clay-icon); height: var(--clay-icon); }
+.zu-row-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.zu-row-title { color: var(--color-text-strong); font-size: var(--type-body-size); font-weight: var(--type-body-weight-strong); line-height: var(--type-body-line); overflow-wrap: anywhere; }
+.zu-row-secondary { color: var(--color-text-secondary); font-size: var(--type-small-size); font-weight: var(--type-small-weight); line-height: var(--type-small-line); overflow-wrap: anywhere; }
+.zu-row-value { flex: none; color: var(--color-text-secondary); font-size: var(--type-body-size); line-height: var(--type-body-line); white-space: nowrap; }
+.zu-row-chevron { flex: none; display: grid; color: var(--color-text-secondary); }
+.zu-row-chevron svg { width: 20px; height: 20px; }
+.zu-row-chevron .icon-soft { display: none; }
+
+/* 4. Status chip: ok / attention / neutral, 24 high. */
+.zu-chip { display: inline-flex; flex: none; align-items: center; min-height: var(--chip-height); padding: 0 10px; border-radius: var(--radius-pill); font-size: var(--type-small-size); font-weight: var(--type-small-weight-strong); line-height: var(--type-small-line); white-space: nowrap; }
+.zu-chip--ok { background: var(--color-status-ok-soft); color: var(--color-status-ok); }
+.zu-chip--attention { background: var(--color-status-attention-soft); color: var(--color-status-attention); }
+.zu-chip--neutral { background: var(--color-status-neutral-soft); color: var(--color-status-neutral); }
+
+/* 5. Pill: primary black, secondary light grey; regular 48, small drawn 36 inside a 48 touch target. */
+.zu-pill { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); box-sizing: border-box; min-height: var(--pill-height); padding: 0 20px; border: 0; border-radius: var(--radius-pill); font: inherit; font-size: var(--type-body-size); font-weight: var(--type-body-weight-strong); line-height: var(--type-body-line); white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.zu-pill svg { width: 20px; height: 20px; flex: none; }
+.zu-pill--primary { background: var(--color-primary); color: var(--color-on-primary); }
+.zu-pill--primary:hover, .zu-pill--primary:active { background: var(--color-primary-pressed); }
+.zu-pill--secondary { background: var(--color-group); color: var(--color-text-strong); }
+.zu-pill--secondary:hover, .zu-pill--secondary:active, .zu-group-rows .zu-pill--secondary { background: var(--color-group-pressed); }
+.zu-pill--small { min-height: var(--pill-small-height); padding: 0 14px; }
+.zu-pill--small::after { content: ""; position: absolute; inset: calc((var(--pill-small-height) - var(--touch-min)) / 2) 0; }
+.zu-pill--full { display: flex; width: 100%; }
+.zu-pill:disabled { opacity: .45; cursor: default; }
+
+/* 6. Bottom sheet: white, top radius 20, 36x4 handle, title, list rows. */
+.zu-sheet { position: fixed; inset: auto 0 0 0; box-sizing: border-box; width: 100%; max-width: 40rem; max-height: 90dvh; margin: 0 auto; padding: 0; border: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; background: var(--color-page); color: var(--color-text-strong); font-family: var(--font-ui); box-shadow: var(--shadow-sheet); overflow-y: auto; overscroll-behavior: contain; }
+.zu-sheet::backdrop { background: rgba(17, 17, 20, .32); }
+.zu-sheet-body { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 max(var(--gutter), env(safe-area-inset-right)) calc(var(--space-6) + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left)); }
+.zu-sheet-handle { display: grid; place-items: center; align-self: stretch; height: var(--touch-min); margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.zu-sheet-handle::before { content: ""; width: var(--sheet-handle-width); height: var(--sheet-handle-height); border-radius: var(--radius-pill); background: var(--color-group-pressed); }
+.zu-sheet-title { margin: 0; padding: 0 var(--space-3); color: var(--color-text-strong); font-size: var(--type-title-size); font-weight: var(--type-title-weight); line-height: var(--type-title-line); }
+.zu-sheet .zu-group-rows { padding: 0; background: transparent; }
+
+/* Only the black line of icons inside buttons; the soft fill is not part of the 2.0 button look. */
+.zu-iconbutton .icon-soft, .zu-pill .icon-soft { display: none; }
+
+.zu-iconbutton:focus-visible, .zu-row:focus-visible, .zu-pill:focus-visible, .zu-sheet-handle:focus-visible { outline: 2px solid var(--color-text-strong); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .zu-sheet[open] { animation: zu-sheet-in var(--motion-base) var(--ease-out); }
+  .zu-row, .zu-pill, .zu-iconbutton > span { transition: background-color var(--motion-fast) var(--ease-out); }
+}
+@keyframes zu-sheet-in { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
