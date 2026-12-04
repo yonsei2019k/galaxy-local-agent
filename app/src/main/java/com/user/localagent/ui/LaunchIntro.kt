@@ -63,9 +63,13 @@ internal fun launchIntroVisible(
     return if (videoStarted) !videoDone else elapsedMs < LAUNCH_INTRO_MIN_MS
 }
 
+/** Spoken name of the intro: the app name 집합 stays; the character is called by the owner's name. */
+internal fun launchIntroDescription(name: String): String =
+    "집합 시작 화면, ${CharacterPreference.normalizeName(name) ?: CharacterPreference.DEFAULT_NAME}의 인사, 누르면 넘어가요"
+
 /** Branding for the first chat render. It never owns input or delays WebView readiness. */
 @Composable
-internal fun LaunchIntro(chatReady: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+internal fun LaunchIntro(chatReady: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier, name: String = CharacterPreference.DEFAULT_NAME) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var play by remember { mutableStateOf(false) }
     val animationsOn = remember { ValueAnimator.areAnimatorsEnabled() }
@@ -95,7 +99,7 @@ internal fun LaunchIntro(chatReady: Boolean, onDismiss: () -> Unit, modifier: Mo
     }
     Box(
         modifier.background(ZipHapTokens.Bg)
-            .semantics { contentDescription = "집합 시작 화면, 누르면 넘어가요" }
+            .semantics { contentDescription = launchIntroDescription(name) }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "건너뛰기") { dismissed = true },
         contentAlignment = Alignment.Center,
     ) {

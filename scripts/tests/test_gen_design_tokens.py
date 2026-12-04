@@ -119,6 +119,62 @@ class GenDesignTokensTest(unittest.TestCase):
             self.assertGreaterEqual(ratio(colors["text-sub"], colors[bg]), 4.5)
             self.assertGreaterEqual(ratio(colors["text-faint"], colors[bg]), 4.5)
 
+    def test_design2_type_scale_and_deprecation_comments(self):
+        sample = {**SAMPLE,
+                  "type": {"title": {"size": 17, "weight": 700, "line": 24},
+                           "small": {"size": 12, "weight": 400, "line": 16, "weight-strong": 600}},
+                  "deprecated": {"fs.caption": "use type small"}}
+        css, kt = gen.generate(sample)
+        self.assertIn("--type-title-size: 17px;", css)
+        self.assertIn("--type-title-weight: 700;", css)
+        self.assertIn("--type-small-weight-strong: 600;", css)
+        self.assertIn("val TypeTitleSize = 17.sp", kt)
+        self.assertIn("const val TypeTitleWeight = 700", kt)
+        self.assertIn("val TypeSmallLine = 16.sp", kt)
+        self.assertIn("--fs-caption: 12px; /* deprecated: use type small */", css)
+        self.assertIn("val FsCaption = 12.sp // deprecated: use type small", kt)
+
+    def test_rejects_bad_type_and_deprecation(self):
+        for bad in ({"title": {"size": 17, "weight": 700}}, {"title": {"size": 17, "weight": 750, "line": 24}},
+                    {"title": {"size": 17, "weight": 700, "line": 12}}, {"title": {"size": 17, "weight": 700, "line": 24, "x": 1}}):
+            with self.assertRaises(ValueError):
+                gen.generate({**SAMPLE, "type": bad})
+        with self.assertRaisesRegex(ValueError, "names no token"):
+            gen.generate({**SAMPLE, "deprecated": {"fs.missing": "x"}})
+        with self.assertRaises(ValueError):
+            gen.generate({**SAMPLE, "deprecated": {"fs.caption": "a */ b"}})
+
+    def test_design2_tokens_in_source(self):
+        tokens = json.loads(gen.SOURCE.read_text(encoding="utf-8"))
+        scale = {name: (spec["size"], spec["weight"]) for name, spec in tokens["type"].items()}
+        self.assertEqual(scale, {"display": (28, 900), "title": (17, 700), "body": (15, 400), "small": (12, 400)})
+        self.assertEqual(tokens["type"]["small"]["weight-strong"], 600)
+        self.assertEqual([tokens["space"][k] for k in ("1", "2", "3", "4", "6")], [4, 8, 12, 16, 24])
+        self.assertEqual((tokens["layout"]["row-gap"], tokens["layout"]["group-gap"]), (4, 24))
+        self.assertEqual((tokens["radius"]["card"], tokens["radius"]["pill"]), (20, 999))
+        self.assertEqual((tokens["color"]["page"], tokens["color"]["group"]), ("#FFFFFF", "#F4F4F7"))
+        self.assertEqual((tokens["control"]["clay-icon"], tokens["control"]["touch-min"]), (28, 48))
+        for tone in ("ok", "attention", "neutral"):
+            self.assertIn(f"status-{tone}", tokens["color"])
+            self.assertIn(f"status-{tone}-soft", tokens["color"])
+
+    def test_design2_text_pairs_pass_aa(self):
+        def lum(h):
+            c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+            return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+        def ratio(a, b):
+            hi, lo = sorted((lum(a), lum(b)), reverse=True)
+            return (hi + 0.05) / (lo + 0.05)
+
+        c = json.loads(gen.SOURCE.read_text(encoding="utf-8"))["color"]
+        pairs = [("text-strong", "page"), ("text-strong", "group"), ("text-secondary", "page"), ("text-secondary", "group"),
+                 ("on-primary", "primary"), ("text-strong", "group-pressed")]
+        pairs += [(f"status-{t}", f"status-{t}-soft") for t in ("ok", "attention", "neutral")]
+        for fg, bg in pairs:
+            self.assertGreaterEqual(ratio(c[fg], c[bg]), 4.5, (fg, bg))
+
 
 class CheckModeTest(unittest.TestCase):
     def run_check(self, css_bytes, kt_bytes, stale_colors=False):

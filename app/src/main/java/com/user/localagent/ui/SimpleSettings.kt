@@ -3,22 +3,13 @@ package com.user.localagent.ui
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
 
 internal enum class SettingsPage(val title: String) {
     HOME("설정"),
@@ -27,71 +18,50 @@ internal enum class SettingsPage(val title: String) {
     UPDATES("앱 업데이트"),
 }
 
-/** A settings destination as one white card with an icon tile row (2.0); grouped pages use [SettingsRow]. */
+/** A settings destination on its own: one [ZipListGroup] holding one [SettingsRow]. */
 @Composable
 internal fun SettingsEntry(
     title: String,
     description: String,
-    @DrawableRes icon: Int? = null,
-    tone: ZipTone = ZipTone.Cobalt,
+    @DrawableRes clay: Int? = null,
     onOpen: () -> Unit,
 ) {
-    ZipCard(Modifier.fillMaxWidth()) {
-        SettingsRow(title, description, icon, tone, onOpen)
-    }
+    ZipListGroup { SettingsRow(title, description, clay, onOpen) }
 }
 
-/** One navigating row inside a settings [ZipSection]: icon tile, title, grey description and a chevron. */
+/** One navigating row inside a settings [ZipListGroup]: clay icon, title, grey description and a chevron. */
 @Composable
 internal fun SettingsRow(
     title: String,
     description: String,
-    @DrawableRes icon: Int? = null,
-    tone: ZipTone = ZipTone.Cobalt,
+    @DrawableRes clay: Int? = null,
     onOpen: () -> Unit,
 ) {
-    ZipRow(title = title, subtitle = description, icon = icon, iconTone = tone, onClick = onOpen,
-        modifier = Modifier.heightIn(min = 64.dp))
+    ZipListRow(title, clay = clay, secondary = description, onClick = onOpen)
 }
 
 /**
- * A settings group that opens in place: collapsed it is a [SettingsEntry]; expanded it is one white card with the
- * icon tile, title and a "접기" action. [flush] lets row content (ZipMenuRow) reach the card edges.
+ * A settings item whose details open in a bottom sheet (design 2.0: no expanding cards; one screen, one task).
+ * The row stays where the old expanding card was; the same content renders inside the [ZipSheet].
  */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsDisclosure(
     title: String,
     description: String,
-    @DrawableRes icon: Int? = null,
-    tone: ZipTone = ZipTone.Cobalt,
-    flush: Boolean = false,
+    @DrawableRes clay: Int? = null,
     content: @Composable () -> Unit,
 ) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    if (!expanded) {
-        SettingsEntry(title, description, icon, tone) { expanded = true }
-    } else {
-        ZipCard(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 14.dp, end = 6.dp, top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                icon?.let { ZipMenuIcon(it, tone) }
-                Text(title, Modifier.weight(1f).semantics { heading() }, style = zipRowTitleStyle(),
-                    color = ZipHapColors.TextPrimary)
-                ZipPillButton("접기", { expanded = false }, container = ZipPillStyle.OnCard,
-                    contentDescription = "$title 접기")
-            }
-            Column(
-                Modifier.fillMaxWidth().padding(
-                    start = if (flush) 0.dp else 16.dp,
-                    end = if (flush) 0.dp else 16.dp,
-                    top = 4.dp,
-                    bottom = if (flush) 8.dp else 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) { content() }
+    var open by rememberSaveable { mutableStateOf(false) }
+    SettingsEntry(title, description, clay) { open = true }
+    if (open) {
+        ZipSheet(
+            onDismissRequest = { open = false },
+            modifier = Modifier.testTag("settings-sheet"),
+            title = title,
+            actions = { ZipSecondaryButton("닫기", { open = false }) },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(ZipHapTokens.Space2)) { content() }
         }
     }
 }

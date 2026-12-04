@@ -32,7 +32,7 @@ internal fun SettingsAssistantPanel(
     val runner = remember(app, context) { SettingsAssistantRunner(context, app) }
     val scope = rememberCoroutineScope()
     val messages = remember {
-        mutableStateListOf(false to SettingsReply("방구석 비서 집순이예요! 업데이트, 음성 인식, 앱 연결 같은 설정을 물어보세요."))
+        mutableStateListOf(false to SettingsReply("방구석 비서 ${CharacterPreference.withCopula(character.name)}! 업데이트, 음성 인식, 앱 연결 같은 설정을 물어보세요."))
     }
     var question by remember { mutableStateOf("") }
     var working by remember { mutableStateOf(false) }
@@ -62,7 +62,7 @@ internal fun SettingsAssistantPanel(
                                 SettingsPortrait(character)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ZipHapTokens.Space2)) {
                                     Text(reply.text, style = MaterialTheme.typography.bodyMedium)
-                                    if (shortcuts != null) Text(edit.label, color = ZipHapTokens.CobaltText,
+                                    if (shortcuts != null) Text(edit.label, color = ZipHapTokens.TextSecondary,
                                         style = MaterialTheme.typography.labelLarge)
                                 }
                                 if (shortcuts != null) ZipIcon(R.drawable.zi_chevron_right, null,
@@ -72,9 +72,9 @@ internal fun SettingsAssistantPanel(
                     } else {
                         ZipHapCard { Text(reply.text, style = MaterialTheme.typography.bodyMedium) }
                     }
-                    reply.link?.let { link -> ZipPillButton(link.label, { open(link) }, Modifier.padding(top = 4.dp)) }
+                    reply.link?.let { link -> ZipPill(link.label, { open(link) }, Modifier.padding(top = 4.dp), ZipPillKind.Secondary, ZipPillSize.Small) }
                     reply.chatDraft?.let { request ->
-                        ZipPillButton("일반 대화로 옮기기", {
+                        ZipPill("일반 대화로 옮기기", {
                             if(!moveToChat(request)){
                                 val detail="일반 대화가 준비되지 않았거나 이미 작성 중인 내용이 있어요. 요청은 여기에 남겨뒀어요."
                                 if(messages.last().second.text!=detail){
@@ -82,7 +82,7 @@ internal fun SettingsAssistantPanel(
                                     messages.add(false to SettingsReply(detail))
                                 }
                             }
-                        }, Modifier.padding(top = 4.dp), enabled = !working)
+                        }, Modifier.padding(top = 4.dp), ZipPillKind.Secondary, ZipPillSize.Small, enabled = !working)
                     }
                 }
             }
@@ -134,7 +134,7 @@ internal fun SettingsAssistantPanel(
 }
 
 @Composable
-private fun SettingsPortrait(character: CharacterPreference) {
+internal fun SettingsPortrait(character: CharacterPreference, size: androidx.compose.ui.unit.Dp = 64.dp) {
     val resources = LocalContext.current.resources
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, resources, character) {
         value = null
@@ -156,7 +156,7 @@ private fun SettingsPortrait(character: CharacterPreference) {
             }
         }
     }
-    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
     }
 }

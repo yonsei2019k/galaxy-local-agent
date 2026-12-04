@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from design/clay.json by scripts/gen-icons.py. Do not edit. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:pathData="M11 44.5 A13 2.2 0 1 0 37 44.5 A13 2.2 0 1 0 11 44.5 Z" android:fillColor="#2A1D14" android:fillAlpha="0.12" />
+    <path android:pathData="M17 11.2 H31 A11 11 0 0 1 42 22.2 V30.2 A11 11 0 0 1 31 41.2 H17 A11 11 0 0 1 6 30.2 V22.2 A11 11 0 0 1 17 11.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="6" android:endX="0" android:endY="46">
+                <item android:offset="0" android:color="#FF5DAAEE" />
+                <item android:offset="1" android:color="#FF3C8AD2" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M17 9 H31 A11 11 0 0 1 42 20 V28 A11 11 0 0 1 31 39 H17 A11 11 0 0 1 6 28 V20 A11 11 0 0 1 17 9 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="10" android:startY="6" android:endX="30" android:endY="42">
+                <item android:offset="0" android:color="#FFE3F2FF" />
+                <item android:offset="0.45" android:color="#FFAAD8FF" />
+                <item android:offset="1" android:color="#FF56A7EE" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M9 12.5 A6 1.8 0 1 0 21 12.5 A6 1.8 0 1 0 9 12.5 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.6" />
+    <path android:pathData="M15.5 19 H21 A5 5 0 0 1 26 24 V24 A5 5 0 0 1 21 29 H15.5 A5 5 0 0 1 10.5 24 V24 A5 5 0 0 1 15.5 19 Z" android:strokeColor="#1F66A8" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M27 19 H32.5 A5 5 0 0 1 37.5 24 V24 A5 5 0 0 1 32.5 29 H27 A5 5 0 0 1 22 24 V24 A5 5 0 0 1 27 19 Z" android:strokeColor="#1F66A8" android:strokeWidth="3.2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

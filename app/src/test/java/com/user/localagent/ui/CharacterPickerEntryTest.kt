@@ -11,7 +11,7 @@ class CharacterPickerEntryTest {
         val actions=AssistantShortcutActions { opened++ }
         actions.run(AssistantShortcut.CHANGE_CHARACTER)
         assertEquals(1,opened)
-        assertEquals("집순이 모습 바꾸기",AssistantShortcut.CHANGE_CHARACTER.label)
+        assertEquals("모습·이름 바꾸기",AssistantShortcut.CHANGE_CHARACTER.label)
     }
 
     @Test fun flagIsBoundedAndClearsOnlyForItsOwnEpoch(){

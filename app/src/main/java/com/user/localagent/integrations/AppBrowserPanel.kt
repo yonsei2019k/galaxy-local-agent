@@ -40,9 +40,7 @@ import com.user.localagent.ui.ZipFilledButton
 import com.user.localagent.ui.zipSwitchColors
 import com.user.localagent.ui.ZipHapColors
 import com.user.localagent.ui.ZipHapTokens
-import com.user.localagent.ui.ZipIconTile
 import com.user.localagent.ui.ZipMetalLockTile
-import com.user.localagent.ui.ZipTone
 import com.user.localagent.ui.ZipBulletText
 import com.user.localagent.ui.zipShadow
 
@@ -77,7 +75,7 @@ import com.user.localagent.ui.zipShadow
                     try{browser.removeSavedWebsite(site);savedSites=browser.savedWebsiteOrigins();vaultStatus=null}
                     catch(cancel:kotlinx.coroutines.CancellationException){throw cancel}
                     catch(_:Exception){vaultStatus="저장한 로그인을 지우지 못했어요."}
-                }}){Text("삭제",color=ZipTone.Coral.content)}
+                }}){Text("삭제",color=ZipHapTokens.CoralText)}
             }
             if(accessHistory.isNotEmpty()){
                 Text("최근 로그인 사용 시도",style=MaterialTheme.typography.titleSmall)
@@ -467,7 +465,7 @@ internal fun InlineNolConnection(
     Surface(modifier.zipShadow(ZipHapTokens.ShadowCard,MaterialTheme.shapes.large),shape=MaterialTheme.shapes.large,color=ZipHapColors.Surface){
         Column(Modifier.fillMaxSize().padding(10.dp),verticalArrangement=Arrangement.spacedBy(5.dp)){
             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                ZipIconTile(com.user.localagent.runtime.R.drawable.zi_home,tone=ZipTone.Coral,size=36.dp,iconSize=20.dp)
+                com.user.localagent.ui.ZipIllustration(com.user.localagent.runtime.R.drawable.zi_clay_phone,contentDescription=null,modifier=Modifier.size(ZipHapTokens.ClayIcon))
                 Text("NOL 계정 연결",style=MaterialTheme.typography.titleMedium)
             }
             val showingNaver=!failed&&!resetting&&!navigation.loading&&NolConnectionGuide.isNaverApproval(guide?.key)

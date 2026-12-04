@@ -180,7 +180,7 @@ fun ImageStudioPanel(app:AppContainer,onStatus:(String)->Unit,initialPrompt:Stri
     }
     Column(Modifier.fillMaxSize().imePadding()){
         LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(14.dp),contentPadding=PaddingValues(bottom=16.dp)){
-            item {Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ZipHapColors.CobaltSoft).padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+            item {Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(ZipHapTokens.Group).padding(4.dp),horizontalArrangement=Arrangement.spacedBy(4.dp)){
                 listOf(false to "새 이미지 만들기",true to "사진 편집").forEach {(edit,label)->
                     if(transform==edit)ZipFilledButton(onClick={transform=edit},enabled=!state.running,modifier=Modifier.weight(1f).heightIn(min=48.dp)){Text(label)}
                     else TextButton(onClick={transform=edit},enabled=!state.running,modifier=Modifier.weight(1f).heightIn(min=48.dp),shape=RoundedCornerShape(12.dp)){Text(label)}
@@ -254,7 +254,7 @@ fun ImageStudioPanel(app:AppContainer,onStatus:(String)->Unit,initialPrompt:Stri
                     Text("원래 작업의 모델·참고 사진·시드는 유지됩니다. ‘보관하고 새 작업’을 선택하면 원래 작업을 보관한 채 다른 모델로 새 작업을 준비할 수 있습니다.",style=MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                         ZipFilledButton(modifier=Modifier.heightIn(min=48.dp),onClick={runCatching{app.imageStudio.resumePc()}.onFailure{onStatus(it.message?:"복구 작업을 확인하지 못했습니다.")}}){Text("이어가기")}
-                        TextButton(modifier=Modifier.heightIn(min=48.dp),onClick={deletePcRecovery=true}){Text("복구 정보 삭제",color=ZipTone.Coral.content)}
+                        TextButton(modifier=Modifier.heightIn(min=48.dp),onClick={deletePcRecovery=true}){Text("복구 정보 삭제",color=ZipHapTokens.CoralText)}
                     }
                     ZipOutlinedButton(modifier=Modifier.heightIn(min=48.dp),onClick={app.imageStudio.archivePcRecovery()}){Text("보관하고 새 작업")}
                 }else{
@@ -274,7 +274,7 @@ fun ImageStudioPanel(app:AppContainer,onStatus:(String)->Unit,initialPrompt:Stri
                         catch(error:Exception){onStatus(error.message?:"이미지 표시 설정을 바꾸지 못했습니다.")}
                         finally {changingResult=false}
                     }}){Text(if(state.outputHidden)"다시 보기" else "결과 숨기기")}
-                    TextButton(enabled=!state.running&&!saving&&!changingResult,onClick={deleteResultPath=path}){Text("결과 삭제",color=ZipTone.Coral.content)}
+                    TextButton(enabled=!state.running&&!saving&&!changingResult,onClick={deleteResultPath=path}){Text("결과 삭제",color=ZipHapTokens.CoralText)}
                 }
             }}
             item {Box(Modifier.fillMaxWidth().aspectRatio(1f).zipShadow(ZipHapTokens.ShadowCard,RoundedCornerShape(ZipHapTokens.RadiusCard)).clip(RoundedCornerShape(ZipHapTokens.RadiusCard)).background(ZipHapColors.Surface),contentAlignment=Alignment.Center){
@@ -356,7 +356,7 @@ fun ImageStudioPanel(app:AppContainer,onStatus:(String)->Unit,initialPrompt:Stri
                 Text("배포자의 SHA-256을 확인한 호환 safetensors·GGUF 파일을 가져올 수 있습니다. 모델 구성과 생성 엔진이 맞아야 실행할 수 있습니다.",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
                 ZipOutlinedTextField(value=sourceHash,onValueChange={if(it.length<=64)sourceHash=it.trim()},label={Text("배포자 SHA-256 · 64자리")},modifier=Modifier.fillMaxWidth(),singleLine=true)
                 ZipOutlinedButton(modifier=Modifier.heightIn(min=48.dp),enabled=!state.running&&!model.downloading&&!importing&&sourceHash.matches(Regex("[a-fA-F0-9]{64}")),onClick={importPicker.launch(arrayOf("application/octet-stream","*/*"))}){Text(if(importing)"모델 확인 중" else "모델 파일 선택")}
-                if(model.available)TextButton(modifier=Modifier.heightIn(min=48.dp),enabled=!state.running&&!model.downloading&&!importing,onClick={deleteModel=true}){Text("이미지 모델 파일 삭제",color=ZipTone.Coral.content)}
+                if(model.available)TextButton(modifier=Modifier.heightIn(min=48.dp),enabled=!state.running&&!model.downloading&&!importing,onClick={deleteModel=true}){Text("이미지 모델 파일 삭제",color=ZipHapTokens.CoralText)}
                 if(pc.paired&&pc.preferPcImages)Text("복구 지원 PC에서는 중간 계산과 미수신 결과를 사용자 계정으로 암호화해 최대 24시간 보관합니다. 휴대폰 저장 확인·명시 취소 시 정리합니다.",style=MaterialTheme.typography.bodySmall)
                 ZipInsetDivider(inset = 0.dp)
                 Text(if(pc.paired&&pc.preferPcImages)if(pc.imageModelId==com.user.localagent.core.PcImageModelCatalog.SDXL_ID)"선택 모델: SDXL 1.0 · Q4_K\n라이선스: CreativeML Open RAIL++-M"else"선택 모델: $pcModelTitle\n라이선스: Apache 2.0"else if(model.qualityModel||!model.available)"선택 모델: SDXL 1.0 · Q4_K\n라이선스: CreativeML Open RAIL++-M"else"선택 모델: 기존 DreamShaper 8 LCM\n라이선스: CreativeML OpenRAIL-M",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)

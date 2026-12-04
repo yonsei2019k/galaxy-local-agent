@@ -9,13 +9,35 @@ export type CharacterFace = CharacterExpr | 'worried'
 /** What the app is doing right now, chosen from real app state (useCharacterMood). */
 export type CharacterSituation = 'idle' | 'greeting' | 'listening' | 'thinking' | 'working' | 'waiting' | 'confirm' | 'done' | 'blocked'
 
-export interface CharacterChoice { variant: CharacterVariant; color: CharacterColor; expr: CharacterExpr }
+/** `name` is the owner's name for the character; older saved values have none and use DEFAULT_CHARACTER_NAME. */
+export interface CharacterChoice { variant: CharacterVariant; color: CharacterColor; expr: CharacterExpr; name?: string }
+
+/** The name used when the owner has not chosen another one. */
+export const DEFAULT_CHARACTER_NAME = '집순이'
+export const CHARACTER_NAME_MAX = 12
+// Same rule as CharacterPreference.normalizeName in Kotlin: Hangul, Latin letters and digits, single spaces between words.
+const NAME_WORD = '[A-Za-z0-9\u3131-\u318E\uAC00-\uD7A3]+'
+const NAME_PATTERN = new RegExp(`^${NAME_WORD}(?: ${NAME_WORD})*$`)
+
+/** Trims and NFC-normalizes a typed name; returns null when it is empty, longer than 12 or has other characters. */
+export function normalizeCharacterName(raw: string): string | null {
+  const name = raw.normalize('NFC').trim()
+  if (!name || [...name].length > CHARACTER_NAME_MAX || !NAME_PATTERN.test(name)) return null
+  return name
+}
+
+/** The name to show: the saved one when valid, otherwise 집순이. */
+export function characterName(choice: CharacterChoice | null | undefined): string {
+  const name = choice?.name
+  return name !== undefined && normalizeCharacterName(name) === name ? name : DEFAULT_CHARACTER_NAME
+}
 
 export function isCharacterChoice(value: unknown): value is CharacterChoice {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false
   const choice = value as Partial<CharacterChoice>
   return VARIANTS.some(item => item.id === choice.variant) &&
-    COLORS.some(item => item.id === choice.color) && EXPR_OPTIONS.some(item => item.id === choice.expr)
+    COLORS.some(item => item.id === choice.color) && EXPR_OPTIONS.some(item => item.id === choice.expr) &&
+    (choice.name === undefined || (typeof choice.name === 'string' && normalizeCharacterName(choice.name) === choice.name))
 }
 
 export const DEFAULT_CHARACTER: CharacterChoice = { variant: 'bear', color: 'butter', expr: 'basic' }
@@ -102,3 +124,14 @@ export const EXPR_OPTIONS: { id: CharacterExpr; label: string }[] = [
   { id: 'basic', label: '기본' }, { id: 'smile', label: '웃음' }, { id: 'focus', label: '집중' },
   { id: 'surprise', label: '놀람' }, { id: 'sleepy', label: '졸림' }, { id: 'wink', label: '윙크' },
 ]
+
+/** True when the last letter is a Hangul syllable with a final consonant (picks 이에요/예요, 과/와). */
+export function endsWithConsonant(word: string): boolean {
+  const code = word.trim().codePointAt(word.trim().length - 1) ?? 0
+  return code >= 0xAC00 && code <= 0xD7A3 && (code - 0xAC00) % 28 !== 0
+}
+
+/** "<name>예요" or "<name>이에요" for the assistant's name. */
+export function withCopula(name: string): string {
+  return `${name}${endsWithConsonant(name) ? '이에요' : '예요'}`
+}

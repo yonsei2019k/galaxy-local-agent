@@ -1,29 +1,25 @@
 /* Generated from design/tokens.json by scripts/gen-design-tokens.py. Do not edit. */
 :root {
-  --color-bg: #F7F6F3;
+  --color-bg: #F7F6F3; /* deprecated: design 2.0: the page is white; use page */
   --color-surface: #FFFFFF;
   --color-surface-sunken: #F1F0EC;
-  --color-divider: #EAE8E2;
+  --color-divider: #EAE8E2; /* deprecated: design 2.0: no lines; groups are separated by space */
   --color-text: #222327;
   --color-text-sub: #53565E;
   --color-text-faint: #64656C;
   --color-muted: #595B62;
-  --color-line: #DEDCD5;
+  --color-line: #DEDCD5; /* deprecated: design 2.0: no lines or borders */
   --color-cobalt: #3355F0;
   --color-cobalt-text: #2E4BE0;
-  --color-cobalt-soft: #E6EBFF;
   --color-coral: #C9401F;
   --color-coral-text: #B83C1D;
-  --color-coral-soft: #FFE9E2;
+  --color-coral-soft: #FFE9E2; /* deprecated: goes with ZipIconTile tiles; use clay icons */
   --color-mint: #0B7F5D;
   --color-mint-text: #0B7A5B;
-  --color-mint-soft: #DDF7EE;
+  --color-mint-soft: #DDF7EE; /* deprecated: use status-ok-soft */
   --color-sun: #FFB020;
   --color-sun-text: #8A5A00;
-  --color-sun-soft: #FFF3D6;
-  --color-lilac: #7C4DEB;
-  --color-lilac-text: #6D3FE0;
-  --color-lilac-soft: #F0E9FF;
+  --color-sun-soft: #FFF3D6; /* deprecated: use status-attention-soft */
   --color-ink: #252529;
   --color-ink-hover: #38383D;
   --color-on-ink: #FFFFFF;
@@ -37,43 +33,82 @@
   --color-night-card: #22212A;
   --color-night-text: #F5F4F8;
   --color-night-muted: #B4B1BF;
+  --color-page: #FFFFFF;
+  --color-group: #F4F4F7;
+  --color-group-pressed: #EBEBEF;
+  --color-primary: #111114;
+  --color-primary-pressed: #2A2A30;
+  --color-on-primary: #FFFFFF;
+  --color-text-strong: #111114;
+  --color-text-secondary: #6A6874;
+  --color-status-ok: #177A46;
+  --color-status-ok-soft: #E3F6EB;
+  --color-status-attention: #8A5300;
+  --color-status-attention-soft: #FFF1D6;
+  --color-status-neutral: #55535E;
+  --color-status-neutral-soft: #EBEBEF;
+  --color-focus-ring: #8C8A99;
   --shadow-card: 0 1px 3px rgba(36,33,29,0.04), 0 4px 14px rgba(36,33,29,0.035);
   --shadow-sheet: 0 -8px 32px rgba(23,27,51,0.12);
   --shadow-float: 0 4px 14px rgba(23,27,51,0.16), 0 1px 3px rgba(23,27,51,0.08);
   --font-ui: 'SUIT Variable', 'SUIT', 'Pretendard', system-ui, sans-serif;
   --font-display: 'Jua', 'SUIT Variable', sans-serif;
+  --type-display-size: 28px;
+  --type-display-weight: 900;
+  --type-display-line: 34px;
+  --type-title-size: 17px;
+  --type-title-weight: 700;
+  --type-title-line: 24px;
+  --type-body-size: 15px;
+  --type-body-weight: 400;
+  --type-body-line: 22px;
+  --type-body-weight-strong: 600;
+  --type-small-size: 12px;
+  --type-small-weight: 400;
+  --type-small-line: 16px;
+  --type-small-weight-strong: 600;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
-  --space-5: 20px;
+  --space-5: 20px; /* deprecated: design 2.0 spacing is 4, 8, 12, 16, 24 */
   --space-6: 24px;
-  --space-7: 32px;
-  --space-8: 40px;
+  --space-7: 32px; /* deprecated: design 2.0 spacing is 4, 8, 12, 16, 24 */
+  --space-8: 40px; /* deprecated: design 2.0 spacing is 4, 8, 12, 16, 24 */
   --space-section: 24px;
   --gutter: 16px;
+  --row-gap: 4px;
+  --group-gap: 24px;
   --fs-caption: 12px;
-  --fs-small: 13px;
+  --fs-small: 13px; /* deprecated: design 2.0 has four sizes; use type small (12) */
   --fs-body: 15px;
   --fs-subtitle: 17px;
-  --fs-title: 20px;
-  --fs-screen: 24px;
+  --fs-title: 20px; /* deprecated: design 2.0 has four sizes; use type title (17) or display (28) */
+  --fs-screen: 24px; /* deprecated: design 2.0 has four sizes; use type display (28) */
   --fs-hero: 28px;
-  --radius-scene: 32px;
+  --radius-scene: 32px; /* deprecated: design 2.0 radii are card 20 and pill 999 */
   --radius-card: 20px;
-  --radius-control: 16px;
-  --radius-chip: 12px;
-  --radius-sheet: 28px;
+  --radius-control: 16px; /* deprecated: design 2.0 radii are card 20 and pill 999 */
+  --radius-chip: 12px; /* deprecated: design 2.0 radii are card 20 and pill 999 */
+  --radius-sheet: 28px; /* deprecated: design 2.0 sheets use radius card */
   --radius-pill: 999px;
-  --radius-tile: 12px;
+  --radius-tile: 12px; /* deprecated: goes with ZipIconTile tiles; use clay icons */
   --control-height: 52px;
   --row-min-height: 56px;
-  --icon-tile: 40px;
+  --icon-tile: 40px; /* deprecated: goes with ZipIconTile tiles; use clay-icon (28) */
   --touch-min: 48px;
+  --top-bar-height: 56px;
+  --icon-button: 40px;
+  --clay-icon: 28px;
+  --pill-height: 48px;
+  --pill-small-height: 36px;
+  --chip-height: 24px;
+  --sheet-handle-width: 36px;
+  --sheet-handle-height: 4px;
   --fw-regular: 400;
-  --fw-medium: 500;
+  --fw-medium: 500; /* deprecated: design 2.0 weights are 900, 700, 600 and 400 */
   --fw-bold: 700;
-  --fw-heavy: 800;
+  --fw-heavy: 800; /* deprecated: design 2.0 weights are 900, 700, 600 and 400 */
   --lh-body: 1.6;
   --lh-tight: 1.3;
   --ls-tight: -0.01em;

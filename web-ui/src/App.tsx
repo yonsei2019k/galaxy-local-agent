@@ -3,7 +3,7 @@ import { SNAPSHOT_EVENT, characterChange, hasNativeBridge, postIntent, readSnaps
 import { initialChat, runControls, updateChat } from './composer'
 import { Conversation } from './Conversation'
 import { Collaboration } from './Collaboration'
-import { BottomNavigation, Composer, Header, MobileSidebar, Sidebar } from './Workspace'
+import { Composer, Header, MobileSidebar, Sidebar } from './Workspace'
 
 import { VoiceTalk } from './VoiceTalk'
 import { NativeCharacterSetting } from './character/useCharacter'
@@ -149,6 +149,17 @@ export default function App() {
     dispatch({ type: 'submit', scope: snapshot, text, kind: 'send' })
     closeMobile()
   }
+  // 이 대화 from a recent row's ⋯: the same native conversation actions as before, for that row's conversation.
+  function manageThread(id: string) {
+    if (!snapshot?.threads.some(thread => thread.id === id)) return
+    if (!snapshot.threads.some(thread => thread.id === id && thread.selected) && !request({ action: 'selectThread', payload: { id } })) return
+    sidebarRequest({ action: 'manageThreads' })
+  }
+  // 새 대화 (drawer and character menu): back to the one conversation with the composer ready, like 기본 채팅 did.
+  function startNewChat() {
+    sidebarRequest({ action: 'navigate', payload: { panel: 'chat' } })
+    focusComposer()
+  }
   const sidebarProps: Parameters<typeof Sidebar>[0] = {
     snapshot,
     enabled,
@@ -156,9 +167,8 @@ export default function App() {
     onSelect: id => sidebarRequest({ action: 'selectThread', payload: { id } }),
     onOpenOffice: () => sidebarRequest({ action: 'openOffice' }),
     onNavigate: panel => sidebarRequest({ action: 'navigate', payload: { panel } }),
-    onChooseJob: sendExample,
-    jobsDisabled: exampleBlocked,
-    onManage: () => sidebarRequest({ action: 'manageThreads' }),
+    onManage: manageThread,
+    onNewChat: startNewChat,
   }
   const openMenu = () => setMobileOpen(true)
 
@@ -178,7 +188,8 @@ export default function App() {
           pickerOpen={pickerOpen} onPickerOpen={openPicker} onPickerClose={closePicker} onCharacterPickerShown={pickerShown} onManage={() => request({ action: 'manageThreads' })}
           onRename={title => request({ action: 'renameThread', payload: { title } })}
           onOpenWork={() => setWorkHistoryScope(conversationKey)}
-          onOpenTools={() => setComposerToolsScope(conversationKey)} />
+          onOpenTools={() => setComposerToolsScope(conversationKey)}
+          onNewChat={startNewChat} onNavigate={panel => sidebarRequest({ action: 'navigate', payload: { panel } })} />
         <Conversation key={`conversation:${conversationKey}`} snapshot={snapshot} connected={connected} enabled={enabled}
           historyOpen={workHistoryScope === conversationKey}
           onHistoryChange={open => setWorkHistoryScope(open ? conversationKey : null)}
@@ -223,7 +234,6 @@ export default function App() {
           onListen={() => request({ action: 'listenVoiceTalk' })} onSend={() => request({ action: 'sendVoiceTalk' })}
           onClose={() => request({ action: 'closeVoiceTalk' })} />}
         {snapshot?.inlineLogin !== true && !snapshot?.voiceTalk && <Composer key={`composer:${conversationKey}`} snapshot={snapshot} enabled={enabled} draft={draft} pending={pending !== null} connectionNote={connectionNote}
-          onShowProgress={snapshot?.ready && snapshot.activeRunId ? () => { showRunProgress(snapshot.activeRunId) } : undefined}
           sheetOpen={!toolsBlocked && composerToolsScope === conversationKey} onSheetChange={open => setComposerToolsScope(open ? conversationKey : null)}
           onDraft={editDraft} onSubmit={action => {
             if (!snapshot?.ready || pending) return
@@ -255,8 +265,6 @@ export default function App() {
           onCancelVoice={() => request({ action: 'cancelVoicePrompt' })}
           onOpenTalk={snapshot?.voiceDraftEpoch !== undefined && !snapshot?.websiteCard?.inputHeight && !snapshot?.approvalCard
             ? () => request({ action: 'openVoiceTalk' }) : undefined} />}
-        {snapshot?.singleConversation && !snapshot.inlineLogin &&
-          <BottomNavigation enabled={enabled} onNavigate={panel => sidebarRequest({ action: 'navigate', payload: { panel } })} />}
       </div>
       {snapshot?.singleConversation !== true && <Collaboration key={`collab:${conversationKey}`} open={collaborationOpen} enabled={enabled} room={snapshot?.collab}
         onBack={() => { setCollaborationScope(null); request({action:'navigate',payload:{panel:'chat'}}) }} onMenu={openMenu}

@@ -1,5 +1,7 @@
 package com.user.localagent.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -43,7 +45,7 @@ import java.time.format.DateTimeFormatter
     val chosen=state.candidates.map {edited[it.id]?:it}.filter {selected[it.id]==true}
     LazyColumn(Modifier.fillMaxSize().imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)){
         item {ZipHapCard {Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_calendar,"문자 전체 분석과 일정","Android SMS 제공자의 실제 본문을 읽어 통계와 일정 후보를 찾습니다. 처음 몇 개 발췌만 읽는 방식이 아닙니다. MMS·메신저는 별도 자료입니다.",ZipTone.Sun)
+            ZipListGroup{ZipListRow("문자 전체 분석과 일정",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_calendar,secondary="Android SMS 제공자의 실제 본문을 읽어 통계와 일정 후보를 찾습니다. 처음 몇 개 발췌만 읽는 방식이 아닙니다. MMS·메신저는 별도 자료입니다.")}
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 ZipFilledButton(enabled=!state.running&&!saving,onClick={selected.clear();edited.clear();if(!app.smsAnalysis.startScan())onStatus("이미 문자 분석 중입니다.")}){Text("전체 문자 분석")}
                 ZipOutlinedButton(enabled=!state.running&&!saving,onClick={selected.clear();edited.clear();app.smsAnalysis.startScan(LocalDate.now(ScheduleExtraction.zone).year)}){Text("올해 받은 문자")}

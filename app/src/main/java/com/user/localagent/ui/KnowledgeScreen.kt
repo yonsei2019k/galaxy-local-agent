@@ -148,7 +148,7 @@ import kotlinx.coroutines.*
                 }}){Text("내용 확인·확정")}
                 TextButton(enabled=!working,onClick={edit=claim;editValue=claim.value;editCore="core" in claim.tags}){Text("수정")}
                 TextButton(onClick={sourceDetail=claim}){Text("출처")}
-                TextButton(enabled=!working,onClick={deleteClaim=claim}){Text("잊어줘",color=ZipTone.Coral.content)}
+                TextButton(enabled=!working,onClick={deleteClaim=claim}){Text("잊어줘",color=ZipHapTokens.CoralText)}
             }
         }}}
         item {ZipSectionTitle("기존 장기 기억 ${memories.size}",Modifier.padding(start=4.dp,top=8.dp))}
@@ -157,7 +157,7 @@ import kotlinx.coroutines.*
             Row {
                 if(memory.kind=="proposed")TextButton(enabled=!working,onClick={execute {val saved=app.repository.editMemory(memory.id,memory.text,"preference");check(app.repository.getMemory(saved.id)==saved);onStatus("기존 제안을 승인했습니다.")}}){Text("기억으로 승인")}
                 TextButton(enabled=!working,onClick={editLegacy=memory;legacyText=memory.text}){Text("수정")}
-                TextButton(enabled=!working,onClick={deleteLegacy=memory}){Text("잊어줘",color=ZipTone.Coral.content)}
+                TextButton(enabled=!working,onClick={deleteLegacy=memory}){Text("잊어줘",color=ZipHapTokens.CoralText)}
             }
         }}}
         item {ZipOutlinedButton(enabled=!working,onClick={export.launch("ziphap-private-knowledge.md")}){Text("기억 Markdown 내보내기")};Text("내보내기는 직접 선택한 위치에 평문 Markdown으로 저장됩니다. 기본 저장은 기기 내 암호화 DB입니다.",style=MaterialTheme.typography.bodySmall)}

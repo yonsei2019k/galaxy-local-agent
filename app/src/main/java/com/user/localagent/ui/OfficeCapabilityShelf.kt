@@ -2,12 +2,12 @@ package com.user.localagent.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.*
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -15,7 +15,6 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.user.localagent.AppContainer
 import com.user.localagent.core.CapabilityAvailability
 import com.user.localagent.core.ToolCapability
-import com.user.localagent.core.connections.ConnectedService
 import com.user.localagent.core.connections.ConsumerApp
 import com.user.localagent.core.connections.ConsumerAppCatalog
 import com.user.localagent.core.connections.GovernmentService
@@ -40,30 +39,44 @@ private val examples=mapOf(
     "transcribe_recording" to Example("녹음을 글로 바꾸기","내가 고른 녹음 파일을 글로 바꿔 줘.")
 )
 
-/** Icon and tone for a capability card (visual only). */
-private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
-    "list_calendar_events","prepare_calendar_event"->com.user.localagent.runtime.R.drawable.zi_calendar to ZipTone.Sun
-    "find_free_time"->com.user.localagent.runtime.R.drawable.zi_clock to ZipTone.Sun
-    "search_contacts"->com.user.localagent.runtime.R.drawable.zi_person to ZipTone.Mint
-    "search_web"->com.user.localagent.runtime.R.drawable.zi_globe to ZipTone.Cobalt
-    "search_shopping"->com.user.localagent.runtime.R.drawable.zi_search to ZipTone.Coral
-    "open_map"->com.user.localagent.runtime.R.drawable.zi_compass to ZipTone.Mint
-    "calculate"->com.user.localagent.runtime.R.drawable.zi_tools to ZipTone.Neutral
-    "save_note"->com.user.localagent.runtime.R.drawable.zi_edit to ZipTone.Lilac
-    "generate_image"->com.user.localagent.runtime.R.drawable.zi_image to ZipTone.Lilac
-    "transcribe_recording"->com.user.localagent.runtime.R.drawable.zi_microphone to ZipTone.Cobalt
-    else->com.user.localagent.runtime.R.drawable.zi_sparkle to ZipTone.Neutral
+/**
+ * Quick jobs (moved from the drawer, design 2.0 phase 3). A tap puts the request into the chat composer like the other
+ * examples here; the owner sends it. Keep these in step with web-ui/src/QuickJobs.tsx.
+ */
+internal data class QuickJob(val title:String,val request:String,val clay:Int)
+
+internal val quickJobs=listOf(
+    QuickJob("안 쓴 구매후기 챙기기","아직 후기를 쓰지 않은 구매 내역을 찾아 줘. 내가 알려 주는 사용 경험으로 후기 초안을 만들고, 올리기 전에 보여 줘.",
+        com.user.localagent.runtime.R.drawable.zi_clay_memo),
+    QuickJob("오늘 출석 체크 챙기기","오늘 확인할 출석 체크가 있는지 봐 줘. 어느 서비스인지 모르면 먼저 물어봐 줘. 서비스에서 허용하는 간단한 체크인만 처리하고, 직접 참여하거나 인증해야 하는 출석은 따로 알려 줘.",
+        com.user.localagent.runtime.R.drawable.zi_clay_tasks),
+    QuickJob("안 쓰는 사이트 탈퇴 정리","안 쓰는 사이트를 정리하고 싶어. 탈퇴할 사이트를 고를 수 있게 도와줘. 탈퇴 전에 계정과 사라질 자료를 알려 주고, 내가 확인한 뒤에 탈퇴해 줘.",
+        com.user.localagent.runtime.R.drawable.zi_clay_archive),
+)
+
+/** Clay icon for a capability row (visual only; one per kind). */
+internal fun capabilityClay(id:String):Int = when(id){
+    "list_calendar_events","prepare_calendar_event","find_free_time"->com.user.localagent.runtime.R.drawable.zi_clay_calendar
+    "search_contacts"->com.user.localagent.runtime.R.drawable.zi_clay_contacts
+    "search_web"->com.user.localagent.runtime.R.drawable.zi_clay_explore
+    "search_shopping"->com.user.localagent.runtime.R.drawable.zi_clay_sheet
+    "open_map"->com.user.localagent.runtime.R.drawable.zi_clay_travel
+    "calculate"->com.user.localagent.runtime.R.drawable.zi_clay_code
+    "save_note"->com.user.localagent.runtime.R.drawable.zi_clay_memo
+    "generate_image"->com.user.localagent.runtime.R.drawable.zi_clay_image
+    "transcribe_recording"->com.user.localagent.runtime.R.drawable.zi_clay_mic
+    else->com.user.localagent.runtime.R.drawable.zi_clay_sparkle
 }
 
+/**
+ * 할 수 있는 일 (design 2.0): large title, search, then grouped rows only. The old "해볼 일 / 앱과 서비스" chip toggle
+ * is gone; connections (calendar, contacts, maps, accounts) live only in 앱과 서비스 연결, reached from the last row.
+ */
 @Composable internal fun OfficeCapabilityShelf(
-    app:AppContainer,startOnServices:Boolean,onConnections:(String?)->Unit,onContacts:()->Unit,onMaps:()->Unit,onImages:()->Unit,
-    calendarReadGranted:Boolean,onCalendarRead:()->Unit,onDraft:(String)->Boolean,modifier:Modifier=Modifier
+    app:AppContainer,onConnections:()->Unit,onImages:()->Unit,onDraft:(String)->Boolean,modifier:Modifier=Modifier
 ){
     val lifecycle=LocalLifecycleOwner.current.lifecycle
-    val context=LocalContext.current
     var capabilities by remember{mutableStateOf<List<ToolCapability>?>(null)}
-    val connectionStates=rememberConnectionStates(context)
-    var connectionOnly by rememberSaveable(startOnServices){mutableStateOf(startOnServices)}
     var query by rememberSaveable{mutableStateOf("")}
     var failure by remember{mutableStateOf(false)}
     var draftPreserved by remember{mutableStateOf(false)}
@@ -83,99 +96,66 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
     val consumerTools=ConsumerAppCatalog.appForTool
     val text=query.trim()
     fun matches(vararg fields:String)=text.isEmpty()||fields.any{it.contains(text,ignoreCase=true)}
-    val showCalendar = matches("휴대폰 캘린더", "일정", "Android")
-    val showConnections = matches(CONNECTIONS_TITLE, "메일", "캘린더")
-    val showContacts = matches("연락처", "주소록")
-    val showMaps = matches("위치", "지도", "길찾기")
-    val accounts = ConnectedService.entries.filter { matches(it.label) }.sortedByDescending { connectionStates[it]?.badge?.linked==true }
-    val phoneApps = ConsumerApp.entries.filter { matches(it.label) }
-    val publicSites = (GovernmentService.entries.map { it.label } + LifeServiceCatalog.serviceLabels).filter { matches(it) }
-    Column(modifier.fillMaxWidth().imePadding(),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        ZipOutlinedTextField(query,{query=it.take(100)},Modifier.fillMaxWidth(),
-            label={Text("이름이나 하고 싶은 일 검색")}, singleLine=true,
-            leadingIcon={ZipIcon(com.user.localagent.runtime.R.drawable.zi_search,null,tint=ZipHapColors.TextSecondary,size=22.dp)})
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            ZipFilterChip(!connectionOnly,{connectionOnly=false},{Text("해볼 일")})
-            ZipFilterChip(connectionOnly,{connectionOnly=true},{Text("앱과 서비스")})
+    fun draft(request:String){draftPreserved=!onDraft(request)}
+    val jobs=quickJobs.filter{matches(it.title)}
+    val examplesShown=examples.entries.filter{(id,example)->
+        byId[id]?.availability!=CapabilityAvailability.NOT_IMPLEMENTED&&matches(example.title)
+    }
+    val phoneApps=ConsumerApp.entries.filter{matches(it.label)}
+    val publicSites=(GovernmentService.entries.map{it.label}+LifeServiceCatalog.serviceLabels).filter{matches(it)}
+    val showConnections=matches(CONNECTIONS_TITLE,"메일","캘린더","연락처","지도","계정")
+    LazyColumn(modifier.fillMaxWidth().imePadding().testTag("capabilities-page"),
+        verticalArrangement=Arrangement.spacedBy(ZipListRowStyle.GroupGap),contentPadding=PaddingValues(bottom=24.dp)){
+        item{
+            Column(verticalArrangement=Arrangement.spacedBy(ZipHapTokens.Space2)){
+                ZipLargeTitle("할 수 있는 일")
+                ZipTextField(query,{query=it.take(100)},Modifier.testTag("capabilities-search"),
+                    placeholder="이름이나 하고 싶은 일 검색",singleLine=true)
+                if(failure)ZipStatusChip("기능 목록을 확인하지 못했어요.",ZipStatusTone.Attention)
+                else if(capabilities==null)LinearProgressIndicator(Modifier.fillMaxWidth(),color=ZipHapTokens.Primary,trackColor=ZipHapTokens.Group)
+                if(draftPreserved)ZipStatusChip("입력 중인 메시지를 그대로 두었어요.")
+            }
         }
-        if(failure)ZipHapStatusTag("기능 목록을 확인하지 못했어요.", MaterialTheme.colorScheme.onErrorContainer, MaterialTheme.colorScheme.errorContainer)
-        else if(capabilities==null)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(draftPreserved)ZipHapStatusTag("입력 중인 메시지를 그대로 두었어요.")
-        LazyColumn(Modifier.weight(1f), verticalArrangement=Arrangement.spacedBy(10.dp), contentPadding=PaddingValues(bottom=16.dp)){
-            if(connectionOnly){
-                if(showCalendar)item{
-                    ZipHapCard {
-                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        ZipIconTile(com.user.localagent.runtime.R.drawable.zi_calendar,tone=ZipTone.Sun)
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            ZipHapSectionTitle("휴대폰 캘린더")
-                            if (calendarReadGranted) ZipStatusChip("일정 읽기 허용됨", ZipStatusTone.Positive)
-                            if(!calendarReadGranted)ZipPillButton("일정 읽기 허용",onCalendarRead,container=ZipPillStyle.OnCard)
-                        }
-                        }
-                    }
-                }
-                if(showConnections)item{
-                    SettingsEntry(CONNECTIONS_TITLE,
-                        "휴대폰, 계정, 컴퓨터의 연결을 확인해요.",com.user.localagent.runtime.R.drawable.zi_link,onOpen={onConnections(null)})
-                }
-                if(showContacts)item{
-                    SettingsEntry("휴대폰 연락처","연락처를 연결하거나 찾아요.",com.user.localagent.runtime.R.drawable.zi_person,onOpen=onContacts)
-                }
-                if(showMaps)item{
-                    SettingsEntry("위치·지도","현재 위치 권한은 지도 앱에서 설정해요.",com.user.localagent.runtime.R.drawable.zi_compass,onOpen=onMaps)
-                }
-                items(accounts,key={"account-"+it.id}){service->
-                    ZipSection {
-                        ConnectionRow(service.label,serviceClayIcon(service),(connectionStates[service]?.badge?:ConnectionBadge.CHECK).status()){
-                            onConnections(service.id)
-                        }
-                    }
-                }
-                items(phoneApps,key={"phone-"+it.id}){item->
-                    val all=consumerTools.filterValues{it==item}.keys.mapNotNull(byId::get)
-                    val verified=all.any{it.availability==CapabilityAvailability.INSTALLED}
-                    ZipHapCard {
-                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        ZipIconTile(com.user.localagent.runtime.R.drawable.zi_native,tone=ZipTone.Neutral)
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            ZipHapSectionTitle(item.label)
-                            if(verified)ZipStatusChip("휴대폰에서 이용 가능", ZipStatusTone.Positive)
-                            else ZipStatusChip("휴대폰 앱 확인 필요", ZipStatusTone.Attention)
-                            ZipPillButton("채팅에서 요청하기",{draftPreserved=!onDraft("${item.label} 앱에서 할 일을 도와줘.")},container=ZipPillStyle.OnCard)
-                        }
-                        }
-                    }
-                }
-                items(publicSites,key={"public-"+it}){service->
-                    SettingsEntry(service,"공식 서비스 이용 방법을 채팅에서 확인해요.",com.user.localagent.runtime.R.drawable.zi_globe,
-                        onOpen={draftPreserved=!onDraft("${service}에서 필요한 일을 처리할 수 있게 안내해 줘.")})
-                }
-                if(!showCalendar && !showConnections && !showContacts && !showMaps && accounts.isEmpty() && phoneApps.isEmpty() && publicSites.isEmpty())item{
-                    ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_connections,"검색 결과가 없어요.","")
-                }
-            }else{
-                val visibleRows=examples.entries.filter{(id,example)->
-                    byId[id]?.availability!=CapabilityAvailability.NOT_IMPLEMENTED&&matches(example.title)
-                }
-                items(visibleRows,key={it.key}){item->
-                    val (id,example)=item
-                    val (icon,tone)=capabilityIcon(id)
-                    ZipHapCard {
-                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                        ZipIconTile(icon,tone=tone)
-                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
-                            ZipHapSectionTitle(example.title)
-                            if(id=="generate_image")TextButton(onClick=onImages){Text("이미지 작업실 열기")}
-                            else TextButton(onClick={draftPreserved=!onDraft(example.request)}){Text("채팅에 예시 넣기")}
-                        }
-                        }
-                    }
-                }
-                if(visibleRows.isEmpty() && capabilities!=null)item {
-                    ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_web,"검색 결과가 없어요.","")
+        if(jobs.isNotEmpty())item{
+            ZipListGroup(label="자주 맡는 알바"){
+                jobs.forEach{job->ZipListRow(job.title,Modifier.testTag("quick-job"),clay=job.clay,onClick={draft(job.request)})}
+            }
+        }
+        if(examplesShown.isNotEmpty())item{
+            ZipListGroup(label="해볼 일"){
+                examplesShown.forEach{(id,example)->
+                    if(id=="generate_image")ZipListRow(example.title,clay=capabilityClay(id),secondary="이미지 작업실 열기",onClick=onImages)
+                    else ZipListRow(example.title,clay=capabilityClay(id),secondary="채팅에 예시 넣기",onClick={draft(example.request)})
                 }
             }
+        }
+        if(phoneApps.isNotEmpty())item{
+            ZipListGroup(label="휴대폰 앱"){
+                phoneApps.forEach{item->
+                    val verified=consumerTools.filterValues{it==item}.keys.mapNotNull(byId::get).any{it.availability==CapabilityAvailability.INSTALLED}
+                    ZipListRow(item.label,clay=com.user.localagent.runtime.R.drawable.zi_clay_phone,secondary="채팅에서 요청하기",
+                        onClick={draft("${item.label} 앱에서 할 일을 도와줘.")},
+                        trailing=ZipListRowTrailing.Chip(if(verified)ZipStatus("휴대폰에서 이용 가능",ZipStatusTone.Ok)
+                            else ZipStatus("휴대폰 앱 확인 필요",ZipStatusTone.Attention)))
+                }
+            }
+        }
+        if(publicSites.isNotEmpty())item{
+            ZipListGroup(label="공공·생활 서비스"){
+                publicSites.forEach{service->
+                    ZipListRow(service,clay=com.user.localagent.runtime.R.drawable.zi_clay_explore,secondary="공식 서비스 이용 방법을 채팅에서 확인해요.",
+                        onClick={draft("${service}에서 필요한 일을 처리할 수 있게 안내해 줘.")})
+                }
+            }
+        }
+        if(showConnections)item{
+            ZipListGroup{
+                ZipListRow(CONNECTIONS_TITLE,Modifier.testTag("capabilities-connections"),clay=com.user.localagent.runtime.R.drawable.zi_clay_connections,
+                    secondary="휴대폰, 계정, 컴퓨터의 연결을 확인해요.",onClick=onConnections)
+            }
+        }
+        if(capabilities!=null&&jobs.isEmpty()&&examplesShown.isEmpty()&&phoneApps.isEmpty()&&publicSites.isEmpty()&&!showConnections)item{
+            ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_web,"검색 결과가 없어요.","")
         }
     }
 }

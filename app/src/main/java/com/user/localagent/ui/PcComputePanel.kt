@@ -60,7 +60,7 @@ import kotlinx.coroutines.*
     }
     Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-            ZipIconTile(com.user.localagent.runtime.R.drawable.zi_chip,tone=if(state.paired)ZipTone.Mint else ZipTone.Neutral)
+            ZipIllustration(com.user.localagent.runtime.R.drawable.zi_clay_computer,contentDescription=null,modifier=Modifier.size(ZipHapTokens.ClayIcon))
             Text(if(state.paired)"연결을 등록했어요" else "아직 연결된 컴퓨터가 없어요.",Modifier.weight(1f),style=MaterialTheme.typography.titleSmall)
         }
         Column(verticalArrangement=Arrangement.spacedBy(4.dp)){
@@ -121,7 +121,7 @@ import kotlinx.coroutines.*
                     }
                     Switch(colors=zipSwitchColors(),checked=browserOn,onCheckedChange={on->browser.setEnabled(on);browserOn=browser.enabled()},modifier=Modifier.testTag("pc_browser_agent"))
                 }
-                TextButton(enabled=!busy&&!checking,onClick={settings.forget();onStatus("PC 연결을 해제했습니다.")}){Text("PC 연결 해제",color=ZipTone.Coral.content)}
+                TextButton(enabled=!busy&&!checking,onClick={settings.forget();onStatus("PC 연결을 해제했습니다.")}){Text("PC 연결 해제",color=ZipHapTokens.CoralText)}
             }
         }
     }

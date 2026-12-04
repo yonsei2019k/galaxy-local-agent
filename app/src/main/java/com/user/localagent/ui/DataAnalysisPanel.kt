@@ -1,5 +1,7 @@
 package com.user.localagent.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import android.Manifest
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -358,7 +360,7 @@ fun DataAnalysisPanel(app: AppContainer, onAsk: (String, String) -> Unit, onTran
             }
         }
         item {
-            ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_chat, "가져온 대화 자료", tone = ZipTone.Sun)
+            ZipListGroup { ZipListRow("가져온 대화 자료", Modifier.semantics{heading()}, clay = com.user.localagent.runtime.R.drawable.zi_clay_chat) }
         }
         if (visibleCatalog.isEmpty()) item {
             val message = when {

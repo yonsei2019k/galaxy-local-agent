@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from design/clay.json by scripts/gen-icons.py. Do not edit. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path android:pathData="M11 44.5 A13 2.2 0 1 0 37 44.5 A13 2.2 0 1 0 11 44.5 Z" android:fillColor="#2A1D14" android:fillAlpha="0.12" />
+    <path android:pathData="M19.8 39.6 A4.2 4.2 0 1 0 28.2 39.6 A4.2 4.2 0 1 0 19.8 39.6 Z" android:fillColor="#A85C17" />
+    <path android:pathData="M24 9.2 Q34.5 9.2 35 20.2 L35.6 29.2 Q36.2 32.7 39.4 34.8 Q41 36.8 38.6 37.6 H9.4 Q7 36.8 8.6 34.8 Q11.8 32.7 12.4 29.2 L13 20.2 Q13.5 9.2 24 9.2 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="0" android:startY="6" android:endX="0" android:endY="46">
+                <item android:offset="0" android:color="#FFEFA250" />
+                <item android:offset="1" android:color="#FFD2802F" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M24 7 Q34.5 7 35 18 L35.6 27 Q36.2 30.5 39.4 32.6 Q41 34.6 38.6 35.4 H9.4 Q7 34.6 8.6 32.6 Q11.8 30.5 12.4 27 L13 18 Q13.5 7 24 7 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="linear" android:startX="10" android:startY="6" android:endX="30" android:endY="42">
+                <item android:offset="0" android:color="#FFFFF1DA" />
+                <item android:offset="0.45" android:color="#FFFFCB8E" />
+                <item android:offset="1" android:color="#FFEF9C48" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <path android:pathData="M14.9 12.5 A3.6 1.6 0 1 0 22.1 12.5 A3.6 1.6 0 1 0 14.9 12.5 Z" android:fillColor="#FFFFFF" android:fillAlpha="0.6" />
+    <path android:pathData="M18.2 28.5 H29.8 A1.2 1.2 0 0 1 31 29.7 V29.7 A1.2 1.2 0 0 1 29.8 30.9 H18.2 A1.2 1.2 0 0 1 17 29.7 V29.7 A1.2 1.2 0 0 1 18.2 28.5 Z" android:fillColor="#FFF6E8" android:fillAlpha="0.7" />
+</vector>

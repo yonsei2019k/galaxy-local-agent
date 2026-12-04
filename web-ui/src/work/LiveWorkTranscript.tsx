@@ -1,6 +1,8 @@
 import type { ConversationMessage, Task } from '../bridge'
-import { Icon } from '../Icon'
+import { CHARACTER_SIZE } from '../character/characterSizes'
+import { withStickers } from '../icons/Sticker'
 import { Character } from '../character/Character'
+import { characterName } from '../character/characterData'
 import { useCharacter } from '../character/useCharacter'
 import { situationForPhase } from '../character/useCharacterMood'
 import { workPresentation } from './workPresentation'
@@ -38,7 +40,11 @@ export function ReportStep({ row }: { row: ReportEntry }) {
   </li>
 }
 
-/** The chat preserves a short account. The detail sheet owns the complete, dated timeline. */
+/**
+ * The chat keeps a short account as the concept work card: a light grey rounded card with the 44 character face,
+ * the work's title in bold, one grey line (state, time, the latest step or the plan), a progress bar while it runs
+ * and a small "자세히" text button. The detail sheet owns the complete, dated timeline.
+ */
 export function LiveWorkTranscript({ task, answer, onOpen }: {
   task: Task; answer?: ConversationMessage; onOpen(id: string): void
 }) {
@@ -50,20 +56,22 @@ export function LiveWorkTranscript({ task, answer, onOpen }: {
   const usefulDetail = summary && ![report.goal, latest?.label, latest?.detail, answer?.text].some(line => line && sameWorkCopy(line, summary))
   const showGoal = !!task.liveReport?.goal && !report.plan.some(line => sameWorkCopy(line, report.goal))
   return (
-    <section className={`live-work work-card--${workPresentation(task).tone}`} id={`work-${task.id}`} tabIndex={-1} aria-label="집순이 작업 보고">
-      <div className="live-work-face"><Character choice={character} situation={situationForPhase(task.phase)} size={26} decorative /></div>
+    <section className={`live-work work-card--${workPresentation(task).tone}`} id={`work-${task.id}`} tabIndex={-1} aria-label={`${characterName(character)} 작업 보고`}>
+      <div className="live-work-face"><Character choice={character} situation={situationForPhase(task.phase)} size={CHARACTER_SIZE.workCard} decorative /></div>
       <div className="live-work-body">
-        <header className="live-work-summary">
+        <strong className="live-work-title" dir="auto">{withStickers(task.label || '작업')}</strong>
+        <div className="live-work-summary">
           <span className="report-state">{report.outcome}</span><ReportTime at={task.finishedAt ?? task.startedAt} />
-          <button type="button" className="live-work-details" aria-haspopup="dialog" onClick={() => onOpen(task.id)}>상세 기록<Icon name="chevronRight" /></button>
-        </header>
+        </div>
         {showGoal && <div className="report-preview"><span className="live-work-label">목표</span><p dir="auto">{report.goal}</p></div>}
         {live && !latest && report.plan.length > 0 && <div className="live-work-plan report-preview">
           <span className="live-work-label">계획</span><p dir="auto">{report.plan[0]}</p>
         </div>}
         {usefulDetail && (!live || !latest) && <p className="report-detail" dir="auto">{summary}</p>}
         {latest && <ol className="live-work-updates" aria-label="최근 작업"><ReportStep row={latest} /></ol>}
-        {task.progress && <MeasuredProgress progress={task.progress} />}
+        {task.progress ? <MeasuredProgress progress={task.progress} />
+          : task.phase === 'running' && <span className="work-progress" role="progressbar" aria-label="작업 진행 중"><span /></span>}
+        <button type="button" className="live-work-details" aria-haspopup="dialog" onClick={() => onOpen(task.id)}>자세히</button>
       </div>
     </section>
   )

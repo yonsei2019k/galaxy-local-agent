@@ -1,10 +1,12 @@
 import { Fragment, useLayoutEffect, useRef, useState } from 'react'
+import { hideSheet, showSheet } from '../ui/sheetFocus'
 import '../sheet.css'
 import './work.css'
 import { Character } from '../character/Character'
 import { useCharacter } from '../character/useCharacter'
 import { situationForPhase } from '../character/useCharacterMood'
 import { Icon } from '../Icon'
+import { Clay, type ClayName } from '../icons/Clay'
 import { StickerText, withStickers } from '../icons/Sticker'
 import type { ConversationMessage, Task } from '../bridge'
 import { detailLine, friendlyStep, taskSteps, verbatimSteps, workPresentation } from './workPresentation'
@@ -32,13 +34,16 @@ function SavedAnswer({ answer, enabled, onReadFullMessage }: {
   </div>
 }
 
+// Clay icon at the leading edge of each row (design 2.0 icon rule): one per kind of state.
+const historyClay: Record<string, ClayName> = { active: 'running', waiting: 'running', complete: 'tasks', review: 'bell', failed: 'bell' }
+
 function HistoryRow({ task, onSelect }: { task: Task; onSelect?(id: string): void }) {
   const state = workPresentation(task)
   const elapsed = useWorkDuration(task)
   return <li>
     <button type="button" data-work-id={task.id} className={`work-history-row work-card--${state.tone}`}
       onClick={() => onSelect?.(task.id)}>
-      <span className="work-icon" aria-hidden="true"><Icon name={state.icon} /></span>
+      <Clay name={historyClay[state.tone] ?? 'running'} />
       <span className="work-text">
         <span className="work-title" dir="auto">{withStickers(task.label || '작업')}</span>
         <span className="work-list-state"><StickerText text={[state.title, elapsed,
@@ -71,14 +76,8 @@ export function WorkSheet({ task, answer, enabled, steps, history, onSelect, onB
   useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
-    if (open && !element.open) {
-      if (typeof element.showModal === 'function') element.showModal()
-      else element.setAttribute('open', '')
-    }
-    if (!open && element.open) {
-      if (typeof element.close === 'function') element.close()
-      else element.removeAttribute('open')
-    }
+    if (open) showSheet(element)
+    else hideSheet(element)
   }, [open])
   useLayoutEffect(() => {
     const element = dialog.current

@@ -39,7 +39,7 @@ internal object ReactBridgePolicy {
         require(payload.keys==allowed)
         if(action=="stayPhoto"&&"kind" in payload)require(payload["kind"]==JsonPrimitive("map"))
         if(action=="navigate")require(payload.getValue("panel").jsonPrimitive.content in
-            setOf("chat","settings","images","tools","projects","history","collab","capabilities","connections","privacy","contacts","historySearch","services","email","maps"))
+            setOf("chat","settings","appSettings","images","tools","projects","history","collab","capabilities","connections","privacy","contacts","historySearch","services","email","maps"))
         for((key,value) in payload){
             val p=value.jsonPrimitive
             if(key=="index")require(!p.isString&&p.int in 0..(if(action=="chooseReply")3 else 5))

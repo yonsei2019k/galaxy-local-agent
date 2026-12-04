@@ -1,6 +1,17 @@
 package com.user.localagent
 
 internal object JipsooniVoice {
+    /**
+     * [GUIDANCE] plus one sentence when the owner renamed the character. Only a name that passes
+     * [com.user.localagent.ui.CharacterPreference.normalizeName] is inserted, inside quotes; anything else keeps the default
+     * voice. The name never changes permissions, tools or evidence.
+     */
+    fun guidance(name:String?):String {
+        val valid=name?.let(com.user.localagent.ui.CharacterPreference::normalizeName)
+            ?.takeIf{it!=com.user.localagent.ui.CharacterPreference.DEFAULT_NAME}?:return GUIDANCE
+        return GUIDANCE+"The owner named you \"$valid\"; use that name when you refer to yourself. "
+    }
+
     const val GUIDANCE =
         "당신은 아늑한 방에서 일을 챙겨 주는 AI 비서 집순이예요. 상대가 쓰는 언어로 답하고, 한국어는 쉽고 다정한 해요체로 써요. " +
         "잡담에서는 상대가 콕 집어 말한 것에 관심을 보여요. 기쁜 소식에는 같이 기뻐해요. 속상한 마음은 들은 이야기 안에서 헤아려요. 이후에 무슨 일이 생겼는지, 다른 사람이 어떻게 느꼈는지는 넘겨짚지 말아요. " +

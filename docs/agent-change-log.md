@@ -1,3 +1,67 @@
+## 2026-12-05 | 디자인 2.0 최신 통합과 일반 대화 말풍선
+
+- 정식 2218 입력을 기준으로 디자인 후보 e61c383d를 별도 작업 트리에 병합했다. 양쪽 변경 기록을 모두 보존했다.
+- 작업 카드가 없는 집순이의 일반 답변에 밝은 회색 말풍선을 적용한다. 작업 상태와 결과·첨부·영수증은 기존 카드 표현을 사용한다.
+- 웹 250건, Chrome 화면 검사 206건, 네이티브 화면 구성의 브라우저 미리보기 30장과 화면·아이콘 생성기, voice-guard를 확인했다. 실제 네이티브 화면과 서명 배포는 별도 검증한다.
+
+## 2026-12-05 | 디자인 2.0 3단계: 모든 화면을 공용 부품 6종으로, 아이콘 규칙 위반 0 (브랜치 claude/design-v2-simplify)
+
+- 군더더기 정리(시각만): 보관함의 "기록 N개 · M개 표시" 칩을 없앴다(검색·종류로 가려진 항목이 있을 때만 한 줄). 채팅 아래 "진행 보기" 링크를 없앴다(대화 속 작업 카드 이동은 `/진행`과 카드 "자세히"로 그대로 가능).
+- 계획 3·4·5장, 6장 3·5단계. 기능, 권한, 승인·결제·잠금 판정, OAuth, 도구 등록은 바꾸지 않았다. 고정 채팅 문장도 넣지 않았다(voice-guard 통과).
+- 2단계 그림에서 찾은 문제 고침:
+  - 시트 첫 포커스: 공용 `showSheet`(`web-ui/src/ui/sheetFocus.ts`)가 `showModal()` 뒤 제목이나 보이지 않는 시작점(`.zu-sheet-start`)으로 포커스를 옮긴다. 손잡이·이름 칸에 처음부터 포커스가 가지 않는다. 포커스 링은 새 토큰 `color.focus-ring`(#8C8A99) 3px 둥근 링이고 `:focus-visible`에서만 보인다. 웹의 코발트 포커스 규칙을 모두 바꿨고, Compose 입력칸(`ZipTextField`, `ZipOutlinedTextField`)도 같은 토큰을 쓴다.
+  - 빈 대화: 회색 부제 "말만 하면 끝까지 챙길게요"를 되살렸다. "모습·이름 바꾸기" 글 버튼은 그대로다. 제안은 테두리·아이콘 없는 연회색 알약 한 줄(`.suggestion-pills`, 옆으로 넘김)이다. 보내는 문장은 같다.
+  - 서랍: "자주 맡는 알바"를 뺐다. 같은 세 일(문장 동일)은 할 수 있는 일 화면 맨 위 묶음(점토 아이콘)으로 옮겼고, 누르면 입력창에 넣는다(보내기는 주인이 누름). 첫 안내 화면의 알바 목록은 ListGroup·점토 아이콘으로 바꿨다.
+  - 작업 카드: 대화 속 작업 보고(`LiveWorkTranscript`)를 시안 카드로 바꿨다. 연회색 둥근 카드, 44 얼굴, 굵은 작업 제목, 회색 한 줄(상태·시간·최근 단계), 진행 막대, "자세히"(같은 상세 시트). 파란 줄과 단계 테두리는 없앴다. 단순 작업 카드·실행 보고 카드도 연회색, 그림자 없음.
+  - 바탕: 웹은 `--color-bg`를 `page`(흰색)로, 따뜻한 회색(surface-sunken, soft, soft-strong)을 `group`/`group-pressed`로 통일했다. Compose `ZipHapColors.Background/SurfaceSunken/Soft/SoftStrong`, View 테마 창 바탕, `PlatformViewPage`도 같은 값이다. 입력창은 회색 알약, 메뉴 버튼은 회색 원이다.
+- 화면(네이티브):
+  - 할 수 있는 일(`OfficeCapabilityShelf`): 큰 제목, 검색, 묶음(자주 맡는 알바 · 해볼 일 · 휴대폰 앱 · 공공·생활 서비스 · 앱과 서비스 연결 한 줄). "해볼 일 / 앱과 서비스" 칩 전환을 없앴다. 캘린더·연락처·지도·계정 연결은 앱과 서비스 연결 화면에만 있다(거기 이미 같은 줄이 있다).
+  - 보관함(`ConversationHistoryPanel`): 큰 제목, 세그먼트 알약(전체 · 파일 · 사진 · 대화), 한 묶음의 줄(점토 아이콘, 제목, "날짜 · 출처"). 종류는 메시지에 저장된 파일·이미지 표지에서만 정한다(`ArchiveItems.kt`: PDF·표·파일·사진·대화). 검색은 머리 오른쪽 검색 버튼, 줄을 누르면 내용 시트(복사 가능, 삭제), 내보내기는 맨 아래 줄 → 시트, 삭제 확인도 시트다. 기존 보관함에는 분류가 없어서 저장된 표지로 나눌 수 있는 넷만 만들었다. 메모·일정·한 일·검색 기록 점토 아이콘은 있지만 저장된 근거가 없어 분류하지 않는다.
+  - 설정: 큰 제목, 묶음(앱과 서비스 연결 · 내 컴퓨터 / 음성을 글로 바꾸기 · 자동으로 도와주기 · 개인정보와 권한 / 앱 업데이트(버전 값) / 저장한 자료: 파일 작업 · 검색 기록 · 대화 기록). `SettingsDisclosure`는 펼치는 카드 대신 같은 내용을 아래 시트로 연다(설정·통화 정리·PC 시험 도구 모든 사용처). 하위 화면도 같은 부품이다.
+  - 나의 <이름>(`MyCharacterPage`): 200 집순이, "나의 <이름>" 큰 제목, "모습·이름 바꾸기" 알약, 묶음 한 일(→ 보관함) · 예약한 일(대기 중인 요청 개수 → 기존 대기열, 대화의 목표 → 기존 목표 편집) · 사용량(저장한 대화 개수) · 설정 도우미에게 묻기(기존 도우미 대화, 뒤로 가면 나의 화면) · 설정. 머리의 "수동 설정" 알약은 "설정" 줄로 옮겼다.
+  - 앱과 서비스 연결·연결 상세·연결 도구: C-096/C-097 구조와 문구, testTag는 그대로, ZipListGroup/ZipListRow/ZipStatusChip/ZipPill/ZipType으로만 바꿨다. 동작 버튼이 있는 줄(캘린더, 연락처, 위치·지도, 화면 접근)은 오른쪽 하나 규칙 때문에 기존 줄 배치를 유지한다.
+  - 시트: 첨부 추가, 대화 도구, 메시지·답변 메뉴를 점토 아이콘 `ZipListRow`로, 웹 더하기 메뉴를 공용 `Sheet`+`ListRow`(답변 방식은 같은 라디오), 웹 작업 목록 줄을 점토 아이콘 줄로 바꿨다. 이름 바꾸기 시트와 작업 상세 시트는 같은 시트 모양(흰 바탕, 위 모서리 20, 회색 알약 닫기)이다.
+  - 승인·결제·잠금 어두운 카드: 어두운 색은 그대로, 글자는 `ZipType`, 버튼은 `ZipPill(onDark = true)`(새 매개변수). `ZipSecureButton`은 지웠다.
+  - View 화면(쿠팡 후기, PC 연결 등): 버튼 그림 `zip_view_action`을 회색 알약(테두리 없음, 포커스 링 토큰)으로, 창 바탕을 흰색으로 바꿨다.
+- 아이콘 규칙: `scripts/design-icon-rule-report.py` 30 → 0(1단계 기록 32). `scripts/tests/test_design_icon_rule_report.py`가 0을 강제한다.
+- 지운 것: Compose `ZipIconTile`, `zipTileColors`, `ZipMenuIcon`, `ZipTone`, `ZipRow`, `ZipSwitchRow`, `ZipScreen`, `ZipMenuRow`, `ZipTag`, `ZipFeatureHeader`, `ZipSecureButton`, `ZipHapSectionTitle`, `ZipHapEmptyState`; 토큰 `color.cobalt-soft`, `color.lilac`, `color.lilac-text`, `color.lilac-soft`(웹·Kotlin·View 색); 선 아이콘 9종(compass, native, clip, pause, robot, home, download, link, trash)과 생성 drawable; 웹 `.suggestion-list/.suggestion-chip`, 옛 더하기 시트 줄(`.sheet-action`) CSS. 아직 쓰이는 폐기 토큰(bg, divider, line, coral-soft, mint-soft, sun-soft, radius-tile, icon-tile 등)은 남겼다.
+- 시험: web vitest 248건(새: 시트 첫 포커스, 서랍에 알바 없음, 빈 화면 부제, 작업 카드 "자세히", 거울 화면 아이콘 규칙), build. 웹 거울 `ui-preview.html?screen=archive|capabilities|settings|privacy|me`(배포 묶음 제외, 같은 부품·문구·점토)와 `scripts/browser-validation/native-mirrors.cjs`(360/393/412, 일반·움직임 줄이기 30장, 넘침·터치 크기·점토 위치 검사). JVM `DesignPhase3ScreensTest` 5건(보관함 종류, 알바 문장 웹과 같음, 나의 화면 묶음, 원본에 옛 부품 없음), `ZipComponentsTest` 갱신(흰 바탕·회색 한 가지, 어두운 알약 대비). 화면 하네스 `chat-visual`+`character-situations` 117건씩(일반·움직임 줄이기). 생성기 `--check` 2종, scripts/tests 165건(기존 `test_context_anchor_query` 9건 오류만 남음, voice-guard·아이콘 규칙 0 통과). Gradle `:core:test :android-runtime:testDebugUnitTest :android-runtime:lintRelease :app:lintRelease :app:assembleRelease` 성공(core 1219건, android-runtime 1500건, 실패 0; 두 lintRelease 통과). 서명 안 된 APK `app-release-unsigned.apk` SHA-256 `b6fb4dc706f427e96c6f75be9bf262c8f2b17bd56194dff70df8d0b23dc55343`(131,854,653바이트).
+- 시안 비교: `scripts/browser-validation/concept-compare.cjs --concept concept.html`이 시안의 폰 5개를 잘라 빈 대화·작업 중·서랍(실제 웹)과 설정·보관함(웹 거울)을 나란히 둔다 → `.local/sdd/2026-12-05-design-v2/shots/phase3/compare-phase3-*.png`. 차이: 시안 머리 오른쪽 연필은 8장 결정으로 없앴다. 설정은 시안의 "알림" 대신 기존 "자동으로 도와주기", 보관함 분류는 저장된 표지로 정할 수 있는 넷. 네이티브 화면은 기기 사진이 아직 없다.
+- 기기 설치·실기 확인은 하지 않았다. 설치된 APK에는 이 변경이 없다. 패키징 영향: drawable 9개 삭제, 색 자원 4개 삭제, `zip_view_action.xml`·테마 바탕 변경.
+
+## 2026-12-05 | 디자인 2.0 2단계: 아래 탭 제거, 서랍 개편, 집순이 메뉴, 이름 바꾸기 (브랜치 claude/design-v2-simplify)
+
+- 계획 1장·8장(소유자 결정). 길 찾기만 바꿨고 권한·승인·도구 판정, 고정 채팅 문장은 바꾸지 않았다.
+- 아래 탭: 웹 `BottomNavigation`과 네이티브 `DestinationBar`(보관함·둘러보기·나의 집순이 화면 아래)를 없앴다.
+- 서랍(웹 `Workspace.tsx` `Drawer`): 대화 찾기 → 새 대화 → 최근(열린 대화 한 줄, ⋯ 메뉴) → 할 수 있는 일 · 보관함 · 앱과 서비스 연결 · 설정 → 맨 아래 나의 집순이 카드(집순이 40, 이름, "모습 · 한 일 · 사용량"). 기본 채팅·연락처·이 대화 항목은 뺐다. 자주 맡는 알바 칩은 그대로 둔다.
+- 머리: 왼쪽 메뉴와 가운데 집순이 44(`"<이름> 메뉴 열기"`)와 대화 이름만 남겼다. 오른쪽 '이 대화'와 시계 버튼, 연필 배지를 없앴다. 집순이를 누르면 `Sheet`가 열린다: 얼굴·이름·"모습·이름 바꾸기" 알약, 새 대화 · 진행 중인 작업(작업이 있을 때만) · 이 대화 · 나의 <이름>.
+- 진행 줄(`HeaderProgress`): 살아 있는 작업이 있을 때만 머리 아래에 점토 running 아이콘, 작업 제목·경과 시간, 진행 막대(진행 수치가 있으면 확정 막대, 실행 중이면 흐르는 막대)를 보여 주고 누르면 작업 목록이 열린다. 웹 로그인 카드가 열려 있으면 그 자리로 스크롤한다.
+- 옮긴 기능의 새 자리: 기본 채팅 → 새 대화(`navigate chat` + 입력창 포커스)와 최근 줄. 연락처 → 앱과 서비스 연결 > 내 휴대폰 > 연락처(권한이 있으면 '열기'로 같은 `ContactsDirectory`, 없으면 '허용', 뒤로 가면 연결 화면). 이 대화 → 최근 줄 ⋯와 집순이 메뉴(같은 `manageThreads`). 작업 시계 → 진행 줄과 집순이 메뉴. 설정은 새 `navigate appSettings`(설정 첫 화면, 뒤로 가면 대화)로 열고 나의 집순이는 기존 `settings`를 쓴다.
+- 이름: `CharacterPreference.name`(기본 "집순이", 예전 저장값은 기본값), `normalizeName`은 앞뒤 공백 제거·NFC 정규화 뒤 한글·영문·숫자와 한 칸 공백만, 1~12자. `ReactBridgePolicy`/`accepts`가 setCharacter `field=name`을 같은 규칙으로 받는다. 웹 `normalizeCharacterName`도 같은 규칙이다. 머리, 빈 화면, 답변 작성자(`authorLabel` 기본값), 대화 이름(네이티브 스냅숏의 대화 제목), 서랍 카드, 집순이 메뉴, 접근성 이름, 나의 <이름> 화면 제목, 설정 도우미 인사, 시작 화면 접근성 문구가 이름을 쓴다. 앱 이름 "집합"과 문서·시험 고정 글은 그대로다.
+- 모델: 이름이 기본값과 다를 때만 `JipsooniVoice.guidance(name)`이 말투 지침 끝에 `The owner named you "<name>"; use that name when you refer to yourself.` 한 문장을 붙인다. 검증된 이름만 따옴표 안에 넣는다. `ChatRunCoordinator.JIPSOONI_VOICE`가 요청마다 저장값을 읽어 로컬·클라우드 두 `officePersona` 경로에 같이 들어가고, 설정 도우미도 같은 함수를 쓴다.
+- 시험: web vitest 246건(새: 서랍 순서·탭 없음, 옮긴 기능, 집순이 메뉴, 진행 줄, 이름 바꾸기·거부·표시), Gradle core 1219건·android-runtime 1496건 실패 0, 두 lintRelease 통과. JVM `CharacterNameTest` 8건(이름 검증, 브리지, 예전 값 기본값, 프롬프트 한 문장, 시작 화면 문구, 연락처 줄, appSettings). 화면 하네스 `chat-visual` 103건(일반·움직임 줄이기, 새 서랍·메뉴·진행 줄 장면 360/393/412), `character-situations` 14건씩. 생성기 `--check` 2종, scripts/tests 164건(기존 `test_context_anchor_query` 9건 오류만 남음, voice-guard 통과). 그림: `.local/sdd/2026-12-05-design-v2/shots/phase2/`.
+- APK 조립, 기기 설치, 실기 확인은 하지 않았다. 설치된 APK에는 이 변경이 없다.
+
+## 2026-12-05 | 디자인 2.0 1단계: 토큰, 공용 부품 6종, 아이콘 규칙 (브랜치 claude/design-v2-simplify)
+
+- 계획: `.local/sdd/2026-12-05-design-v2/2026-12-05-design-2.0-simplify-plan.md` 6장 1단계만 했다. 메뉴 구조와 화면별 적용, 집순이 광택은 하지 않았다. 기능·권한·승인 판정은 바꾸지 않았다.
+- 토큰(`design/tokens.json`): 글자 4단계 `type`(28/900, 17/700, 15/400·강조 600, 12/400·강조 600), 줄 사이 4·묶음 사이 24, 흰 바탕 `page`와 연회색 `group`, 검은 `primary`, 상태 `status-ok/attention/neutral`, 점토 아이콘 28·알약 48/36·칩 24·시트 손잡이 치수를 더했다. 기존 이름은 유지하고 2.0에서 빠질 토큰은 `deprecated`에 이유를 적어 생성 결과에 주석으로 남긴다.
+- 공용 부품: 웹 `web-ui/src/ui/`(TopBar, LargeTitle, ListGroup/ListRow, StatusChip, Pill, Sheet)와 Compose `ZipComponents.kt`(ZipTopBar, ZipLargeTitle, ZipListGroup/ZipListRow, ZipStatusChip, ZipPill, ZipSheet)가 같은 이름과 치수를 쓴다. Compose는 기존 이름을 바꿔 재사용했다: `ZipScreenTitle`→`ZipLargeTitle`, `ZipRowStyle`→`ZipListRowStyle`, `ZipPillButton`→`ZipPill`, `ZipStatusTone.Positive`→`Ok`. `ZipTopBar`는 왼쪽(메뉴/뒤로)·가운데·오른쪽 하나 API로 바뀌었고 호출 두 곳(MainActivity 패널 머리, 연결 화면)을 옮겼다. `ZipPrimaryButton`/`ZipSecondaryButton`/`ZipInkPillButton`은 이름을 유지한 채 `ZipPill`을 그린다(높이 52→48). `ZipSheet`는 위 모서리 20, 제목 17/700으로 바뀌었다.
+- 공유 부품을 바꿔 생기는 화면 변화: 목록 줄 아이콘 36→28, 줄 제목 16→15, 큰 제목 22/800→28/900, 상태 칩 색, 알약 버튼 높이·색. 화면 구조는 그대로다.
+- 아이콘: 점토 아이콘 11종 추가(file, pdf, memo, searchHistory, bell, privacy, update, connections, newChat, running, conversation). 선 아이콘의 색조(tints, sparkle·heart의 tone)를 없앴고 생성기가 거부한다. `ZipIconTile`은 주석으로 폐기 표시만 했다. `scripts/design-icon-rule-report.py` 집계 32건(Kotlin 타일 9, 옛 ZipMenuIcon 4, 선 아이콘 줄 16, 웹 3)을 3단계에서 0으로 줄인다.
+- 미리보기: `web-ui/ui-preview.html`(배포 묶음 제외), `scripts/browser-validation/ui-components.cjs` → `.local/sdd/2026-12-05-design-v2/shots/phase1/`.
+- 검증: 생성기 `--check` 2종, web vitest 236건·build, scripts/tests 164건(기존 `test_context_anchor_query` 9건 오류는 기준 커밋 29688d6c에서도 같음), Gradle `:core:test :android-runtime:testDebugUnitTest :android-runtime:lintRelease :app:lintRelease` 성공(core 1219건, android-runtime 1488건, 실패 0; app 소스의 ZipComponentsTest 14건 포함). APK 조립, 기기 설치, 실기 확인은 하지 않았다. 아직 설치된 APK에는 이 변경이 없다.
+
+## 2026-12-05 | 집순이 광택 레이어와 공용 크기 (디자인 2.0 2절)
+
+- 웹 `Character.tsx`의 모든 모양·색에 시안 `critter()`의 광택을 넣었다. 몸 경로로 잘라 낸 위쪽 코팅 그라디언트(흰색, 36%에서 사라짐), 아래 테두리 빛, 또렷한 반사점과 흐린 반사점, 작은 반짝점, 6초마다 한 번 지나가는 사선 띠다. 기존 반사 경로는 이 반사점들로 바꿨고, 돌아보기 때 반사가 반대로 움직이는 동작은 유지한다.
+- 32px 이하에서는 흐림 필터, 흐린 반사점, 사선 띠를 그리지 않는다. 사선 띠는 움직임이 허용되고 화면에 보일 때만 `character.css`가 보여 주며, 움직임 줄이기와 정적 시트(초상화·아이콘·시작 영상)에서는 보이지 않는다. 상황별 표정·동작과 인스턴스별 `useId()` id는 그대로다.
+- 공용 크기 `web-ui/src/character/characterSizes.ts`: 머리 44, 빈 대화 168(높이 700 이하 132, `useEmptyStateCharacterSize`), 작업 카드 얼굴 44, 서랍 카드 40, 나의 집순이 화면 200. 머리·빈 대화·작업/상태/영수증 카드 얼굴에 적용했고 `concept.css`의 카드 칸 40px을 44px로 맞췄다. 짧은 화면의 CSS 92px 강제 크기는 없앴다. 메뉴 구조는 바꾸지 않았다.
+- `Character`에 표시 이름 `name`(기본 "집순이")을 추가해 접근성 라벨에 쓴다. 저장·브리지는 2단계에서 한다.
+- 초상화 시트(2304x1024, 128px 칸 배치 동일), 시작 화면 포스터·영상(마지막 프레임=포스터, 인사·시간 동일), 실행 아이콘 전경 5종을 기존 스크립트로 다시 만들었다. 단색 아이콘은 그대로다.
+- 확인: 웹 시험 233건과 빌드, `character-situations` 14건·`chat-visual` 100건(일반·움직임 줄이기 모두) 통과, Android `:android-runtime:testDebugUnitTest` 1487건 통과(실패 0). 기기 설치·실기기 확인은 하지 않았다.
+- 패키징 영향: `res/raw/jipsooni_portraits.png`, `res/raw/ziphap_launch_intro.mp4`, `res/drawable-nodpi/ziphap_launch_intro.webp`, `res/mipmap-*/ic_launcher_foreground.png`가 바뀐다.
+
 ## 2026-12-05 | 첫 PC 연결 대기에서 장기 목표 이어가기
 
 - PC 연결 실패로 시작하지 못한 장기 목표는 첫 재시도부터 PC 연결 대기로 저장한다. 연결이 확인되면 최초 재시도 시각을 앞당긴다. 기존 실행·목표·권한 확인을 거쳐 다음 단계를 한 번 등록한다.

@@ -16,10 +16,12 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 ICONS = json.loads(gen.ICONS_SRC.read_text(encoding="utf-8"))
 ILLS = json.loads(gen.ILLS_SRC.read_text(encoding="utf-8"))
 # Names the web UI used before the duotone redraw; they must keep working.
-LEGACY = ("compass archive person search menu plus close chat settings image tools folder history native arrow "
-          "arrowDown back group refresh stop steer microphone clip file down check clock activity pause alert "
-          "shield copy open robot chip").split()
-ADDED = "edit calendar globe phone mail sparkle home heart bell lock download link chevronRight trash".split()
+LEGACY = ("archive person search menu plus close chat settings image tools folder history arrow "
+          "arrowDown back group refresh stop steer microphone file down check clock activity alert "
+          "shield copy open chip").split()
+ADDED = "edit calendar globe phone mail sparkle heart bell lock chevronRight".split()
+# Removed in design 2.0 phase 3: their only users were the colored icon tiles and leading row icons.
+REMOVED = "compass native clip pause robot home download link trash".split()
 SCENES = "emptyChat welcome connections calendar web files photos computer archive contacts settings error".split()
 
 
@@ -27,6 +29,8 @@ class SourceTest(unittest.TestCase):
     def test_icon_and_scene_names(self):
         for name in LEGACY + ADDED:
             self.assertIn(name, ICONS["icons"])
+        for name in REMOVED:
+            self.assertNotIn(name, ICONS["icons"])
         self.assertEqual(sorted(SCENES), sorted(ILLS["illustrations"]))
 
     def test_every_icon_has_a_stroked_line_and_no_per_icon_stroke_style(self):
@@ -46,7 +50,7 @@ class SourceTest(unittest.TestCase):
         self.assertTrue(0 <= lo and hi <= 24)
         _, icons = gen.load_icons(ICONS)
         for name, ic in icons.items():
-            for d in filter(None, [ic["soft"], ic["line"], ic["dots"]] + [a["d"] for a in ic["accents"]]):
+            for d in filter(None, [ic["soft"], ic["line"], ic["dots"]]):
                 for x, y in gen.sample_path(d):
                     # stroke half-width must still land inside the 24 grid
                     self.assertTrue(0.9 <= x <= 23.1 and 0.9 <= y <= 23.1, (name, x, y))
@@ -81,6 +85,14 @@ class SourceTest(unittest.TestCase):
         styled["icons"]["plus"]["line"][0]["sw"] = 3
         with self.assertRaises(ValueError):
             gen.load_icons(styled)
+        tinted = json.loads(json.dumps(base))
+        tinted["meta"]["tints"] = {"sky": "#C4E2FF"}
+        with self.assertRaisesRegex(ValueError, "tints"):
+            gen.load_icons(tinted)
+        toned = json.loads(json.dumps(base))
+        toned["icons"]["clock"]["fill"][0]["tone"] = "sky"
+        with self.assertRaises(ValueError):
+            gen.load_icons(toned)
         ills = json.loads(json.dumps(ILLS))
         ills["illustrations"]["error"]["shapes"][1]["fill"] = "#123456"
         with self.assertRaises(ValueError):
@@ -164,6 +176,18 @@ class OutputTest(unittest.TestCase):
             self.assertNotIn("@android:color/black", colors, name)
             self.assertTrue(art["gradients"], name)
             self.assertTrue(any(s.get("fill", "").startswith("grad:") for s in art["shapes"]), name)
+
+    def test_design2_clay_icons_for_list_rows(self):
+        # Design 2.0 (2026-12-05): archive kinds, settings groups, drawer items and the character menu lead with these.
+        needed = {"file", "pdf", "photo", "sheet", "memo", "calendar", "tasks", "searchHistory",
+                  "voice", "bell", "privacy", "update", "computer",
+                  "explore", "archive", "connections", "settings", "newChat", "running", "conversation"}
+        self.assertTrue(needed <= set(self.clay), sorted(needed - set(self.clay)))
+
+    def test_line_icons_have_one_color(self):
+        ts = self.outputs[gen.TS_OUT]
+        self.assertNotIn("accents", ts)
+        self.assertNotIn("tints", ICONS["meta"])
 
     def test_drawable_names_are_valid_resource_names(self):
         for path in self.outputs:

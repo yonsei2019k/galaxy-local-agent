@@ -14,8 +14,8 @@ class ConnectionStatusDisplayTest {
     private val microsoft=serviceGroups.first { it.first=="Microsoft" }.second
 
     @Test fun everyBadgeHasOneChipTone(){
-        assertEquals(ZipStatusTone.Positive,connectionStatusTone(ConnectionBadge.CONNECTED))
-        assertEquals(ZipStatusTone.Positive,connectionStatusTone(ConnectionBadge.SAVED))
+        assertEquals(ZipStatusTone.Ok,connectionStatusTone(ConnectionBadge.CONNECTED))
+        assertEquals(ZipStatusTone.Ok,connectionStatusTone(ConnectionBadge.SAVED))
         assertEquals(ZipStatusTone.Attention,connectionStatusTone(ConnectionBadge.CHECK))
         assertEquals(ZipStatusTone.Neutral,connectionStatusTone(ConnectionBadge.DISCONNECTED))
         assertEquals(ZipStatusTone.Neutral,connectionStatusTone(ConnectionBadge.PERMISSION))
@@ -23,7 +23,7 @@ class ConnectionStatusDisplayTest {
     }
 
     @Test fun phonePermissionRowsUseTheSameChipWords(){
-        assertEquals(ZipStatus("허용됨",ZipStatusTone.Positive),permissionStatus(true))
+        assertEquals(ZipStatus("허용됨",ZipStatusTone.Ok),permissionStatus(true))
         assertEquals(ZipStatus("허용 필요",ZipStatusTone.Neutral),permissionStatus(false))
     }
 
@@ -38,7 +38,7 @@ class ConnectionStatusDisplayTest {
         val states=google.associateWith { state(ConnectionBadge.CHECK) }.toMutableMap()
         states[CALENDAR]=state(ConnectionBadge.CONNECTED)
         states[TASKS]=state(ConnectionBadge.SAVED)
-        assertEquals(ZipStatus("2개 연결됨",ZipStatusTone.Positive),serviceGroupStatus(google,states))
+        assertEquals(ZipStatus("2개 연결됨",ZipStatusTone.Ok),serviceGroupStatus(google,states))
     }
 
     @Test fun groupWithoutLinksShowsSoftCheckOrNeutralDisconnected(){
@@ -62,7 +62,7 @@ class ConnectionStatusDisplayTest {
         states[CALENDAR]=state(ConnectionBadge.CONNECTED)
         states[YOUTUBE]=state(ConnectionBadge.SAVED)
         val summary=connectionHomeSummary(states)
-        assertEquals(ZipStatus("연결됨 2",ZipStatusTone.Positive),summary)
+        assertEquals(ZipStatus("연결됨 2",ZipStatusTone.Ok),summary)
         assertFalse(summary.label.contains("확인 필요"))
     }
 

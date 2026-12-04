@@ -1,5 +1,7 @@
 package com.user.localagent.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.*
@@ -38,7 +40,7 @@ import java.time.format.DateTimeFormatter
     }
     LazyColumn(Modifier.fillMaxSize().imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
         item {ZipHapCard {Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-            ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_globe,"웹 조사와 쇼핑","입력한 검색어로 공개 자료를 확인합니다. 저장된 문자·기억이나 계정 정보는 검색에 자동으로 보내지 않습니다.")
+            ZipListGroup{ZipListRow("웹 조사와 쇼핑",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_explore,secondary="입력한 검색어로 공개 자료를 확인합니다. 저장된 문자·기억이나 계정 정보는 검색에 자동으로 보내지 않습니다.")}
             ZipOutlinedTextField(value=query,onValueChange={if(it.length<=500)query=it},label={Text("무엇을 찾을까요?")},placeholder={Text("예: 샤오미 공기청정기")},modifier=Modifier.fillMaxWidth(),minLines=1,maxLines=4,enabled=!state.running)
             Row {Switch(colors=zipSwitchColors(),checked=shopping,onCheckedChange={shopping=it;if(!it)store=null},enabled=!state.running);Text(if(shopping)"상품·가격 자료"else"일반 웹 자료",modifier=Modifier.padding(start=8.dp,top=12.dp))}
             if(shopping)Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){

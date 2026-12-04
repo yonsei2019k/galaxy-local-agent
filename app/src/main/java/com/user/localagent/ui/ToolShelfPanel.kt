@@ -1,5 +1,7 @@
 package com.user.localagent.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -112,7 +114,7 @@ import kotlinx.serialization.json.JsonPrimitive
         onStatus("XLSX의 실제 저장된 셀 값을 읽었습니다. 수식을 계산하지 않았습니다.")
     }}
     LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=24.dp)){
-        item {ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_file,"Word·Excel 도구",detail)}
+        item {ZipListGroup{ZipListRow("Word·Excel 도구",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_doc,secondary=detail)}}
         item {Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             ZipOutlinedButton(enabled=!working,onClick={openDocx.launch(arrayOf("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))}){Text("DOCX 열기")}
             ZipOutlinedButton(enabled=!working,onClick={openXlsx.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))}){Text("XLSX 열기")}
@@ -151,7 +153,7 @@ import kotlinx.serialization.json.JsonPrimitive
         catch(error:Exception){onStatus(error.message?.take(250)?:"메일 작성 앱을 열지 못했습니다.")}
     }){Text("작성 화면 열기")}},dismissButton={TextButton(onClick={confirm=false}){Text("취소")}})
     LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(bottom=24.dp)){
-        item {ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_mail,"이메일 도구","선택한 EML을 로컬에서 읽습니다. 메일함 연결이나 첨부 실행은 하지 않습니다.",ZipTone.Coral)}
+        item {ZipListGroup{ZipListRow("이메일 도구",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_mail,secondary="선택한 EML을 로컬에서 읽습니다. 메일함 연결이나 첨부 실행은 하지 않습니다.")}}
         item {ZipOutlinedButton(enabled=!working,onClick={open.launch(arrayOf("message/rfc822","application/octet-stream"))}){Text("EML 파일 열기")}}
         email?.let {document->
             item {ZipHapCard {Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
@@ -190,7 +192,7 @@ import kotlinx.serialization.json.JsonPrimitive
     }
     DisposableEffect(Unit){onDispose {app.phoneMedia.cancelListening();app.phoneMedia.stop()}}
     LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)){
-        item {ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_microphone,"기기 내 음성","버튼을 눌러 입력하고 결과를 직접 확인합니다. 음성을 서버로 보내는 대체 경로는 사용하지 않습니다.",ZipTone.Lilac)}
+        item {ZipListGroup{ZipListRow("기기 내 음성",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_mic,secondary="버튼을 눌러 입력하고 결과를 직접 확인합니다. 음성을 서버로 보내는 대체 경로는 사용하지 않습니다.")}}
         item {Text(capabilities?.let {"오프라인 한국어 음성 ${it.offlineKoreanVoices.size}개 · 기기 내 입력 ${if(it.onDeviceRecognitionAvailable)"지원"else"없음"}"}?:"설치된 음성 기능 확인 중",style=MaterialTheme.typography.bodySmall)
             capabilities?.offlineKoreanVoices?.firstOrNull()?.let {Text("기본 음성: ${it.name}",style=MaterialTheme.typography.labelSmall)}
             capabilities?.ttsError?.let {Text(it,style=MaterialTheme.typography.bodySmall)}}
@@ -224,7 +226,7 @@ import kotlinx.serialization.json.JsonPrimitive
     val choose=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){selected=uri;result=null}}
     DisposableEffect(Unit){onDispose {if(operation?.isActive==true){app.imageUnderstanding.cancel();operation?.cancel()}}}
     LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)){
-        item {ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_image,"사진 분석","이 휴대폰에서 직접 고른 사진 한 장을 읽어요.",ZipTone.Lilac)}
+        item {ZipListGroup{ZipListRow("사진 분석",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_photo,secondary="이 휴대폰에서 직접 고른 사진 한 장을 읽어요.")}}
         item {ZipOutlinedButton(enabled=!running,onClick={choose.launch(arrayOf("image/*"))}){Text(if(selected==null)"분석할 사진 선택"else"다른 사진 선택")}
             if(selected!=null)Text("사용자가 선택한 사진 1장",style=MaterialTheme.typography.labelSmall)}
         item {ZipOutlinedTextField(prompt,{if(it.length<=2000)prompt=it},label={Text("사진에 대한 질문")},modifier=Modifier.fillMaxWidth().heightIn(min=120.dp),enabled=!running)}
@@ -314,7 +316,7 @@ import kotlinx.serialization.json.JsonPrimitive
     }}
     DisposableEffect(Unit){onDispose {if(operation?.isActive==true){app.videoTools.cancel();operation?.cancel()};exportJob?.cancel()}}
     LazyColumn(Modifier.fillMaxSize(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)){
-        item {ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_image,"로컬 영상 도구","선택한 영상의 구간을 자르거나 사진을 MP4 슬라이드 영상으로 만듭니다. 720p 출력, 한 작업 최대 60초입니다.",ZipTone.Coral)}
+        item {ZipListGroup{ZipListRow("로컬 영상 도구",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_video,secondary="선택한 영상의 구간을 자르거나 사진을 MP4 슬라이드 영상으로 만듭니다. 720p 출력, 한 작업 최대 60초입니다.")}}
         item {ZipHapCard {Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text("영상 자르기",style=MaterialTheme.typography.titleMedium)
             ZipOutlinedButton(enabled=!working,onClick={chooseVideo.launch(arrayOf("video/*"))}){Text(if(video==null)"영상 파일 선택"else"영상 파일 다시 선택")}

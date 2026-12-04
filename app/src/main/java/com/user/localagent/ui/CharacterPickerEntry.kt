@@ -18,7 +18,7 @@ internal object CharacterPickerFlag {
 
 /** Plain-word shortcut rows on the 나의 집순이 screen, mapped to their existing actions. */
 internal enum class AssistantShortcut(val label:String) {
-    CHANGE_CHARACTER("집순이 모습 바꾸기"),
+    CHANGE_CHARACTER("모습·이름 바꾸기"),
 }
 
 internal class AssistantShortcutActions(private val changeCharacter:()->Unit) {

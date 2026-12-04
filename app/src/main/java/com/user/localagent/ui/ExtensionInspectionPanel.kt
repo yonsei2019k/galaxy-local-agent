@@ -1,5 +1,7 @@
 package com.user.localagent.ui
 
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,7 +42,7 @@ fun ExtensionInspectionPanel(onStatus:(String)->Unit={}) {
     // The settings screen already scrolls; a nested unbounded LazyColumn would crash here.
     Column(Modifier.fillMaxWidth().padding(bottom=24.dp).testTag("extension_inspection"),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-            ZipFeatureHeader(com.user.localagent.runtime.R.drawable.zi_shield,"확장 파일 보안 검사",tone=ZipTone.Mint)
+            ZipListGroup{ZipListRow("확장 파일 보안 검사",Modifier.semantics{heading()},clay=com.user.localagent.runtime.R.drawable.zi_clay_privacy)}
             Text("이 기기에서 선언형 ZIP·manifest를 검사합니다. 설치하거나 실행하지 않으며 외부 서버에 접속하지 않습니다.",style=MaterialTheme.typography.bodySmall)
             Text("검사 통과는 악성 내용이 없다는 보증이 아닙니다. 실행형 MCP·코드·자동 설치는 제공하지 않습니다.",style=MaterialTheme.typography.bodySmall)
         }

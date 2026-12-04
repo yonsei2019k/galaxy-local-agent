@@ -15,14 +15,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import com.user.localagent.ui.ZipHapCard
 import com.user.localagent.core.connections.ConnectedService
 import com.user.localagent.core.connections.ConnectionCatalog
 import kotlinx.coroutines.*
-import com.user.localagent.ui.ZipOutlinedButton
 import com.user.localagent.ui.ZipOutlinedTextField
-import com.user.localagent.ui.ZipFilledButton
 import com.user.localagent.ui.ZipHapTokens
+import com.user.localagent.ui.ZipMetalLockTile
+import com.user.localagent.ui.ZipPill
+import com.user.localagent.ui.ZipPillKind
+import com.user.localagent.ui.ZipStatusChip
+import com.user.localagent.ui.ZipType
 
 @Composable
 internal fun ConnectionServiceDetail(context:Context,window:Window,service:ConnectedService,
@@ -98,57 +100,57 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
     val secretVisible=connectionSecretVisible(service,state,replaceConnection)
     if(secretVisible)ProtectConnectionWindow(window)
     val tools=ConnectionCatalog.tools.values.filter { it.service==service }
-    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+    Column(verticalArrangement=Arrangement.spacedBy(ZipHapTokens.Space3)){
         ConnectionTitle(service.label,serviceClayIcon(service),state.badge)
-        ZipHapCard {
-            Text("집순이가 할 수 있는 일",style=MaterialTheme.typography.titleMedium)
-            if(tools.any {!it.writes})Text(readCapability(service))
-            if(tools.any {it.writes})Text(writeCapability(service))
+        ConnectionInfoCard {
+            Text("집순이가 할 수 있는 일",style=ZipType.Title,color=ZipHapTokens.TextStrong)
+            if(tools.any {!it.writes})Text(readCapability(service),style=ZipType.Body,color=ZipHapTokens.TextStrong)
+            if(tools.any {it.writes})Text(writeCapability(service),style=ZipType.Body,color=ZipHapTokens.TextStrong)
         }
-        if(state.connected)com.user.localagent.ui.ZipHapStatusTag(if(state.writeAllowed)"읽기와 쓰기" else "읽기만")
-        if(state.badge==ConnectionBadge.SAVED)com.user.localagent.ui.ZipHapStatusTag("자료 조회 확인 전")
-        if(status.isNotBlank())com.user.localagent.ui.ZipHapStatusTag(status)
-        if(!state.configured&&state.loaded)Text("이 휴대폰에서 이 서비스의 로그인을 열 수 없어요.")
+        if(state.connected)ZipStatusChip(if(state.writeAllowed)"읽기와 쓰기" else "읽기만")
+        if(state.badge==ConnectionBadge.SAVED)ZipStatusChip("자료 조회 확인 전")
+        if(status.isNotBlank())ZipStatusChip(status)
+        if(!state.configured&&state.loaded)Text("이 휴대폰에서 이 서비스의 로그인을 열 수 없어요.",style=ZipType.Body,color=ZipHapTokens.TextStrong)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(state.connected&&!replaceConnection){
             if(state.badge==ConnectionBadge.RECONNECT){
-                Text("다시 연결하면 같은 계정과 허용 범위로 작업할 수 있어요.")
+                Text("다시 연결하면 같은 계정과 허용 범위로 작업할 수 있어요.",style=ZipType.Body,color=ZipHapTokens.TextStrong)
             }else{
-                Text("저장된 계정을 다음 작업에도 사용해요.",style=MaterialTheme.typography.bodyMedium)
+                Text("저장된 계정을 다음 작업에도 사용해요.",style=ZipType.Body,color=ZipHapTokens.TextStrong)
             }
             if(service.google&&!state.writeAllowed&&tools.any{it.writes}){
-                ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("쓰기 허용 추가")}
+                ZipPill("쓰기 허용 추가",{authorize(true)},kind=ZipPillKind.Secondary,enabled=available,fullWidth=true)
             }
-            TextButton(onClick={if(service.google)authorize() else replaceConnection=true},enabled=available){Text("다시 연결")}
+            ZipPill("다시 연결",{if(service.google)authorize() else replaceConnection=true},kind=ZipPillKind.Secondary,enabled=available,fullWidth=true)
             if(service.google&&state.writeAllowed){
-                TextButton(onClick={authorize(false)},enabled=available){Text("읽기만 허용으로 변경")}
+                ZipPill("읽기만 허용으로 변경",{authorize(false)},kind=ZipPillKind.Secondary,enabled=available,fullWidth=true)
             }
         }else if(service.google){
-            ZipFilledButton(onClick={authorize(false)},enabled=available){Text("연결 · 읽기만")}
+            ZipPill("연결 · 읽기만",{authorize(false)},enabled=available,fullWidth=true)
             if(ConnectionCatalog.tools.values.any{it.service==service&&it.writes})
-                ZipOutlinedButton(onClick={authorize(true)},enabled=available){Text("연결 · 읽기와 쓰기")}
+                ZipPill("연결 · 읽기와 쓰기",{authorize(true)},kind=ZipPillKind.Secondary,enabled=available,fullWidth=true)
         }else if(service.outlook){
             key(service){OutlookConnectCard(hub,service,protectedWindow=window){
                 run("연결 확인 중"){"Microsoft 연결 완료"}
             }}
         }else if(service==ConnectedService.X_BOOKMARKS){
-            ZipFilledButton(enabled=available,onClick={run("X 로그인 화면 여는 중"){
+            ZipPill("X 계정으로 연결",{run("X 로그인 화면 여는 중"){
                 val generation=withContext(Dispatchers.IO){hub.store.connection(service)?.generation ?: -1L}
                 context.startActivity(hub.privateReads.startX())
                 xStartGeneration=generation
                 "X 로그인 화면을 열었어요."
-            }}){Text("X 계정으로 연결")}
+            }},enabled=available,fullWidth=true)
         }else if(secretVisible)ConnectionSecurityCard {
             ConnectionSecretHelp(service)
             if(naverMail){
-                Text("메일을 읽을 때만 연결해요. 네이버 검색은 연결 없이 쓸 수 있어요.")
+                Text("메일을 읽을 때만 연결해요. 네이버 검색은 연결 없이 쓸 수 있어요.",style=ZipType.Body)
                 ZipOutlinedTextField(naverAccount,{if(it.length<=74)naverAccount=it},Modifier.fillMaxWidth(),singleLine=true,
                     enabled=available,label={Text("네이버 메일 아이디")},
                     keyboardOptions=KeyboardOptions(autoCorrectEnabled=false,keyboardType=KeyboardType.Email))
                 ZipOutlinedTextField(token,{if(it.length<=128)token=it},Modifier.fillMaxWidth(),singleLine=true,
                     enabled=available,label={Text("메일 앱 전용 비밀번호")},visualTransformation=PasswordVisualTransformation(),
                     keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Password))
-                ZipFilledButton(enabled=available&&naverAccount.isNotBlank()&&token.isNotBlank(),onClick={
+                ZipPill("네이버 메일 연결",{
                     val account=naverAccount.trim()
                     val secret=token
                     token=""
@@ -157,7 +159,7 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
                         hub.clearCache()
                         "네이버 메일 연결 완료"
                     }
-                }){Text("네이버 메일 연결")}
+                },kind=ZipPillKind.Primary,onDark=true,fullWidth=true,enabled=available&&naverAccount.isNotBlank()&&token.isNotBlank())
             }else{
                 ZipOutlinedTextField(token,{token=it.take(500)},Modifier.fillMaxWidth(),singleLine=true,enabled=available,
                     label={Text("연결 열쇠 글자")},visualTransformation=PasswordVisualTransformation(),
@@ -165,31 +167,31 @@ internal fun ConnectionServiceDetail(context:Context,window:Window,service:Conne
                 if(service==ConnectedService.TELEGRAM)
                     ZipOutlinedTextField(telegramChat,{telegramChat=it.take(21)},Modifier.fillMaxWidth(),singleLine=true,
                         enabled=available,label={Text("허용할 대화방 번호")})
-                ZipFilledButton(enabled=available&&token.isNotBlank(),onClick={
+                ZipPill("연결 확인하고 저장",{
                     val secret=token
                     token=""
                     run("서비스 연결 확인 중"){
                         hub.configureToken(service,secret,telegramChat.takeIf{it.isNotBlank()})
                         "연결 확인 및 저장 완료"
                     }
-                }){Text("연결 확인하고 저장")}
+                },kind=ZipPillKind.Primary,onDark=true,fullWidth=true,enabled=available&&token.isNotBlank())
             }
         }
-        if(state.connected)TextButton(enabled=available,onClick={disconnect=true}){Text("연결 끊기")}
+        if(state.connected)ZipPill("연결 끊기",{disconnect=true},kind=ZipPillKind.Secondary,enabled=available,fullWidth=true)
     }
     if(disconnect)AlertDialog(
         onDismissRequest={disconnect=false},
-        icon={com.user.localagent.ui.ZipMetalLockTile(size=38.dp)},
-        title={Text("연결을 끊을까요?")},
-        text={Text("${service.label} 계정은 다시 연결할 수 있어요.")},
-        confirmButton={com.user.localagent.ui.ZipSecureButton(primary=true,onClick={
+        icon={ZipMetalLockTile(size=38.dp)},
+        title={Text("연결을 끊을까요?",style=ZipType.Title)},
+        text={Text("${service.label} 계정은 다시 연결할 수 있어요.",style=ZipType.Body)},
+        confirmButton={ZipPill("연결 끊기",{
             disconnect=false
             run("연결을 끊는 중"){
                 withContext(Dispatchers.IO){hub.disconnect(service)}
                 "연결을 끊었어요."
             }
-        }){Text("연결 끊기")}},
-        dismissButton={com.user.localagent.ui.ZipSecureButton(onClick={disconnect=false}){Text("취소")}},
+        },kind=ZipPillKind.Primary,onDark=true)},
+        dismissButton={ZipPill("취소",{disconnect=false},kind=ZipPillKind.Secondary,onDark=true)},
         containerColor=ZipHapTokens.Night,titleContentColor=ZipHapTokens.NightText,textContentColor=ZipHapTokens.NightText,
         properties=androidx.compose.ui.window.DialogProperties(securePolicy=androidx.compose.ui.window.SecureFlagPolicy.SecureOn)
     )

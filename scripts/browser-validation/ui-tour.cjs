@@ -56,7 +56,10 @@ async function main() {
     await page.locator('.work-history-row').first().click();
   });
   await shot('voice', { ...fixtures.chatShort, voiceTalk: { stage: 'listening', transcript: '내일 오전 일정 알려 줘', reply: '', blocked: false } });
-  await shot('character', fixtures.chatShort, page => page.getByRole('button', { name: '집순이 모습 바꾸기' }).click());
+  await shot('character', fixtures.chatShort, async page => {
+    await page.getByRole('button', { name: '집순이 메뉴 열기' }).click();
+    await page.getByRole('dialog', { name: '집순이 메뉴' }).getByRole('button', { name: '모습·이름 바꾸기' }).click();
+  });
   await shot('loading', { ...fixtures.empty, ready: false }, null).catch(() => console.log('loading view skipped (snapshot not ready never renders main)'));
   await browser.close();
   server.close();

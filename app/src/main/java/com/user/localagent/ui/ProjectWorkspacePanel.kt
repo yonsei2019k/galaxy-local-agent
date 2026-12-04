@@ -95,10 +95,10 @@ import androidx.compose.ui.draw.clip
             if(directory.isNotEmpty())TextButton(enabled=!working,onClick={execute {directory=directory.substringBeforeLast('/',"");refresh()}}){Text("상위 폴더")}
             TextButton(enabled=!working,onClick={execute {refresh()}}){Text("새로고침")}
         }}
-        items(files,key={it.path}) {file->ZipRow(title=file.path.substringAfterLast('/')+(file.bytes?.let {" · $it B"}?:""),
+        items(files,key={it.path}) {file->ZipListRow(title=file.path.substringAfterLast('/')+(file.bytes?.let {" · $it B"}?:""),
             modifier=Modifier.clip(RoundedCornerShape(ZipHapTokens.RadiusControl)).background(ZipHapColors.Surface),
-            icon=if(file.directory)com.user.localagent.runtime.R.drawable.zi_folder else com.user.localagent.runtime.R.drawable.zi_file,iconTone=if(file.directory)ZipTone.Sun else ZipTone.Cobalt,
-            showChevron=file.directory,enabled=!working,onClick={execute {
+            clay=if(file.directory)com.user.localagent.runtime.R.drawable.zi_clay_archive else com.user.localagent.runtime.R.drawable.zi_clay_file,
+            trailing=if(file.directory)ZipListRowTrailing.Chevron else null,enabled=!working,onClick={execute {
             if(file.directory){directory=file.path;refresh()}else{
                 val actual=workspace.read(file.path);ensureCurrent()
                 path=file.path;text=actual;loadedPath=file.path;loadedHash=ProjectWorkspace.sha256(actual)

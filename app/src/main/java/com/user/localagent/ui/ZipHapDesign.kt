@@ -43,10 +43,10 @@ import com.user.localagent.runtime.R
 
 /** Shared light palette. Legacy names remain aliases for feature screens using the earlier theme. */
 object ZipHapColors {
-    val Background = ZipHapTokens.Bg                 // pearl canvas beneath white panels
+    val Background = ZipHapTokens.Page               // design 2.0: the page is white everywhere
     val Surface = ZipHapTokens.Surface               // cards, sheets, dialogs
-    val Elevated = ZipHapTokens.SurfaceSunken        // quiet inset surface for messages and controls
-    val SurfaceSoft = ZipHapTokens.SurfaceSunken     // filled inputs, secondary buttons, tags
+    val Elevated = ZipHapTokens.Group                // the one light grey (design 2.0 group)
+    val SurfaceSoft = ZipHapTokens.Group             // filled inputs, secondary buttons, tags
     val TextPrimary = ZipHapTokens.Text
     val TextSecondary = ZipHapTokens.TextSub
     /** Visible input and switch outlines on both panel and inset backgrounds. */
@@ -55,14 +55,13 @@ object ZipHapColors {
     val OutlineSoft = ZipHapTokens.Divider
 
     // 2.0 additions.
-    val SurfaceSunken = ZipHapTokens.SurfaceSunken
+    val SurfaceSunken = ZipHapTokens.Group
     val Divider = ZipHapTokens.Divider
     /** Disabled text, placeholders and decorative glyphs. */
     val TextFaint = ZipHapTokens.TextFaint
     val Placeholder = ZipHapTokens.TextFaint
 
     val Cobalt = ZipHapTokens.Cobalt
-    val CobaltSoft = ZipHapTokens.CobaltSoft
     val OnCobalt = Color(0xFFFFFFFF)
     val Coral = ZipHapTokens.Coral
     val CoralSoft = ZipHapTokens.CoralSoft
@@ -71,13 +70,11 @@ object ZipHapColors {
     val Sun = ZipHapTokens.Sun                       // fill only, with TextPrimary on it
     val SunText = ZipHapTokens.SunText
     val SunSoft = ZipHapTokens.SunSoft
-    val Lilac = ZipHapTokens.Lilac
-    val LilacSoft = ZipHapTokens.LilacSoft
     /** Monochrome UI (2026-11-27): the one action is an ink pill; icon tiles are grey with ink icons. */
     val Ink = ZipHapTokens.Ink
     val OnInk = ZipHapTokens.OnInk
-    val Soft = ZipHapTokens.Soft
-    val SoftStrong = ZipHapTokens.SoftStrong
+    val Soft = ZipHapTokens.Group
+    val SoftStrong = ZipHapTokens.GroupPressed
     val Error = Color(0xFFC62828)
     val ErrorSoft = Color(0xFFFDE7E7)
 
@@ -144,7 +141,7 @@ object ZipFonts {
         variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
     )
 
-    val ui: FontFamily = FontFamily(suit(400), suit(500), suit(600), suit(700), suit(800))
+    val ui: FontFamily = FontFamily(suit(400), suit(500), suit(600), suit(700), suit(800), suit(900))
     val display: FontFamily = FontFamily(Font(R.font.jua_regular))
 }
 
@@ -162,6 +159,28 @@ private fun zipDisplay(size: Float, lineHeight: Float) =
     zipStyle(size, ZipHapTokens.FwHeavy, lineHeight, tight = false).copy(letterSpacing = ZipHapTokens.LsDisplay.em)
 
 private fun headingLine(size: Float) = size * ZipHapTokens.LhTight
+
+/**
+ * Design 2.0 type scale (2026-12-05): the only four sizes the shared components use. Values come from the `type`
+ * tokens, the same as the web `--type-*` variables: display 28/900, title 17/700, body 15/400 (strong 600 for row
+ * titles), small 12/400 (strong 600 for chips and labels).
+ */
+object ZipType {
+    val Display: TextStyle = zipStyle(
+        ZipHapTokens.TypeDisplaySize.value, ZipHapTokens.TypeDisplayWeight, ZipHapTokens.TypeDisplayLine.value, tight = false,
+    ).copy(letterSpacing = ZipHapTokens.LsDisplay.em)
+    val Title: TextStyle = zipStyle(
+        ZipHapTokens.TypeTitleSize.value, ZipHapTokens.TypeTitleWeight, ZipHapTokens.TypeTitleLine.value, tight = true,
+    )
+    val Body: TextStyle = zipStyle(
+        ZipHapTokens.TypeBodySize.value, ZipHapTokens.TypeBodyWeight, ZipHapTokens.TypeBodyLine.value, tight = false,
+    )
+    val BodyStrong: TextStyle = Body.copy(fontWeight = FontWeight(ZipHapTokens.TypeBodyWeightStrong))
+    val Small: TextStyle = zipStyle(
+        ZipHapTokens.TypeSmallSize.value, ZipHapTokens.TypeSmallWeight, ZipHapTokens.TypeSmallLine.value, tight = false,
+    )
+    val SmallStrong: TextStyle = Small.copy(fontWeight = FontWeight(ZipHapTokens.TypeSmallWeightStrong))
+}
 
 /**
  * Token type scale: hero 28, screen title 24/700 (headlineSmall), title 20/700 (titleLarge), subtitle 17/700
@@ -250,11 +269,6 @@ fun ZipHapCard(
 }
 
 @Composable
-internal fun ZipHapSectionTitle(title: String, modifier: Modifier = Modifier) {
-    Text(title, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-}
-
-@Composable
 internal fun ZipHapStatusTag(
     label: String,
     color: Color = ZipStatusTone.Neutral.content,
@@ -283,45 +297,3 @@ fun ZipHapChatBubble(text: String, fromUser: Boolean, modifier: Modifier = Modif
         }
     }
 }
-/** Empty state with an optional caller supplied next step. */
-@Composable
-fun ZipHapEmptyState(
-    icon: ImageVector,
-    title: String,
-    description: String,
-    modifier: Modifier = Modifier,
-    action: (@Composable () -> Unit)? = null
-) {
-    ZipHapCard(modifier = modifier) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp).defaultMinSize(minHeight = 132.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(Modifier.size(56.dp).background(ZipHapColors.CobaltSoft, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
-                androidx.compose.material3.Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = ZipHapColors.Cobalt,
-                    modifier = Modifier.size(28.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(5.dp))
-            Text(
-                description,
-                style = MaterialTheme.typography.bodyMedium,
-                color = ZipHapColors.TextSecondary,
-                textAlign = TextAlign.Center
-            )
-            action?.let {
-                Spacer(Modifier.height(14.dp))
-                it()
-            }
-        }
-    }
-}
-
-
-

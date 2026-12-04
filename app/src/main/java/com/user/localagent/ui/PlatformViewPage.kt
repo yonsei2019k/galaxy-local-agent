@@ -13,7 +13,7 @@ import kotlin.math.roundToInt
 internal fun Activity.setPlatformPage(content: View) {
     WindowCompat.setDecorFitsSystemWindows(window, false)
     val frame = FrameLayout(this).apply {
-        setBackgroundColor(getColor(R.color.zip_token_bg))
+        setBackgroundColor(getColor(R.color.zip_token_page))
         addView(content)
     }
     val gutter = (ZipHapTokens.Gutter.value * resources.displayMetrics.density).roundToInt()

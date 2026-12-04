@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { SNAPSHOT_EVENT, postIntent, readSnapshot } from './bridge'
 import type { CollaborationMessage, CollaborationSnapshot, Snapshot } from './bridge'
+import { CHARACTER_SIZE } from './character/characterSizes'
 
 const base: Snapshot = {
   threadId: 'thread-a', branchId: 'branch-a', ready: true, draft: '', busy: false,
@@ -61,7 +62,7 @@ describe('live work in the conversation', () => {
     expect(report?.previousElementSibling?.classList.contains('message--user')).toBe(true)
     expect(report?.textContent).toContain(plan[0])
     expect(host.querySelector('.message--assistant')).toBeNull()
-    click('진행 보기')
+    edit('/진행'); click('다음에 보내기')
     expect(document.activeElement).toBe(report)
     expect(requests().some(request => request.action === 'send' || request.action === 'steer')).toBe(false)
 
@@ -72,7 +73,7 @@ describe('live work in the conversation', () => {
       tasks: [{ ...task, phase: 'completed', liveReport: { plan, updates: [missing, recovered] } }] }
     snapshot(finished)
     expect(host.querySelector('#work-run-a')?.nextElementSibling?.textContent).toContain('세 가지를 확인했어요.')
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
     expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(plan[0])
     expect([...host.querySelectorAll('dialog [aria-label="시간순 작업 기록"] li')].map(row => row.textContent)).toEqual([
@@ -83,7 +84,7 @@ describe('live work in the conversation', () => {
     expect(host.querySelector('#work-run-a')).toBeNull()
     snapshot(finished)
     expect(host.querySelector('#work-run-a')?.textContent).not.toContain('페이지를 찾지 못했어요')
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog[open]')?.textContent).toContain('페이지를 찾지 못했어요')
   })
 
@@ -109,7 +110,7 @@ describe('live work in the conversation', () => {
     expect(host.querySelector('#work-plain')).toBeNull()
     expect(host.querySelectorAll('.messages .message--assistant')).toHaveLength(2)
     expect(card.querySelector('time')?.getAttribute('datetime')).toBe(new Date(1_800_000_035_000).toISOString())
-    click('상세 기록')
+    click('자세히')
     click('앞선 작업 기록 보기')
     expect(requests().at(-1)).toMatchObject({ action: 'loadEarlierWork', payload: { runId: task.id } })
     snapshot({ ...snapshotPage, tasks: [{ ...progress, historyHasEarlier: false, evidence: [
@@ -143,7 +144,7 @@ describe('live work in the conversation', () => {
       act(() => links[index].click())
       expect(requests().at(-1)).toMatchObject({ action: 'readFullMessage', payload: { messageId: id } })
     }
-    click('상세 기록')
+    click('자세히')
     const result = host.querySelector('[aria-label="작업 결과"]')!
     expect(result.textContent).toContain('기록 앞부분…')
     expect(result.textContent).not.toContain('답변 전체 보기')
@@ -178,7 +179,7 @@ describe('live work in the conversation', () => {
     const report = () => host.querySelector('#work-run-a')!
     expect(report().querySelector('li')?.textContent).toContain('확인 중')
     expect(report().querySelector('.live-work-plan')).toBeNull()
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(withReport.liveReport.plan[0])
     act(() => host.querySelector<HTMLButtonElement>('dialog .sheet-close')!.click())
     expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 0개')
@@ -204,7 +205,7 @@ describe('live work in the conversation', () => {
     expect(report.textContent).toContain(waiting.detail)
     expect(report.textContent).not.toContain(site.status)
     expect(host.querySelector('.conversation-wrap > [role="status"]')?.textContent).not.toContain(site.status)
-    click('상세 기록')
+    click('자세히')
     expect(button('지금 이어가기')).toBeDefined()
     expect(requests().some(request => request.action === 'resumeGoalWait')).toBe(false)
   })
@@ -215,7 +216,7 @@ describe('live work in the conversation', () => {
     const waiting = { ...task, phase: 'waiting_login', detail: '', liveReport: { plan, updates: [recovered] } }
     snapshot({ ...base, messages: [user], websiteCard: site, tasks: [waiting] })
     expect(host.querySelector('#work-run-a')?.textContent).toContain('로그인 대기')
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
     expect(host.querySelector('[data-native-website-slot]')).not.toBeNull()
   })
@@ -466,26 +467,99 @@ describe('native conversation', () => {
     expect(host.querySelector('main [role="progressbar"]')).toBeNull()
   })
 
-  it('routes app destinations through the menu and opens tools from the composer', () => {
+  it('routes app destinations through the one drawer and opens tools from the composer (design 2.0, no bottom tabs)', () => {
     mount()
     snapshot({ ...base, singleConversation: true })
-    expect(Array.from(host.querySelectorAll('.desktop-sidebar .destination-nav button'), button => button.textContent))
-      .toEqual(['기본 채팅', '연락처', '둘러보기', '보관함', '나의 집순이', '앱과 서비스 연결', '이 대화'])
-    click('연락처')
-    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'contacts' } })
-    click('대화 검색')
-    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'historySearch' } })
-    click('나의 집순이')
-    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'settings' } })
+    // No bottom tab bar in any state.
+    expect(host.querySelector('.bottom-nav, nav[aria-label="빠른 이동"]')).toBeNull()
+    const drawer = host.querySelector('.desktop-sidebar [data-testid="drawer"]')!
+    // Order: search, 새 대화, recent conversations, 할 수 있는 일, 보관함, 앱과 서비스 연결, 설정, then the 나의 집순이 card.
+    const order = [...drawer.querySelectorAll('button')].map(item => item.getAttribute('aria-label') || item.textContent?.trim())
+      .filter(label => label !== '대화 A 대화 메뉴')
+    expect(order).toEqual(['대화 검색', '새 대화', '대화 A', '할 수 있는 일', '보관함', '앱과 서비스 연결', '설정', '나의 집순이'])
+    expect(drawer.querySelector('[data-testid="drawer-me-card"]')).toBe(drawer.lastElementChild)
+    expect(drawer.querySelector('[data-testid="drawer-me-card"] svg.character')?.getAttribute('width')).toBe(String(CHARACTER_SIZE.drawerCard))
+    // Removed entries stay removed; each keeps its function elsewhere (see the tests below).
+    expect(drawer.textContent).not.toContain('기본 채팅')
+    // Phase 3: the quick jobs moved to 할 수 있는 일 (native OfficeCapabilityShelf), so the drawer has no job list.
+    expect(drawer.querySelector('.quick-jobs')).toBeNull()
+    expect(drawer.textContent).not.toContain('자주 맡는 알바')
+    expect(drawer.textContent).not.toContain('연락처')
+    expect([...drawer.querySelectorAll('button')].some(item => item.textContent?.trim() === '이 대화')).toBe(false)
+    // The recent list shows the open conversation only, never a room switcher.
+    expect(drawer.textContent).not.toContain('대화 B')
+    for (const [label, panel] of [['대화 검색', 'historySearch'], ['할 수 있는 일', 'capabilities'], ['보관함', 'history'],
+      ['앱과 서비스 연결', 'services'], ['설정', 'appSettings'], ['나의 집순이', 'settings']] as const) {
+      click(label)
+      expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel } })
+    }
+    // 기본 채팅 → 새 대화: back to the conversation with the composer focused.
+    click('새 대화')
+    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'chat' } })
+    expect(document.activeElement).toBe(input())
     expect(host.querySelector('.topbar--center .topbar-who .character')).not.toBeNull()
-    expect(host.querySelectorAll('.bottom-nav button [data-clay]')).toHaveLength(4)
     click('더하기 메뉴')
-    expect(host.querySelector('.composer-sheet .sheet-action')).not.toBeNull()
+    expect(host.querySelector('.composer-sheet .zu-row')).not.toBeNull()
     click('닫기')
     snapshot({ ...running(), singleConversation: true })
     expect(host.querySelector('.header-work')?.textContent).toContain('테스트 작업')
     snapshot({ ...base, singleConversation: true, inlineLogin: true })
     expect(host.querySelector('.bottom-nav')).toBeNull()
+  })
+
+  it('keeps the moved 이 대화 actions on the recent row ⋯ and in the character menu', () => {
+    mount()
+    snapshot({ ...base, singleConversation: true })
+    // The header has only the menu and the character: no 이 대화 button and no clock.
+    const header = host.querySelector('.topbar--center')!
+    expect([...header.querySelectorAll('button')].map(item => item.getAttribute('aria-label')))
+      .toEqual(['대화 및 앱 메뉴 열기', '집순이 메뉴 열기'])
+    expect(header.querySelector('.topbar-actions')).toBeNull()
+    // Recent row ⋯ opens the same native conversation actions as the old 이 대화 button.
+    click('대화 A 대화 메뉴')
+    expect(requests().at(-1)).toMatchObject({ action: 'manageThreads', payload: {} })
+    // The character opens a sheet with 새 대화 · 이 대화 · 나의 집순이 (no work row without work).
+    click('집순이 메뉴 열기')
+    const sheet = host.querySelector('dialog[open][aria-label="집순이 메뉴"]')!
+    expect([...sheet.querySelectorAll('.zu-row-title')].map(item => item.textContent))
+      .toEqual(['새 대화', '이 대화', '나의 집순이'])
+    act(() => { [...sheet.querySelectorAll<HTMLButtonElement>('button.zu-row')].find(item => item.textContent?.includes('이 대화'))!.click() })
+    expect(requests().at(-1)).toMatchObject({ action: 'manageThreads', payload: {} })
+    expect(host.querySelector('dialog[open][aria-label="집순이 메뉴"]')).toBeNull()
+    click('집순이 메뉴 열기')
+    act(() => { [...host.querySelectorAll<HTMLButtonElement>('dialog[open] button.zu-row')].find(item => item.textContent?.includes('나의 집순이'))!.click() })
+    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'settings' } })
+    click('집순이 메뉴 열기')
+    act(() => { [...host.querySelectorAll<HTMLButtonElement>('dialog[open] button.zu-row')].find(item => item.textContent?.includes('새 대화'))!.click() })
+    expect(requests().at(-1)).toMatchObject({ action: 'navigate', payload: { panel: 'chat' } })
+  })
+
+  it('opens the work list from the progress row and from the character menu while work exists', () => {
+    mount()
+    const message = { id: 'u1', role: 'user' as const, text: '강의 들어줘' }
+    snapshot({ ...running(), singleConversation: true, messages: [message],
+      tasks: [{ id: 'run-a', messageId: 'u1', phase: 'running', label: '교육 영상', detail: '', canCancel: true,
+        progress: { done: 2, total: 3, unit: 'lecture' } }] })
+    const row = host.querySelector('[data-testid="header-progress"]')!
+    expect(row.querySelector('[data-clay="running"]')).not.toBeNull()
+    expect(row.textContent).toContain('교육 영상')
+    const bar = row.querySelector('[role="progressbar"]')!
+    expect(bar.getAttribute('aria-valuenow')).toBe('2')
+    expect(bar.getAttribute('aria-valuemax')).toBe('3')
+    act(() => { row.querySelector<HTMLButtonElement>('button')!.click() })
+    expect(host.querySelector('.work-history-list')?.textContent).toContain('교육 영상')
+    act(() => { host.querySelector<HTMLDialogElement>('dialog[open]')?.dispatchEvent(new Event('close')) })
+    click('집순이 메뉴 열기')
+    const sheet = host.querySelector('dialog[open][aria-label="집순이 메뉴"]')!
+    expect([...sheet.querySelectorAll('.zu-row-title')].map(item => item.textContent))
+      .toEqual(['새 대화', '진행 중인 작업', '이 대화', '나의 집순이'])
+    act(() => { [...sheet.querySelectorAll<HTMLButtonElement>('button.zu-row')].find(item => item.textContent?.includes('진행 중인 작업'))!.click() })
+    expect(host.querySelector('.work-history-list')?.textContent).toContain('교육 영상')
+    // Without measured progress a running task shows an indeterminate bar; with no live work the row goes away.
+    snapshot({ ...running(), singleConversation: true, messages: [message] })
+    expect(host.querySelector('[data-testid="header-progress"] [role="progressbar"]')?.hasAttribute('aria-valuenow')).toBe(false)
+    snapshot({ ...base, singleConversation: true, messages: [message] })
+    expect(host.querySelector('[data-testid="header-progress"]')).toBeNull()
   })
 
   it('keeps plain conversation and memory lookup free of a running task card', () => {
@@ -628,13 +702,14 @@ describe('native conversation', () => {
     const characters = [...hero.querySelectorAll('svg.character')]
     expect(characters).toHaveLength(1)
     expect(characters[0].getAttribute('role')).toBe('img')
-    expect(characters[0].getAttribute('width')).toBe('120')
+    expect(characters[0].getAttribute('width')).toBe(String(CHARACTER_SIZE.emptyState))
     expect(host.querySelector('.welcome h1')?.textContent).toBe('무엇을 해 둘까요?')
-    expect(hero.querySelector('p')).toBeNull()
+    expect(hero.querySelector('p')?.textContent).toBe('말만 하면 끝까지 챙길게요')
     expect(input().placeholder).toBe('메시지 보내기')
-    // Header (S1): menu, the small 집순이 over its name, and the round conversation button keep their names.
-    expect(host.querySelector('.topbar--center .topbar-who .character-button svg.character')?.getAttribute('width')).toBe('36')
-    expect(host.querySelector('.topbar--center .topbar-round')?.getAttribute('aria-label')).toBe('이 대화')
+    // Header (design 2.0): menu and the 44px 집순이 over the conversation name; its menu holds 이 대화.
+    expect(host.querySelector('.topbar--center .topbar-who .character-button svg.character')?.getAttribute('width')).toBe(String(CHARACTER_SIZE.header))
+    expect(host.querySelector('.topbar--center .character-button')?.getAttribute('aria-label')).toBe('집순이 메뉴 열기')
+    expect(host.querySelector('.topbar--center .topbar-actions')).toBeNull()
     const chips = [...host.querySelectorAll('.room-suggestions button')].map(item => item.textContent)
     expect(chips).toEqual(['내일 오전 일정 정리해 줘', '이번 주말 서울 날씨 찾아 줘', '오늘 할 일 같이 정리해 줘'])
   })
@@ -657,10 +732,11 @@ describe('native conversation', () => {
     const report = host.querySelector('.execution-report')!
     expect(report.querySelector('.execution-report-face svg.character')?.getAttribute('aria-hidden')).toBe('true')
     expect(report.querySelector('.execution-report-steps > ol li')?.textContent).toBe('read_screen 단계에서 멈췄어요.')
-    // The work line moves into a round header button with the same accessible name and text.
-    const work = host.querySelector<HTMLButtonElement>('.topbar .header-work--round')!
-    expect(work.getAttribute('aria-label')).toBe('작업 목록 열기')
-    expect(work.textContent).toBe('최근 작업')
+    // Finished work leaves no progress row; the work list stays in the character menu with the same summary.
+    expect(host.querySelector('[data-testid="header-progress"]')).toBeNull()
+    click('집순이 메뉴 열기')
+    const row = [...host.querySelectorAll('dialog[open] button.zu-row')].find(item => item.textContent?.includes('진행 중인 작업'))!
+    expect(row.querySelector('.zu-row-secondary')?.textContent).toBe('최근 작업')
   })
 
   it('sends an empty-state suggestion right away as plain text with no permission fields', () => {
@@ -1333,7 +1409,7 @@ describe('native conversation', () => {
       mount()
       snapshot({ ...running(), singleConversation: true, messages: [message],
         tasks: [{ id: 'run-a', messageId: 'u1', phase: 'running', label: '자료 정리', detail: '', canCancel: true }] })
-      const line = host.querySelector<HTMLButtonElement>('.topbar .header-work')
+      const line = host.querySelector<HTMLButtonElement>('[data-testid="header-progress"] .header-work')
       expect(line?.tagName).toBe('BUTTON')
       expect(line?.textContent).toBe('자료 정리 · 진행 중')
       expect(host.querySelector('.current-work')).toBeNull()
@@ -1342,7 +1418,11 @@ describe('native conversation', () => {
       expect(scrolled).toEqual([])
       snapshot({ ...base, singleConversation: true, messages: [message],
         tasks: [{ id: 'run-a', messageId: 'u1', phase: 'completed', label: '자료 정리', detail: '', canCancel: false }] })
-      expect(host.querySelector('.header-work')?.textContent).toBe('최근 작업')
+      expect(host.querySelector('.header-work')).toBeNull()
+      act(() => { host.querySelector<HTMLDialogElement>('dialog[open]')?.dispatchEvent(new Event('close')) })
+      click('집순이 메뉴 열기')
+      act(() => { [...host.querySelectorAll<HTMLButtonElement>('dialog[open] button.zu-row')].find(item => item.textContent?.includes('진행 중인 작업'))!.click() })
+      expect(host.querySelector('.work-history-list')?.textContent).toContain('자료 정리')
     })
 
     it('shows increasing elapsed time from the actual start and omits unknown times', () => {
@@ -1542,14 +1622,14 @@ describe('native conversation', () => {
       mount()
       snapshot({ ...base, voiceDraftEpoch: 0 })
       click('더하기 메뉴')
-      expect(host.querySelector('.composer-sheet .sheet-body')).not.toBeNull()
+      expect(host.querySelector('.composer-sheet .zu-sheet-body')).not.toBeNull()
       click('음성으로 입력')
       expect(requests().at(-1)).toMatchObject({ action: 'startVoicePrompt' })
-      expect(host.querySelector('.composer-sheet .sheet-body')).toBeNull()
+      expect(host.querySelector('.composer-sheet .zu-sheet-body')).toBeNull()
       snapshot({ ...base, voiceDraftEpoch: 0, voicePrompt: 'listening' })
       snapshot({ ...base, voiceDraftEpoch: 1 })
       expect(host.querySelector('[aria-label="더하기 메뉴"]')).not.toBeNull()
-      expect(host.querySelector('.composer-sheet .sheet-body')).toBeNull()
+      expect(host.querySelector('.composer-sheet .zu-sheet-body')).toBeNull()
     })
 
     it('composerSheetExplainsAnEmptyModelList', () => {

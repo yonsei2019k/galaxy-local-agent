@@ -1,13 +1,15 @@
-import { isCharacterChoice, type CharacterChoice } from './character/characterData'
+import { characterName, isCharacterChoice, normalizeCharacterName, type CharacterChoice } from './character/characterData'
 
 type CharacterChange = {
-  [Field in keyof CharacterChoice]: { field: Field; value: CharacterChoice[Field] }
+  [Field in keyof CharacterChoice]-?: { field: Field; value: NonNullable<CharacterChoice[Field]> }
 }[keyof CharacterChoice]
 
 export function characterChange(current: CharacterChoice, next: CharacterChoice): CharacterChange | null {
   if (current.variant !== next.variant) return { field: 'variant', value: next.variant }
   if (current.color !== next.color) return { field: 'color', value: next.color }
   if (current.expr !== next.expr) return { field: 'expr', value: next.expr }
+  if (next.name !== undefined && characterName(current) !== next.name && normalizeCharacterName(next.name) === next.name)
+    return { field: 'name', value: next.name }
   return null
 }
 
@@ -233,7 +235,7 @@ export interface CollaborationSnapshot {
 
 export const MAX_COLLAB_TEXT = 8_000
 
-export type Panel = 'chat' | 'contacts' | 'settings' | 'images' | 'tools' | 'projects' | 'history' | 'historySearch' | 'collab' | 'capabilities' | 'connections' | 'privacy' | 'services' | 'email' | 'maps'
+export type Panel = 'chat' | 'contacts' | 'settings' | 'appSettings' | 'images' | 'tools' | 'projects' | 'history' | 'historySearch' | 'collab' | 'capabilities' | 'connections' | 'privacy' | 'services' | 'email' | 'maps'
 
 type Intent =
   | { action: 'pageEarlier' | 'pageNewer' | 'pageLatest'; payload?: Record<string, never> }

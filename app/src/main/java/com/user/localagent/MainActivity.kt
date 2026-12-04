@@ -28,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -80,40 +81,6 @@ private val Background = ZipHapColors.DeepNavy
 private val Panel = ZipHapColors.NavySurface
 private val Accent = ZipHapColors.Periwinkle
 private val Mint = ZipHapColors.Mint
-
-private val destinations = listOf(
-    Triple(0, "기본 채팅", com.user.localagent.runtime.R.drawable.zi_chat),
-    Triple(DISCOVER_TAB, "둘러보기", com.user.localagent.runtime.R.drawable.zi_compass),
-    Triple(6, "보관함", com.user.localagent.runtime.R.drawable.zi_archive),
-    Triple(4, "나의 집순이", com.user.localagent.runtime.R.drawable.zi_person),
-)
-
-@Composable
-private fun DestinationBar(current: Int, open: (Int) -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().background(ZipHapColors.Surface)
-            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom)),
-    ) {
-        HorizontalDivider(color = ZipHapColors.Divider)
-        Row(Modifier.fillMaxWidth().selectableGroup()) {
-            destinations.forEach { (id, label, icon) ->
-                val selected = current == id
-                val tint = if (selected) ZipHapTokens.CobaltText else ZipHapColors.TextSecondary
-                Tab(selected, onClick = { if (!selected) open(id) }, modifier = Modifier.weight(1f).heightIn(min = 56.dp)) {
-                    Box(
-                        Modifier.padding(top = 4.dp).size(width = 44.dp, height = 26.dp)
-                            .background(if (selected) ZipHapColors.CobaltSoft else Color.Transparent, RoundedCornerShape(ZipHapTokens.RadiusPill)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ZipIcon(icon, null, tint = tint, size = 22.dp)
-                    }
-                    Text(label, Modifier.padding(horizontal = 2.dp, vertical = 2.dp), textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelSmall, color = tint)
-                }
-            }
-        }
-    }
-}
 
 data class ChatLine(val id:String = UUID.randomUUID().toString(), val role:String, val text:String,val requestText:String?=null,val createdAt:Long?=null)
 data class PendingAction(val call:ToolCall, val decision:CompletableDeferred<Boolean>,val remember:MutableStateFlow<Boolean> = MutableStateFlow(false),val runId:String="",val threadId:String="",val projectId:String?=null,val reviewText:String?=null,
@@ -489,16 +456,25 @@ class MainActivity : ComponentActivity() {
             }){Text("연결하고 선택")}},dismissButton={TextButton(onClick={externalAgentConsentThread.value=null}){Text("취소")}})}
         var tab by rememberSaveable {mutableIntStateOf(0)}
         var contactsFromDiscover by rememberSaveable { mutableStateOf(false) }
+        // 연락처 moved under 앱과 서비스 연결 > 내 휴대폰 (design 2.0): back returns to the connections page.
+        var contactsFromConnections by rememberSaveable { mutableStateOf(false) }
+        // 설정 opened from the chat drawer: back from the settings home returns to the chat, not to 나의 집순이.
+        var settingsFromChat by rememberSaveable { mutableStateOf(false) }
         var settingsPage by rememberSaveable {mutableStateOf(SettingsPage.HOME)}
         var panelFromSettings by rememberSaveable {mutableStateOf(false)}
         var manualSettings by rememberSaveable {mutableStateOf(false)}
-        var showServiceCatalog by rememberSaveable {mutableStateOf(false)}
+        // 보관함 search sits behind the top bar's search button; 설정 도우미 is a sub-page of 나의 <이름> (design 2.0).
+        var archiveSearchOpen by rememberSaveable {mutableStateOf(false)}
+        var assistantOpen by rememberSaveable {mutableStateOf(false)}
         fun openPanel(destination:Int,fromSettings:Boolean=false){
             contactsFromDiscover = destination == CONTACTS_TAB && tab == DISCOVER_TAB
+            contactsFromConnections = false
+            if(!fromSettings)settingsFromChat = false
             settingsPage=SettingsPage.HOME
             panelFromSettings=fromSettings
             manualSettings=fromSettings
-            showServiceCatalog=false
+            archiveSearchOpen=false
+            assistantOpen=false
             tab=when(destination){2,5,8->0;else->destination}
         }
         var chatScreenAttempt by remember {mutableIntStateOf(0)}
@@ -539,7 +515,7 @@ class MainActivity : ComponentActivity() {
         var attachmentPickerBranch by rememberSaveable{mutableStateOf<String?>(null)}
         val officeOpen=composerThreadId==ZipHapRoom.OFFICE.threadId
         val calendarGranted by officeCalendarReadGranted.collectAsState()
-        val characterSettings=remember {getSharedPreferences("jipsooni-character",MODE_PRIVATE)}
+        val characterSettings=remember {getSharedPreferences(com.user.localagent.ui.CharacterPreference.PREFS,MODE_PRIVATE)}
         var character by remember {mutableStateOf(com.user.localagent.ui.CharacterPreference.load(characterSettings))}
         // 나의 집순이 > 집순이 모습 바꾸기: asks the chat WebView to open its one picker; the web acknowledges it.
         var characterPickerEpoch by remember {mutableStateOf<Long?>(null)}
@@ -681,16 +657,15 @@ class MainActivity : ComponentActivity() {
         val assistantBusy by app.runs.busy.collectAsState()
         val imageWork by app.imageStudio.state.collectAsState()
         val onConnectionAsk:(String)->Unit={request->connectionsOpen=false;openPanel(0);send(request)}
-        val showDestinationBar = (!connectionsOpen || connectionSheet) &&
-            (tab in setOf(6, DISCOVER_TAB) || tab == 4 && !manualSettings)
+        // Design 2.0: no bottom tab bar; every destination opens from the chat drawer or the character menu.
         Scaffold(containerColor=Background,
-            bottomBar = { if (showDestinationBar) DestinationBar(tab) { openPanel(it) } },
             contentWindowInsets=WindowInsets.safeDrawing.only(WindowInsetsSides.Top+WindowInsetsSides.Horizontal)) {padding->
             if(connectionsOpen&&!connectionSheet){
                 Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()){
                     com.user.localagent.connections.ConnectionsPage(window,connectionServiceId,false,
                         assistantBusy||imageWork.running||RuntimeGate.benchmark.get(),{connectionsOpen=false},connectNol,
-                        ::openDefaultMap,onConnectionAsk,{status.value=it})
+                        ::openDefaultMap,onConnectionAsk,{status.value=it},
+                        onContacts={connectionsOpen=false;openPanel(CONTACTS_TAB);contactsFromConnections=true})
                 }
             }
             else if(tab==0&&chatScreenUnavailable){
@@ -821,7 +796,7 @@ class MainActivity : ComponentActivity() {
                     put("showOfficeGuide",officeOpen&&!officeGuideDismissed)
                     if(officeOpen)put("officeCalendarReadGranted",calendarGranted)
                     put("threads",buildJsonArray{if(composerThreadId.isNotBlank())add(buildJsonObject{
-                        put("id",composerThreadId);put("title","집순이");put("selected",true)
+                        put("id",composerThreadId);put("title",character.name);put("selected",true)
                     })})
                     put("models",buildJsonArray{modelChoices.forEach{(id,label)->add(buildJsonObject{put("id",id);put("label",label)})}})
                     put("attachments",buildJsonArray{attachments.forEach{add(buildJsonObject{put("id",it.id);put("name",it.name)})}})
@@ -1044,6 +1019,7 @@ class MainActivity : ComponentActivity() {
                                     "email"->openConnections("gmail")
                                     "maps"->openDefaultMap()
                                     "privacy"->{openPanel(4);manualSettings=true;settingsPage=SettingsPage.PRIVACY}
+                                    "appSettings"->{openPanel(4);manualSettings=true;settingsPage=SettingsPage.HOME;settingsFromChat=true}
                                     else->openPanel(when(panel){"chat"->0;"images"->7;"tools"->3;"projects"->10;"history"->6;else->4})
                                 }
                             }
@@ -1137,13 +1113,15 @@ class MainActivity : ComponentActivity() {
                 if(connectionsOpen&&connectionSheet){
                     com.user.localagent.connections.ConnectionsPage(window,connectionServiceId,true,
                         assistantBusy||imageWork.running||RuntimeGate.benchmark.get(),{connectionsOpen=false},connectNol,
-                        ::openDefaultMap,onConnectionAsk,{status.value=it})
+                        ::openDefaultMap,onConnectionAsk,{status.value=it},
+                        onContacts={connectionsOpen=false;openPanel(CONTACTS_TAB);contactsFromConnections=true})
                 }
-                if(launchIntroPending) LaunchIntro(launchIntroChatReady,{launchIntroPending=false},Modifier.matchParentSize())
+                if(launchIntroPending) LaunchIntro(launchIntroChatReady,{launchIntroPending=false},Modifier.matchParentSize(),name=character.name)
                 }
             }
             else Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).navigationBarsPadding().padding(horizontal=ZipHapTokens.Gutter)) {
-                val returnsToSettings = panelFromSettings || (tab == 4 && manualSettings)
+                val settingsHomeFromChat = tab == 4 && manualSettings && settingsPage == SettingsPage.HOME && settingsFromChat
+                val returnsToSettings = panelFromSettings || (tab == 4 && manualSettings && !settingsHomeFromChat)
                 fun showManual(link:SettingsLink) {
                     if(link==SettingsLink.VOICE) {openPanel(1,fromSettings=true);return}
                     if(link==SettingsLink.CONNECTIONS) {openConnections();return}
@@ -1157,27 +1135,38 @@ class MainActivity : ComponentActivity() {
                 }
                 fun returnToParent(){
                     when {
+                        tab == CONTACTS_TAB && contactsFromConnections -> {openPanel(0);openConnections()}
                         tab == CONTACTS_TAB && contactsFromDiscover -> openPanel(DISCOVER_TAB)
-                        panelFromSettings -> {openPanel(4);showManual(SettingsLink.MANUAL)}
+                        tab == 4 && !manualSettings && assistantOpen -> assistantOpen = false
+                        tab == 6 && archiveSearchOpen -> archiveSearchOpen = false
+                        settingsHomeFromChat -> {openPanel(0);refreshVisibleHistory()}
+                        panelFromSettings -> {val fromChat=settingsFromChat;openPanel(4);showManual(SettingsLink.MANUAL);settingsFromChat=fromChat}
                         tab==4 && settingsPage!=SettingsPage.HOME -> showManual(SettingsLink.MANUAL)
                         tab==4 && manualSettings -> openPanel(4)
                         else -> {openPanel(0);refreshVisibleHistory()}
                     }
                 }
                 androidx.activity.compose.BackHandler {returnToParent()}
-                val title=if(tab==4&&settingsPage==SettingsPage.HOME&&!manualSettings)"나의 집순이"
+                // Design 2.0: 나의 <이름>, 설정, 보관함 and 할 수 있는 일 show a large title in the page itself.
+                val largeTitle=(tab==4&&(!manualSettings&&!assistantOpen||settingsPage==SettingsPage.HOME))||tab==6||tab==DISCOVER_TAB
+                val title=if(largeTitle)""
+                    else if(tab==4&&!manualSettings)"설정 도우미"
                     else if(tab==4)settingsPage.title
-                    else if(tab==DISCOVER_TAB&&showServiceCatalog)"앱과 서비스"
                     else listOf("","음성을 글로 바꾸기","","파일 작업","설정","","보관함","이미지 작업실","","웹·쇼핑 검색","프로젝트","연락처","둘러보기","대화 검색")[tab]
                 val backLabel = when {
                     returnsToSettings -> "설정으로 돌아가기"
-                    tab == CONTACTS_TAB && contactsFromDiscover -> "둘러보기로 돌아가기"
+                    tab == CONTACTS_TAB && contactsFromConnections -> "앱과 서비스 연결로 돌아가기"
+                    tab == CONTACTS_TAB && contactsFromDiscover -> "할 수 있는 일로 돌아가기"
+                    tab == 4 && !manualSettings && assistantOpen -> "나의 ${character.name} 화면으로 돌아가기"
                     else -> "대화로 돌아가기"
                 }
-                ZipTopBar(::returnToParent, backLabel,
-                    modifier = Modifier.padding(vertical = ZipHapTokens.Space2), title = title) {
-                    if(tab==4 && !manualSettings) ZipPillButton("수동 설정",{showManual(SettingsLink.MANUAL)})
-                }
+                ZipTopBar(ZipTopBarLeading.Back, ::returnToParent, backLabel,
+                    modifier = Modifier.padding(vertical = ZipHapTokens.Space2),
+                    center = if (title.isNotEmpty()) { { ZipTopBarTitle(title) } } else null,
+                    action = if(tab==6) {
+                        { com.user.localagent.ui.ZipIconButton(if(archiveSearchOpen)com.user.localagent.runtime.R.drawable.zi_close else com.user.localagent.runtime.R.drawable.zi_search,
+                            if(archiveSearchOpen)"검색 닫기" else "보관함 검색",{archiveSearchOpen=!archiveSearchOpen}) }
+                    } else null)
                 val panelStatus=if(tab==7)imageStudioStatus else state
                 if(panelStatus.isNotBlank() && (tab!=4 || manualSettings))Text(panelStatus,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=12.dp))
                 when(tab){1->VoiceSettingsScreen();3->Box(Modifier.weight(1f)){
@@ -1185,8 +1174,20 @@ class MainActivity : ComponentActivity() {
                         ToolShelfPanel(app,{status.value=it},{openConnections()}){request->tab=0;send(request)}
                     }
                 };4->if(manualSettings) key(settingsPage){
-                    SettingsScreen(settingsPage,chatScreenUnavailable,{settingsPage=it},{openConnections()}){openPanel(it,fromSettings=true)}
-                }else SettingsAssistantPanel(app,character,::showManual,shortcuts=remember{com.user.localagent.ui.AssistantShortcutActions {
+                    SettingsScreen(settingsPage,chatScreenUnavailable,{settingsPage=it},{openConnections()},{openConnections("computer")}){openPanel(it,fromSettings=true)}
+                }else if(!assistantOpen) com.user.localagent.ui.MyCharacterPage(character,remember(composerThreadId){com.user.localagent.ui.MyCharacterActions(
+                    changeCharacter={
+                        characterPickerLast=com.user.localagent.ui.CharacterPickerFlag.next(characterPickerLast)
+                        characterPickerEpoch=characterPickerLast
+                        openPanel(0)
+                    },
+                    openArchive={openPanel(6)},
+                    openQueue={queueOpen=true},
+                    openGoal={if(composerThreadId.isNotBlank())goalEditorThreadId=composerThreadId},
+                    openAssistant={assistantOpen=true},
+                    openSettings={showManual(SettingsLink.MANUAL)},
+                )},savedCount={app.repository.messageCount("")},queuedCount=queuedRequests.size,modifier=Modifier.weight(1f))
+                else SettingsAssistantPanel(app,character,::showManual,shortcuts=remember{com.user.localagent.ui.AssistantShortcutActions {
                     characterPickerLast=com.user.localagent.ui.CharacterPickerFlag.next(characterPickerLast)
                     characterPickerEpoch=characterPickerLast
                     openPanel(0)
@@ -1198,19 +1199,13 @@ class MainActivity : ComponentActivity() {
                         openPanel(0)
                         true
                     }
-                },modifier=Modifier.weight(1f));6->Box(Modifier.weight(1f)){ConversationHistoryPanel(app){status.value=it}};7->Box(Modifier.weight(1f)){ImageStudioPanel(app,{imageStudioStatus=it})};9->Box(Modifier.weight(1f)){WebResearchPanel(app){status.value=it}};10->Box(Modifier.weight(1f)){ProjectWorkspacePanel(app,{status.value=it}){request->tab=0;send(request)}}
+                },modifier=Modifier.weight(1f));6->Box(Modifier.weight(1f)){ConversationHistoryPanel(app,searchOpen=archiveSearchOpen,assistantName=character.name){status.value=it}};7->Box(Modifier.weight(1f)){ImageStudioPanel(app,{imageStudioStatus=it})};9->Box(Modifier.weight(1f)){WebResearchPanel(app){status.value=it}};10->Box(Modifier.weight(1f)){ProjectWorkspacePanel(app,{status.value=it}){request->tab=0;send(request)}}
                     CONTACTS_TAB->ContactsDirectory(Modifier.weight(1f))
-                    HISTORY_SEARCH_TAB->Box(Modifier.weight(1f)){ConversationHistoryPanel(app,searchOnly=true){status.value=it}}
+                    HISTORY_SEARCH_TAB->Box(Modifier.weight(1f)){ConversationHistoryPanel(app,searchOnly=true,assistantName=character.name){status.value=it}}
                     DISCOVER_TAB->connectionReturnState.SaveableStateProvider("discover") {
                         OfficeCapabilityShelf(app,
-                        startOnServices=showServiceCatalog,
-                        onConnections={serviceId->openConnections(serviceId)},
-                        onContacts={openPanel(CONTACTS_TAB)},
-                        onMaps=::openDefaultMap,
+                        onConnections={openConnections()},
                         onImages={openPanel(7)},
-                        calendarReadGranted=calendarGranted,onCalendarRead={
-                            if(!officeCalendarReadGranted.value)officeCalendarPermission.launch(Manifest.permission.READ_CALENDAR)
-                        },
                         onDraft={text->
                             if(!chat.selectionReady.value||chat.selectedThreadId.value!=composerThreadId||chat.draft.value.isNotBlank())false
                             else {chat.updateDraft(text,composerThreadId);openPanel(0);true}
@@ -1241,7 +1236,7 @@ class MainActivity : ComponentActivity() {
             ZipSheet(onDismissRequest=::closeAttachmentPicker,title="첨부 추가",
                 actions={ZipSecondaryButton("취소",::closeAttachmentPicker)}){
                 Column{
-                    ZipMenuRow("카메라",com.user.localagent.runtime.R.drawable.zi_image,tone=ZipTone.Coral,onClick={chooseAttachment{
+                    ZipListRow("카메라",clay=com.user.localagent.runtime.R.drawable.zi_clay_photo,onClick={chooseAttachment{
                         val directory=File(cacheDir,"camera_attachments")
                         check(directory.isDirectory||directory.mkdirs())
                         val cutoff=System.currentTimeMillis()-24*60*60*1000L
@@ -1250,19 +1245,19 @@ class MainActivity : ComponentActivity() {
                         cameraAttachmentName=file.name
                         attachCamera.launch(cameraAttachmentUri(file))
                     }})
-                    ZipMenuRow("사진",com.user.localagent.runtime.R.drawable.zi_image,tone=ZipTone.Lilac,onClick={chooseAttachment{
+                    ZipListRow("사진",clay=com.user.localagent.runtime.R.drawable.zi_clay_image,onClick={chooseAttachment{
                         attachPhotos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                     }})
-                    ZipMenuRow("파일",com.user.localagent.runtime.R.drawable.zi_file,onClick={chooseAttachment{attachFiles.launch(arrayOf("*/*"))}})
+                    ZipListRow("파일",clay=com.user.localagent.runtime.R.drawable.zi_clay_file,onClick={chooseAttachment{attachFiles.launch(arrayOf("*/*"))}})
                 }
             }
         }
         if(chatManagerOpen) ZipSheet(onDismissRequest={chatManagerOpen=false},title="대화 도구",
             actions={ZipSecondaryButton("닫기",{chatManagerOpen=false})}){
             Column {
-                ZipMenuRow("대화 기록",com.user.localagent.runtime.R.drawable.zi_history,tone=ZipTone.Neutral,onClick={chatManagerOpen=false;openPanel(6)})
-                ZipMenuRow("대기 중인 요청",com.user.localagent.runtime.R.drawable.zi_clock,tone=ZipTone.Sun,onClick={chatManagerOpen=false;queueOpen=true})
-                ZipMenuRow("대화의 목표",com.user.localagent.runtime.R.drawable.zi_compass,tone=ZipTone.Mint,onClick={chatManagerOpen=false;goalEditorThreadId=composerThreadId})
+                ZipListRow("대화 기록",clay=com.user.localagent.runtime.R.drawable.zi_clay_archive,onClick={chatManagerOpen=false;openPanel(6)})
+                ZipListRow("대기 중인 요청",clay=com.user.localagent.runtime.R.drawable.zi_clay_running,onClick={chatManagerOpen=false;queueOpen=true})
+                ZipListRow("대화의 목표",clay=com.user.localagent.runtime.R.drawable.zi_clay_calendar,onClick={chatManagerOpen=false;goalEditorThreadId=composerThreadId})
             }
         }
         if(composerReady && tab==0)messages.firstOrNull{it.id==fullMessageId}?.let {message->
@@ -1298,17 +1293,17 @@ class MainActivity : ComponentActivity() {
                 if(editing!=null)ZipOutlinedTextField(editing,{messageEdit=it},Modifier.fillMaxWidth(),label={Text("메시지")},maxLines=6)
                 else Column {
                     if(message.role=="user"){
-                        ZipMenuRow("내 메시지 복사",com.user.localagent.runtime.R.drawable.zi_copy,onClick={
+                        ZipListRow("내 메시지 복사",clay=com.user.localagent.runtime.R.drawable.zi_clay_memo,onClick={
                             closeMenu()
                             chat.copyMessage(message.id,composerThreadId,currentBranchId,fromUser=true)
                         })
-                        ZipMenuRow("수정해서 보내기",com.user.localagent.runtime.R.drawable.zi_edit,onClick={messageEdit=message.text})
+                        ZipListRow("수정해서 보내기",clay=com.user.localagent.runtime.R.drawable.zi_clay_chat,onClick={messageEdit=message.text})
                     }
                     else {
                         GeneratedImageChatPreview(message.text)
-                        if(answerStates[message.id]?.canContinue==true)ZipMenuRow("답변 이어받기",com.user.localagent.runtime.R.drawable.zi_arrow,tone=ZipTone.Mint,onClick={closeMenu();chat.continueAnswer(message.id)})
-                        ZipMenuRow("다시 답변 받기",com.user.localagent.runtime.R.drawable.zi_refresh,onClick={closeMenu();chat.regenerate(message.id)})
-                        ZipMenuRow("답변 저장",com.user.localagent.runtime.R.drawable.zi_download,tone=ZipTone.Neutral,onClick={closeMenu();chat.exportMessage(message.id)})
+                        if(answerStates[message.id]?.canContinue==true)ZipListRow("답변 이어받기",clay=com.user.localagent.runtime.R.drawable.zi_clay_running,onClick={closeMenu();chat.continueAnswer(message.id)})
+                        ZipListRow("다시 답변 받기",clay=com.user.localagent.runtime.R.drawable.zi_clay_sparkle,onClick={closeMenu();chat.regenerate(message.id)})
+                        ZipListRow("답변 저장",clay=com.user.localagent.runtime.R.drawable.zi_clay_file,onClick={closeMenu();chat.exportMessage(message.id)})
                     }
                 }
             }
@@ -1465,64 +1460,73 @@ class MainActivity : ComponentActivity() {
         showChatRecoveryLinks:Boolean,
         onPage:(SettingsPage)->Unit,
         onConnections:()->Unit,
+        onComputer:()->Unit,
         onOpen:(Int)->Unit,
     ) {
-        LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        LazyColumn(Modifier.weight(1f).testTag("settings-page-"+page.name.lowercase()),
+            verticalArrangement=Arrangement.spacedBy(ZipListRowStyle.GroupGap),contentPadding=PaddingValues(bottom=24.dp)) {
             when(page){
                 SettingsPage.HOME->{
-                    item {ZipSection {
+                    // Design 2.0 settings home: three groups of rows (연결 · 내 컴퓨터 / 음성 · 알림 · 개인정보와 권한 / 업데이트).
+                    item {ZipLargeTitle("설정")}
+                    item {ZipListGroup {
                         SettingsRow(com.user.localagent.connections.CONNECTIONS_TITLE,"휴대폰, 계정, 컴퓨터의 연결을 확인해요.",
-                            com.user.localagent.runtime.R.drawable.zi_link,onOpen=onConnections)
-                        SettingsRow("음성을 글로 바꾸기","녹음에 쓸 언어와 휴대폰의 음성 인식을 설정해요.",com.user.localagent.runtime.R.drawable.zi_microphone,ZipTone.Lilac){onOpen(1)}
-                        SettingsRow("개인정보와 권한","화면 접근이나 전에 허용한 작업을 확인해요.",com.user.localagent.runtime.R.drawable.zi_shield,ZipTone.Mint){onPage(SettingsPage.PRIVACY)}
-                        SettingsRow("자동으로 도와주기","통화 뒤 정리하거나 사용 중에 도움을 받도록 설정해요.",com.user.localagent.runtime.R.drawable.zi_sparkle,ZipTone.Sun){onPage(SettingsPage.AUTOMATION)}
-                        SettingsRow("앱 업데이트","새 버전을 확인하고 설치해요.",com.user.localagent.runtime.R.drawable.zi_download){onPage(SettingsPage.UPDATES)}
+                            com.user.localagent.runtime.R.drawable.zi_clay_connections,onOpen=onConnections)
+                        SettingsRow("내 컴퓨터","이 휴대폰과 연결한 컴퓨터를 확인해요.",com.user.localagent.runtime.R.drawable.zi_clay_computer,onOpen=onComputer)
+                    }}
+                    item {ZipListGroup {
+                        SettingsRow("음성을 글로 바꾸기","녹음에 쓸 언어와 휴대폰의 음성 인식을 설정해요.",com.user.localagent.runtime.R.drawable.zi_clay_mic){onOpen(1)}
+                        SettingsRow("자동으로 도와주기","통화 뒤 정리하거나 사용 중에 도움을 받도록 설정해요.",com.user.localagent.runtime.R.drawable.zi_clay_bell){onPage(SettingsPage.AUTOMATION)}
+                        SettingsRow("개인정보와 권한","화면 접근이나 전에 허용한 작업을 확인해요.",com.user.localagent.runtime.R.drawable.zi_clay_privacy){onPage(SettingsPage.PRIVACY)}
+                    }}
+                    item {ZipListGroup {
+                        ZipListRow("앱 업데이트",clay=com.user.localagent.runtime.R.drawable.zi_clay_update,onClick={onPage(SettingsPage.UPDATES)},
+                            trailing=ZipListRowTrailing.Value(com.user.localagent.runtime.RuntimePackageMetadata(this@MainActivity).versionName))
+                    }}
+                    // The old expanding "저장한 자료와 기록" card becomes plain rows (one screen, one task).
+                    item {ZipListGroup(label="저장한 자료") {
+                        SettingsRow("파일 작업","Word·Excel, 이메일, 사진과 영상 도구를 열어요.",com.user.localagent.runtime.R.drawable.zi_clay_file){onOpen(3)}
+                        SettingsRow("검색 기록","웹과 쇼핑에서 찾은 자료를 봐요.",com.user.localagent.runtime.R.drawable.zi_clay_search_history){onOpen(9)}
                         if(showChatRecoveryLinks){
-                            SettingsRow("대화 기록","저장한 대화를 찾아요.",com.user.localagent.runtime.R.drawable.zi_history,ZipTone.Neutral){onOpen(6)}
+                            SettingsRow("대화 기록","저장한 대화를 찾아요.",com.user.localagent.runtime.R.drawable.zi_clay_archive){onOpen(6)}
                         }
                     }}
-                    item {
-                        SettingsDisclosure("저장한 자료와 기록","파일 작업과 검색 기록을 찾아요.",com.user.localagent.runtime.R.drawable.zi_archive,ZipTone.Sun,flush=true){
-                            ZipMenuRow("파일 작업",com.user.localagent.runtime.R.drawable.zi_file,{onOpen(3)},Modifier.padding(horizontal=12.dp))
-                            ZipMenuRow("검색 기록",com.user.localagent.runtime.R.drawable.zi_search,{onOpen(9)},Modifier.padding(horizontal=12.dp),tone=ZipTone.Neutral)
-                        }
-                    }
                 }
                 SettingsPage.AUTOMATION->{
-                    item {SettingsDisclosure("통화 뒤 정리","통화 녹음으로 할 일과 메모를 제안받아요.",com.user.localagent.runtime.R.drawable.zi_phone,ZipTone.Mint){
+                    item {SettingsDisclosure("통화 뒤 정리","통화 녹음으로 할 일과 메모를 제안받아요.",com.user.localagent.runtime.R.drawable.zi_clay_phone){
                         CallFollowUpPanel(app,{status.value=it}){onOpen(6)}
                     }}
-                    item {SettingsDisclosure("사용 기록으로 도움 받기","사용 시간과 알림 횟수로 제안을 받아요.",com.user.localagent.runtime.R.drawable.zi_activity,ZipTone.Sun){
+                    item {SettingsDisclosure("사용 기록으로 도움 받기","사용 시간과 알림 횟수로 제안을 받아요.",com.user.localagent.runtime.R.drawable.zi_clay_bell){
                         AutomationPanel(this@MainActivity,app.automation,{startActivity(it)},{status.value=it},{app.repository.discardProposedMemories();Unit})
                     }}
                 }
                 SettingsPage.PRIVACY->{
-                    item {SettingsEntry("휴대폰 앱 권한","연락처와 캘린더 등에 허용한 접근을 관리해요.",com.user.localagent.runtime.R.drawable.zi_shield){
+                    item {SettingsEntry("휴대폰 앱 권한","연락처와 캘린더 등에 허용한 접근을 관리해요.",com.user.localagent.runtime.R.drawable.zi_clay_privacy){
                         startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.fromParts("package",packageName,null)))
                     }}
-                    item {SettingsDisclosure("다른 앱 화면 접근","화면을 읽거나 조작할 수 있는 범위를 정해요.",com.user.localagent.runtime.R.drawable.zi_native){
+                    item {SettingsDisclosure("다른 앱 화면 접근","화면을 읽거나 조작할 수 있는 범위를 정해요.",com.user.localagent.runtime.R.drawable.zi_clay_phone){
                         com.user.localagent.integrations.ScreenBridgePanel(this@MainActivity,{startActivity(it)}){status.value=it}
                     }}
-                    item {SettingsDisclosure("이전에 허용한 작업","반복 작업에 저장한 허용을 해제할 수 있어요.",com.user.localagent.runtime.R.drawable.zi_lock,ZipTone.Neutral){
+                    item {SettingsDisclosure("이전에 허용한 작업","반복 작업에 저장한 허용을 해제할 수 있어요.",com.user.localagent.runtime.R.drawable.zi_clay_privacy){
                         val scope=rememberCoroutineScope()
-                        ZipOutlinedButton(onClick={scope.launch {app.repository.revokeGrant("builtin");status.value="기본 도구의 반복 작업 허용을 해제했습니다."}}){Text("반복 작업 허용 해제")}
+                        ZipPill("반복 작업 허용 해제",{scope.launch {app.repository.revokeGrant("builtin");status.value="기본 도구의 반복 작업 허용을 해제했습니다."}},kind=ZipPillKind.Secondary,fullWidth=true)
                     }}
-                    item {SettingsDisclosure("Codex 연결","이 앱이 Codex를 사용하도록 허용한 상태를 관리해요.",com.user.localagent.runtime.R.drawable.zi_robot,ZipTone.Neutral){
-                        TextButton(onClick={
+                    item {SettingsDisclosure("Codex 연결","이 앱이 Codex를 사용하도록 허용한 상태를 관리해요.",com.user.localagent.runtime.R.drawable.zi_clay_code){
+                        ZipPill("Codex 연결 해제",{
                             com.user.localagent.externalagent.ExternalAgentSettings.get(this@MainActivity).setEnabled(false)
                             status.value="Codex 연결을 해제했습니다. 기존 요청의 권한도 만료됩니다."
-                        }){Text("Codex 연결 해제",color=ZipTone.Coral.content)}
+                        },kind=ZipPillKind.Secondary,fullWidth=true,destructive=true)
                     }}
-                    item {SettingsDisclosure("Claude 연결","이 앱이 Claude를 사용하도록 허용한 상태를 관리해요.",com.user.localagent.runtime.R.drawable.zi_robot,ZipTone.Lilac){
-                        TextButton(onClick={
+                    item {SettingsDisclosure("Claude 연결","이 앱이 Claude를 사용하도록 허용한 상태를 관리해요.",com.user.localagent.runtime.R.drawable.zi_clay_code){
+                        ZipPill("Claude 연결 해제",{
                             com.user.localagent.externalagent.ExternalAgentSettings.get(this@MainActivity,com.user.localagent.externalagent.ExternalAgentSettings.CLAUDE_MODEL_ID).setEnabled(false)
                             status.value="Claude 연결을 해제했습니다. 기존 요청의 권한도 만료됩니다."
-                        }){Text("Claude 연결 해제",color=ZipTone.Coral.content)}
+                        },kind=ZipPillKind.Secondary,fullWidth=true,destructive=true)
                     }}
                 }
                 SettingsPage.UPDATES->{
                     item {com.user.localagent.updates.UpdatePanel(app.updates,{startActivity(it)},{status.value=it})}
-                    item {Text("버전 ${com.user.localagent.runtime.RuntimePackageMetadata(this@MainActivity).versionName}",Modifier.padding(start=4.dp),style=MaterialTheme.typography.bodySmall,color=ZipHapColors.TextSecondary)}
+                    item {Text("버전 ${com.user.localagent.runtime.RuntimePackageMetadata(this@MainActivity).versionName}",Modifier.padding(start=ZipListRowStyle.HorizontalPadding),style=ZipType.Small,color=ZipHapTokens.TextSecondary)}
                 }
             }
         }
