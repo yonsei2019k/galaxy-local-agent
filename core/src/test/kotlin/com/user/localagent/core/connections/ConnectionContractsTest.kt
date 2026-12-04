@@ -101,7 +101,7 @@ class ConnectionContractsTest {
         assertEquals(setOf("send_gmail_message"),ConnectionCatalog.tools.keys.filter {it.contains("send")}.toSet())
         assertFalse(ConnectionCatalog.tools.keys.any {it.contains("delete")})
         assertTrue(GmailSendContract.names.all {ConnectionCatalog.tools.getValue(it).writes&&ConnectionCatalog.tools.getValue(it).definition.risk==Risk.HIGH})
-        assertEquals(34,ConnectionCatalog.tools.size)
+        assertEquals(35,ConnectionCatalog.tools.size)
     }
     @Test fun connectorDoesNotVerifyOrCacheA200ErrorPage()=runBlocking {
         val h=Host()
