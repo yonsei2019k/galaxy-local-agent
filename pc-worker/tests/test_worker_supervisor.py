@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import unittest
@@ -43,7 +44,34 @@ class WorkerSupervisorTest(unittest.TestCase):
                   patch.object(supervisor.time, 'sleep', side_effect=[None, None, StopIteration])):
                 spawn.return_value.poll.return_value = None
                 with self.assertRaises(StopIteration):
-                    supervisor.main()
+                    supervisor.supervise()
             spawn.assert_called_once()
             running.assert_called_once()
             self.assertEqual(supervisor.worker_command(home), spawn.call_args.args[0])
+
+    def test_worker_launch_retries_after_a_temporary_os_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with (patch.object(supervisor, 'HOME', home),
+                  patch.object(supervisor, 'running', return_value=False),
+                  patch.object(supervisor.subprocess, 'Popen', side_effect=[OSError(5, 'temporary'), Mock()]) as spawn,
+                  patch.object(supervisor.time, 'sleep', side_effect=[None, None, StopIteration])):
+                with self.assertRaises(StopIteration):
+                    supervisor.supervise()
+            self.assertEqual(2, spawn.call_count)
+            self.assertIn('worker launch failed (5); retrying', (home / 'supervisor.log').read_text())
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows supervisor lock')
+    def test_different_entries_in_the_same_installation_share_the_supervisor_lock(self):
+        import msvcrt
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            with (patch.object(supervisor, 'HOME', home), patch.object(supervisor, 'supervise') as supervise):
+                with (home / 'supervisor.lock').open('a+b') as owner:
+                    owner.seek(0)
+                    msvcrt.locking(owner.fileno(), msvcrt.LK_NBLCK, 1)
+                    supervisor.main()
+                    supervise.assert_not_called()
+                supervisor.main()
+                supervise.assert_called_once()

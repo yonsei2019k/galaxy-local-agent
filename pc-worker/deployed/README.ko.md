@@ -21,7 +21,9 @@ $compute = "$env:LOCALAPPDATA\ZipHap\Compute"
 & "$compute\python\pythonw.exe" -E -s "$compute\supervisor.py"
 ```
 
-설치가 완료되면 위 명령으로 감독기를 시작하고 휴대폰 앱에서 새 PC를 연결한다. 브라우저 작업에는 Chrome 또는 Edge가 필요하다. 모델 파일, 클라우드 실행 공급자 계정과 로그인 자동 시작은 PC에서 별도로 설정한다. `pairing.json`에는 연결 자료가 있으므로 외부에 공유하지 않는다.
+설치가 완료되면 위 명령으로 감독기를 시작하고 휴대폰 앱에서 새 PC를 연결한다. 브라우저 작업에는 Chrome 또는 Edge가 필요하다. 모델 파일과 클라우드 실행 공급자 계정은 PC에서 별도로 설정한다. `pairing.json`에는 연결 자료가 있으므로 외부에 공유하지 않는다.
+
+Windows 로그인 후 늘 작업기를 시작하려면 같은 저장소에서 `./scripts/register-pc-worker.ps1`을 실행한다. 사용자 지정 위치는 `-InstallDirectory`로 지정한다. 작업 스케줄러는 현재 사용자 권한으로 실행한다. 등록 즉시 한 번 시작하고 이후에는 해당 사용자의 Windows 로그인마다 시작한다. 기존 사용자 작업은 덮어쓰지 않는다. 수동으로 감독기를 먼저 열었어도 같은 설치의 감독기는 한 번만 실행된다.
 
 Tailscale의 브로드캐스트 검색이 닿지 않으면 집순이에서 PC의 Tailscale IPv4 주소로 찾을 수 있다. 이 주소로 검색 응답도 오지 않으면 PC에서 `worker/security.py --overlay`를 실행해 연결 파일에 Tailscale 주소를 넣는다. 기존 인증서와 연결 토큰은 유지되며, 연결 파일은 예전 앱의 가져오기 기능도 읽을 수 있다.
 

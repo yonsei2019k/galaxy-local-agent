@@ -1,4 +1,5 @@
 """Keeps the ZipHap compute worker alive across crashes. Started at sign-in; never touches other processes."""
+import errno
 import json
 import os
 from pathlib import Path
@@ -54,7 +55,7 @@ def running(home=HOME, lookup=worker_process):
             and command_line.casefold() == subprocess.list2cmdline(expected).casefold())
 
 
-def main():
+def supervise():
     worker = HOME / 'worker'
     env = dict(os.environ, ZIPHAP_COMPUTE_HOME=str(HOME))
     if HOME.name.casefold() == 'compute' and HOME.parent.name.casefold() == 'ziphap':
@@ -65,9 +66,16 @@ def main():
         return subprocess.Popen(worker_command(HOME, script), cwd=worker, env=env,
                                 creationflags=NO_WINDOW | 8, close_fds=True)
 
+    def report(message):
+        with (HOME / 'supervisor.log').open('a', encoding='utf-8') as log:
+            log.write(time.strftime('%Y-%m-%d %H:%M:%S ') + message + '\n')
+
     # Check both subscription CLIs without making a model request at sign-in.
     if (worker / 'provider_startup.py').is_file():
-        launch('provider_startup.py')
+        try:
+            launch('provider_startup.py')
+        except OSError as error:
+            report(f'provider startup unavailable ({error.errno})')
     started = None
     delay = 2
     while True:
@@ -76,12 +84,30 @@ def main():
             if state is True:
                 delay = 2
             elif state is False:
-                with (HOME / 'supervisor.log').open('a', encoding='utf-8') as log:
-                    log.write(time.strftime('%Y-%m-%d %H:%M:%S ') + 'starting worker\n')
-                started = launch('server.py')
+                report('starting worker')
+                try:
+                    started = launch('server.py')
+                except OSError as error:
+                    report(f'worker launch failed ({error.errno}); retrying')
                 time.sleep(delay)
                 delay = min(delay * 2, 60)
+        else:
+            delay = 2
         time.sleep(10)
+
+
+def main():
+    import msvcrt
+
+    with (HOME / 'supervisor.lock').open('a+b') as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            if error.errno == errno.EACCES:
+                return
+            raise
+        supervise()
 
 
 if __name__ == '__main__':
