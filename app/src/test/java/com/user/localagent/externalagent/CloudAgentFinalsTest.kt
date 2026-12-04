@@ -93,6 +93,9 @@ class CloudAgentFinalsTest {
             CloudAgentFinals.unfinishedNotice(listOf(opened,obscured)))
         assertEquals("‘강의실 입장’ 버튼 누름 · 다음 화면에 안전하게 못 이어짐",
             CloudAgentFinals.unfinishedNotice(listOf(opened,unavailable)))
+        val pending=outcome("""{"error":"ACTION_OUTCOME_UNKNOWN","attemptedControl":"강의실 입장","navigationError":"POPUP_CONNECTION_LOST"}""",false)
+        assertEquals("‘강의실 입장’ 버튼 누름 · 다음 화면 확인이 안 됨",
+            CloudAgentFinals.unfinishedNotice(listOf(opened,pending)))
     }
     @Test fun onlyAPlanlessCallFreeDoneReportIsAPlainAnswer(){
         assertTrue(CloudAgentFinals.isToolFreeAnswer("reported_done",false,0,0))
