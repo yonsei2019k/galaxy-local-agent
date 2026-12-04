@@ -14,11 +14,11 @@ class CloudAgentFinalsTest {
         assertFalse(CloudAgentFinals.isQuietRecall(setOf("search_memories","get_current_datetime")))
     }
     private fun observation(sequence:Int,tool:String,success:Boolean,state:VerificationState,
-        withheld:Boolean=false,noEffect:Boolean=false):PhoneAgentExecution {
+        withheld:Boolean=false,noEffect:Boolean=false,content:String="private test data"):PhoneAgentExecution {
         val id="10000000-0000-4000-8000-"+sequence.toString().padStart(12,'0')
         val proposal=ExternalAgentProposal(id,sequence,tool,buildJsonObject{},"a".repeat(64),"binding",3)
         return PhoneAgentExecution(id,"binding",3,proposal,
-            ToolResult(id,success,"private test data",state,effectNotApplied=noEffect),withheld)
+            ToolResult(id,success,content,state,effectNotApplied=noEffect),withheld)
     }
 
     @Test fun partialMemoReportNamesTheObservedStageAndTheMissingReadback(){
@@ -96,6 +96,15 @@ class CloudAgentFinalsTest {
         val pending=outcome("""{"error":"ACTION_OUTCOME_UNKNOWN","attemptedControl":"강의실 입장","navigationError":"POPUP_CONNECTION_LOST"}""",false)
         assertEquals("‘강의실 입장’ 버튼 누름 · 다음 화면 확인이 안 됨",
             CloudAgentFinals.unfinishedNotice(listOf(opened,pending)))
+        val delayed=outcome("""{"error":"ACTION_OUTCOME_UNKNOWN","attemptedControl":"강의실 입장","navigationError":"PAGE_TIMEOUT"}""",false)
+        assertEquals("‘강의실 입장’ 버튼 누름 · 다음 화면이 열렸는지 아직 모름",
+            CloudAgentFinals.unfinishedNotice(listOf(opened,delayed)))
+    }
+    @Test fun anOpenTimeoutLeavesThePageStateUnconfirmed(){
+        val timedOut=observation(1,PcBrowserToolCatalog.OPEN,false,VerificationState.FAILED,noEffect=true,
+            content="""{"error":"PAGE_TIMEOUT","dataOnly":true}""")
+        assertEquals("요청한 페이지가 열렸는지 제시간에 확인하지 못했어요.",
+            CloudAgentFinals.unfinishedNotice(listOf(timedOut)))
     }
     @Test fun onlyAPlanlessCallFreeDoneReportIsAPlainAnswer(){
         assertTrue(CloudAgentFinals.isToolFreeAnswer("reported_done",false,0,0))

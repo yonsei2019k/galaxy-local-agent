@@ -124,7 +124,7 @@ object CloudAgentFinals {
             val target=label(page?.get("attemptedControl"))?.let { "‘$it’ 버튼" } ?: "누르려던 버튼"
             val destinationFailure=when(label(page?.get("navigationError"))){
                 "POPUP_CONNECTION_LOST"->"다음 화면 확인이 안 됨"
-                "PAGE_TIMEOUT"->"다음 화면이 안 옴"
+                "PAGE_TIMEOUT"->"다음 화면이 열렸는지 아직 모름"
                 "PAGE_UNREACHABLE","HTTP_ERROR"->"다음 화면이 안 열림"
                 "TLS_ERROR","HTTPS_REQUIRED"->"다음 화면에 안전하게 못 이어짐"
                 "NAVIGATION_BLOCKED"->"집합에서 못 여는 화면으로 가려고 함"
@@ -138,7 +138,7 @@ object CloudAgentFinals {
                 "SNAPSHOT_STALE"->"누르기 전에 화면이 바뀜 · 다음 버튼 못 봄"
                 "TRANSACTION_READBACK_REQUIRED"->"앞 거래 결과를 못 봄 · 주문이나 예약 내역 확인 필요"
                 "ACTION_OUTCOME_UNKNOWN"->"$target 누르는 중 페이지를 못 봄 · 눌렸는지 아직 모름"
-                "PAGE_TIMEOUT"->"사이트가 답하지 않아 페이지가 안 열림"
+                "PAGE_TIMEOUT"->"요청한 페이지가 열렸는지 제시간에 확인하지 못했어요."
                 "TLS_ERROR","HTTPS_REQUIRED"->"사이트에 안전하게 못 이어져 페이지가 안 열림"
                 "APPROVAL_MISMATCH"->"허락받은 화면이 바뀌어 $target 안 누름"
                 else->if(isClick)"$target 누르다가 멈춤"
