@@ -411,6 +411,39 @@ class GoalSegmentAutopilotTest {
         }
     }
 
+    @Test fun verifiedProgressAtToolLimitCanVerifyTheLastAppliedWriteInTheNextPhase() {
+        val history = (0 until 142).map { GoalLedgerEntry("past-${it / 18}", it % 18, step("old-$it")) }
+        val mutation = HarnessStep("write_project_file", buildJsonObject { put("path", "result.txt"); put("content", "QA") },
+            StepEvidence("write_project_file", VerificationState.VERIFIED, "Saved file"))
+        val original = request(listOf(step("new evidence"), mutation), segment().copy(consumedToolCalls = 142), history)
+        val scope = RequiredReadbackObligations.Context(original.runId, original.threadId, original.projectId, "scope", original.workspaceBinding)
+        val selected = RequiredReadbackObligations.select(null, scope, setOf("write_project_file", "read_project_file"))
+        val expected = RequiredReadbackPolicy.Snapshot(RequiredReadbackPolicy.Resource("project_file", "result.txt"), "r1", "a".repeat(64))
+        val applied = RequiredReadbackPolicy.Mutation(scope.proofBinding(), 1, mutation.tool, expected)
+        val parent = original.copy(readbackObligations = RequiredReadbackObligations.capture(
+            selected, scope, original.previousSteps, listOf(applied), emptyList(), true))
+        val reason = "execution_not_verified"
+        val decision = decide(parent, errorCode = reason)
+        assertTrue("Expected the bound readback to continue, got $decision", decision is GoalSegmentDecision.Continue)
+        val next = decision as GoalSegmentDecision.Continue
+        assertEquals(144, next.binding.consumedToolCalls)
+        assertEquals(144, next.binding.phaseStartCalls)
+        val stored = next.ledger.single { it.step.tool == mutation.tool }
+        assertEquals(parent.runId, stored.sourceRunId)
+        assertEquals(mutation.arguments, stored.step.arguments)
+        assertEquals(VerificationState.VERIFIED, stored.step.evidence.state)
+        val seed = checkNotNull(next.readback)
+        val pending = RequiredReadbackObligations.assess(seed.state, scope, seed.steps, 1, setOf("read_project_file"), 1, 1).pending
+        val read = checkNotNull(goalReadbackCalls(seed.steps, pending)).single()
+        assertEquals("read_project_file", read.name)
+        assertEquals("result.txt", read.arguments.getValue("path").jsonPrimitive.content)
+
+        val repeated = parent.copy(previousSteps = listOf(history.first().step, mutation))
+        pause(GoalAutopilotPauseReason.TOOL_BUDGET, decide(repeated, errorCode = reason))
+        pause(GoalAutopilotPauseReason.TOOL_BUDGET, decide(parent, errorCode = reason, active = GoalSegmentBinding.MAX_DURATION_MS))
+        pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT, decide(parent, errorCode = reason, unknown = true))
+    }
+
     @Test fun anotherTasksBrowserPageCannotBeReadOrInherited() {
         val parent=com.user.localagent.integrations.AppWebAgent.WorkBinding("parent","thread","branch")
         val child=parent.copy(runId="child")

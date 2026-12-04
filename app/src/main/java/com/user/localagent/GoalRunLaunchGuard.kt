@@ -313,8 +313,12 @@ internal fun goalSegmentDecision(parent:ChatRunRecord,goal:GoalDefinition,scopeK
     val earnedPhase=completedMedia || goal.criteria.any {criterion->
         criterion.status==GoalCriterionStatus.VERIFIED&&request.goal.criteria.none {it.id==criterion.id&&it.status==GoalCriterionStatus.VERIFIED}
     } || request.previousSteps.drop(request.goalReadbackSeedCount).mapNotNull(::goalMilestoneKey).any {it !in observedMilestones && !archive.contains(it)}
+    // An earned phase can start with the existing readback-only successor. Its settled
+    // mutation stays in the ledger while the exact stored target is checked.
+    val canRenew=if(recovery==null) earnedPhase || retryableWithoutEffect && parent.errorCode!=SETTLED_PROVIDER_RATE_LIMIT
+        else earnedPhase && active<GoalSegmentBinding.MAX_DURATION_MS
     val renew=limit in setOf(GoalAutopilotPauseReason.SEGMENT_BUDGET,GoalAutopilotPauseReason.TOOL_BUDGET,GoalAutopilotPauseReason.TIME_BUDGET) &&
-        (earnedPhase || retryableWithoutEffect && parent.errorCode!=SETTLED_PROVIDER_RATE_LIMIT) && recovery==null && nowMs>=budget.startedAtMs
+        canRenew && nowMs>=budget.startedAtMs
     if(limit!=null&&!renew)return if(complete)GoalSegmentDecision.Complete else pause(limit)
     val nextStart=if(renew)maxOf(budget.startedAtMs,parent.finishedAt?:parent.updatedAt) else budget.startedAtMs
     if(renew&&nextStart>nowMs)return pause(GoalAutopilotPauseReason.INVALID_CHECKPOINT)
