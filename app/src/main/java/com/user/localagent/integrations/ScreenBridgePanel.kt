@@ -28,7 +28,7 @@ import kotlinx.coroutines.isActive
 import com.user.localagent.ui.ZipOutlinedButton
 import com.user.localagent.ui.ZipFilledButton
 import com.user.localagent.ui.zipSwitchColors
-import com.user.localagent.ui.ZipTone
+import com.user.localagent.ui.ZipHapTokens
 import com.user.localagent.ui.ZipHapColors
 import com.user.localagent.ui.ZipInsetDivider
 import androidx.compose.foundation.layout.Spacer
@@ -64,7 +64,7 @@ fun ScreenBridgePanel(context: Context, open: (Intent) -> Unit, report: (String)
     fun status(value: String) { localStatus = value; report(value) }
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("선택한 앱 화면 연결", style = MaterialTheme.typography.titleLarge)
-        Surface(color = ZipTone.Sun.soft, contentColor = ZipHapColors.TextPrimary, shape = MaterialTheme.shapes.medium) {
+        Surface(color = ZipHapTokens.StatusAttentionSoft, contentColor = ZipHapColors.TextPrimary, shape = MaterialTheme.shapes.medium) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("별도 동의가 필요한 화면 접근", style = MaterialTheme.typography.titleMedium)
                 Text("Android 접근성 서비스를 직접 켜고 아래에서 허용한 앱만 검사합니다. 현재 보이는 앱의 패키지·버전, 요소 ID·클래스·동작 가능 여부만 표시합니다.")

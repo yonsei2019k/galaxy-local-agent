@@ -51,7 +51,7 @@ import kotlinx.coroutines.withContext
         Surface(Modifier.fillMaxWidth(.95f).fillMaxHeight(.9f),shape=RoundedCornerShape(ZipHapTokens.RadiusSheet),color=ZipHapColors.Surface,tonalElevation=0.dp){
             Column(Modifier.fillMaxSize().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
                 Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-                    ZipIconTile(com.user.localagent.runtime.R.drawable.zi_tools,tone=ZipTone.Lilac)
+                    ZipIllustration(com.user.localagent.runtime.R.drawable.zi_clay_sparkle,contentDescription=null,modifier=Modifier.size(ZipHapTokens.ClayIcon))
                     Spacer(Modifier.width(12.dp))
                     Text(selected?.title?:"스킬 라이브러리",style=MaterialTheme.typography.titleLarge,modifier=Modifier.weight(1f))
                     if(selected!=null)TextButton(onClick={selected=null;error=null}){Text("목록")}

@@ -29,8 +29,6 @@ import com.user.localagent.ui.ZipFilledButton
 import com.user.localagent.ui.zipSwitchColors
 import com.user.localagent.ui.ZipCard
 import com.user.localagent.ui.ZipHapColors
-import com.user.localagent.ui.ZipIconTile
-import com.user.localagent.ui.ZipTone
 import com.user.localagent.ui.ZipInsetDivider
 
 @Composable internal fun AutomationPanel(context: Context, controller: AutomationController, open: (Intent)->Unit, report:(String)->Unit,eraseProposals:suspend ()->Unit) {

@@ -24,11 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.height
 import com.user.localagent.runtime.R
 import com.user.localagent.ui.ZipBulletText
 import com.user.localagent.ui.ZipHapColors
-import com.user.localagent.ui.ZipIconTile
 import com.user.localagent.ui.ZipSection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -50,7 +50,7 @@ fun UpdatePanel(
     Column(modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)) {
       ZipSection(contentPadding=PaddingValues(16.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            ZipIconTile(R.drawable.zi_download)
+            com.user.localagent.ui.ZipIllustration(com.user.localagent.runtime.R.drawable.zi_clay_update,contentDescription=null,modifier=Modifier.size(com.user.localagent.ui.ZipHapTokens.ClayIcon))
             Text("집순이 업데이트",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium)
         }
         Spacer(Modifier.height(10.dp))

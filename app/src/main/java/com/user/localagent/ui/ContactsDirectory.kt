@@ -125,8 +125,8 @@ internal fun ContactsDirectory(modifier: Modifier = Modifier) {
                             if (index > 0) ZipInsetDivider()
                             Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Surface(shape = RoundedCornerShape(ZipHapTokens.RadiusTile), color = ZipTone.entries[index % 5].soft,
-                                    contentColor = ZipTone.entries[index % 5].content) {
+                                Surface(shape = RoundedCornerShape(ZipHapTokens.RadiusTile), color = ZipHapTokens.Group,
+                                    contentColor = ZipHapTokens.TextStrong) {
                                     Box(Modifier.size(40.dp).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
                                         Text(contact.name.take(Character.charCount(Character.codePointAt(contact.name, 0))),
                                             style = MaterialTheme.typography.labelLarge)

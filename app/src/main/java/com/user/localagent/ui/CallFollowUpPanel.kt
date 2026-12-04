@@ -122,7 +122,7 @@ fun CallFollowUpPanel(app:AppContainer,onStatus:(String)->Unit,onOpenReport:(Str
                     transcriptStart=0;transcriptChunks=app.callFollowUpPipeline.transcriptForReview(job.queueId,0,5);transcriptJob=job.queueId
                 }}){Text("녹음에서 만든 글 보기")}
             }
-            TextButton(enabled=!busy,onClick={forgetTarget=job.queueId}){Text("이 녹음의 분석 기록 삭제",color=ZipTone.Coral.content)}
+            TextButton(enabled=!busy,onClick={forgetTarget=job.queueId}){Text("이 녹음의 분석 기록 삭제",color=ZipHapTokens.CoralText)}
         }
         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
             TextButton(enabled=!busy&&jobsOffset>0,onClick={jobsOffset=(jobsOffset-20).coerceAtLeast(0)}){Text("더 최근 기록")}
