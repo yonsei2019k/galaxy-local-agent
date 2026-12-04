@@ -21,7 +21,6 @@ object ZipHapTokens {
     val Line = Color(0xFFDEDCD5) // deprecated: design 2.0: no lines or borders
     val Cobalt = Color(0xFF3355F0)
     val CobaltText = Color(0xFF2E4BE0)
-    val CobaltSoft = Color(0xFFE6EBFF) // deprecated: goes with ZipIconTile tiles; use clay icons
     val Coral = Color(0xFFC9401F)
     val CoralText = Color(0xFFB83C1D)
     val CoralSoft = Color(0xFFFFE9E2) // deprecated: goes with ZipIconTile tiles; use clay icons
@@ -31,9 +30,6 @@ object ZipHapTokens {
     val Sun = Color(0xFFFFB020)
     val SunText = Color(0xFF8A5A00)
     val SunSoft = Color(0xFFFFF3D6) // deprecated: use status-attention-soft
-    val Lilac = Color(0xFF7C4DEB) // deprecated: goes with ZipIconTile tiles; use clay icons
-    val LilacText = Color(0xFF6D3FE0) // deprecated: goes with ZipIconTile tiles; use clay icons
-    val LilacSoft = Color(0xFFF0E9FF) // deprecated: goes with ZipIconTile tiles; use clay icons
     val Ink = Color(0xFF252529)
     val InkHover = Color(0xFF38383D)
     val OnInk = Color(0xFFFFFFFF)

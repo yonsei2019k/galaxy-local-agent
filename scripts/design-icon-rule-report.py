@@ -13,7 +13,7 @@ What is counted (static scan, stdlib only):
   web.leadingLineIcons      a row that starts with <Icon> before its label and ends with a chevron
 
 Usage: python scripts/design-icon-rule-report.py [--json] [--max N]
---max N  exits 1 when the total is above N (Phase 3 drives the total to 0; until then the report only informs).
+--max N  exits 1 when the total is above N. Phase 3 reached 0 and scripts/tests keeps it at 0.
 """
 import json
 import pathlib
@@ -90,7 +90,7 @@ def main(argv):
     if "--json" in argv:
         print(json.dumps(result, ensure_ascii=False, indent=2))
     else:
-        print("Design 2.0 icon rule report (target 0 after Phase 3)")
+        print("Design 2.0 icon rule report (kept at 0 since Phase 3)")
         for key, count in result["counts"].items():
             print(f"  {key:<26} {count}")
             for place in result["places"][key]:

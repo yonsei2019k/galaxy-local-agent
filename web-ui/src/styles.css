@@ -38,11 +38,10 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 
 .workspace {
   /* Point colors (fills) and their text-safe shades and soft tints */
-  --cobalt: var(--color-cobalt);  --cobalt-text: var(--color-cobalt-text);  --cobalt-soft: var(--color-cobalt-soft);
+  --cobalt: var(--color-cobalt);  --cobalt-text: var(--color-cobalt-text);
   --coral: var(--color-coral);    --coral-text: var(--color-coral-text);    --coral-soft: var(--color-coral-soft);
   --mint: var(--color-mint);      --mint-text: var(--color-mint-text);      --mint-soft: var(--color-mint-soft);
   --sun: var(--color-sun);        --sun-text: var(--color-sun-text);        --sun-soft: var(--color-sun-soft);
-  --lilac: var(--color-lilac);    --lilac-text: var(--color-lilac-text);    --lilac-soft: var(--color-lilac-soft);
 
   /* Brand primitives (kept names) */
   --porcelain: var(--color-page);
@@ -80,7 +79,7 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 
   /* Collaboration parties (never reuse state colors for people) */
   --party-codex: var(--cobalt-text);
-  --party-claude: var(--lilac-text);
+  --party-claude: var(--cobalt-text);
 
   /* Depth */
   --shadow: #171b3314;
@@ -304,7 +303,7 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 }
 .sidebar-row > .row-chevron { width: 18px; height: 18px; color: var(--color-text-faint); }
 .sidebar-row:hover:not(:disabled) { background: var(--color-group); }
-.sidebar-row[aria-current="page"] { background: var(--color-cobalt-soft); color: var(--color-cobalt-text); font-weight: var(--fw-bold); }
+.sidebar-row[aria-current="page"] { background: var(--color-group); color: var(--color-text-strong); font-weight: var(--fw-bold); }
 .sidebar-row[aria-current="page"] > svg:first-child { background: var(--color-ink); color: var(--color-on-ink); }
 .sidebar-row[aria-current="page"] > .row-chevron { visibility: hidden; }
 .sidebar-row:disabled { color: var(--color-text-sub); }

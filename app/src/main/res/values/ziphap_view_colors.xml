@@ -11,7 +11,6 @@
     <color name="zip_token_line">#DEDCD5</color>
     <color name="zip_token_cobalt">#3355F0</color>
     <color name="zip_token_cobalt_text">#2E4BE0</color>
-    <color name="zip_token_cobalt_soft">#E6EBFF</color>
     <color name="zip_token_coral">#C9401F</color>
     <color name="zip_token_coral_text">#B83C1D</color>
     <color name="zip_token_coral_soft">#FFE9E2</color>
@@ -21,9 +20,6 @@
     <color name="zip_token_sun">#FFB020</color>
     <color name="zip_token_sun_text">#8A5A00</color>
     <color name="zip_token_sun_soft">#FFF3D6</color>
-    <color name="zip_token_lilac">#7C4DEB</color>
-    <color name="zip_token_lilac_text">#6D3FE0</color>
-    <color name="zip_token_lilac_soft">#F0E9FF</color>
     <color name="zip_token_ink">#252529</color>
     <color name="zip_token_ink_hover">#38383D</color>
     <color name="zip_token_on_ink">#FFFFFF</color>

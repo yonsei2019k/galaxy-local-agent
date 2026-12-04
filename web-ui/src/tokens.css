@@ -11,7 +11,6 @@
   --color-line: #DEDCD5; /* deprecated: design 2.0: no lines or borders */
   --color-cobalt: #3355F0;
   --color-cobalt-text: #2E4BE0;
-  --color-cobalt-soft: #E6EBFF; /* deprecated: goes with ZipIconTile tiles; use clay icons */
   --color-coral: #C9401F;
   --color-coral-text: #B83C1D;
   --color-coral-soft: #FFE9E2; /* deprecated: goes with ZipIconTile tiles; use clay icons */
@@ -21,9 +20,6 @@
   --color-sun: #FFB020;
   --color-sun-text: #8A5A00;
   --color-sun-soft: #FFF3D6; /* deprecated: use status-attention-soft */
-  --color-lilac: #7C4DEB; /* deprecated: goes with ZipIconTile tiles; use clay icons */
-  --color-lilac-text: #6D3FE0; /* deprecated: goes with ZipIconTile tiles; use clay icons */
-  --color-lilac-soft: #F0E9FF; /* deprecated: goes with ZipIconTile tiles; use clay icons */
   --color-ink: #252529;
   --color-ink-hover: #38383D;
   --color-on-ink: #FFFFFF;

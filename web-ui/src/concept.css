@@ -118,12 +118,12 @@
 .workspace--single .rich-answer li + li { margin-top: .25em; }
 .workspace--single .rich-answer pre, .workspace--single .answer-table, .workspace--single .answer-chart { box-shadow: none; background: var(--color-group); }
 
-/* Use the same white surface for work, execution and approval cards. */
+/* Concept work card (design 2.0): work and execution cards are the light grey group, no shadow, no border. */
 .workspace--single .work-card, .workspace--single .execution-report {
   width: 100%;
   border-radius: var(--radius-card);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-card);
+  background: var(--color-group);
+  box-shadow: none;
 }
 .workspace--single .work-card {
   grid-template-columns: 44px minmax(0, 1fr);
@@ -131,13 +131,13 @@
   min-height: 64px;
   padding: 12px 14px 12px 12px;
 }
-.workspace--single .work-card:hover { background: var(--color-group); }
+.workspace--single .work-card:hover { background: var(--color-group-pressed); }
 .workspace--single .work-icon { width: 44px; height: 44px; border-radius: 0; background: transparent; }
 .workspace--single .work-icon .character { display: block; width: 44px; height: 44px; }
-.workspace--single .work-title { font-size: 15px; font-weight: var(--fw-bold); line-height: 1.35; color: var(--color-ink); }
+.workspace--single .work-title { font-size: var(--type-body-size); font-weight: var(--type-title-weight); line-height: var(--type-body-line); color: var(--color-text-strong); }
 /* One grey line under the title; only the phase word carries a color (진행 중 ink, 실패 and checks coral). */
 .workspace--single .work-meta {
-  margin-top: 2px; overflow: hidden; color: var(--color-text-sub); font-size: 13px; line-height: 1.4;
+  margin-top: 2px; overflow: hidden; color: var(--color-text-secondary); font-size: var(--type-small-size); line-height: var(--type-small-line);
   white-space: nowrap; text-overflow: ellipsis; overflow-wrap: normal;
 }
 .workspace--single .work-state { color: var(--color-text-sub); font-weight: var(--fw-bold); }

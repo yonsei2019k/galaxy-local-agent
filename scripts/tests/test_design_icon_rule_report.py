@@ -43,6 +43,12 @@ class IconRuleReportTest(unittest.TestCase):
         for key in ("web.iconTiles", "web.leadingLineIcons"):
             self.assertFalse([p for p in result["places"][key] if p.startswith("web-ui/src/ui/")], key)
 
+    def test_repository_has_no_icon_rule_breaks(self):
+        # Design 2.0 phase 3 drove the count to 0; keep it there (same as `design-icon-rule-report.py --max 0`).
+        result = rule.report()
+        self.assertEqual(result["total"], 0, result["places"])
+        self.assertEqual(rule.main(["--max", "0"]), 0)
+
     def test_max_option(self):
         self.assertEqual(rule.main(["--max", "100000"]), 0)
         self.assertEqual(rule.main(["--max", "-1"]), 1)

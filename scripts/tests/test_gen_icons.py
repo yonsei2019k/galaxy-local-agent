@@ -16,10 +16,12 @@ ANDROID = "{http://schemas.android.com/apk/res/android}"
 ICONS = json.loads(gen.ICONS_SRC.read_text(encoding="utf-8"))
 ILLS = json.loads(gen.ILLS_SRC.read_text(encoding="utf-8"))
 # Names the web UI used before the duotone redraw; they must keep working.
-LEGACY = ("compass archive person search menu plus close chat settings image tools folder history native arrow "
-          "arrowDown back group refresh stop steer microphone clip file down check clock activity pause alert "
-          "shield copy open robot chip").split()
-ADDED = "edit calendar globe phone mail sparkle home heart bell lock download link chevronRight trash".split()
+LEGACY = ("archive person search menu plus close chat settings image tools folder history arrow "
+          "arrowDown back group refresh stop steer microphone file down check clock activity alert "
+          "shield copy open chip").split()
+ADDED = "edit calendar globe phone mail sparkle heart bell lock chevronRight".split()
+# Removed in design 2.0 phase 3: their only users were the colored icon tiles and leading row icons.
+REMOVED = "compass native clip pause robot home download link trash".split()
 SCENES = "emptyChat welcome connections calendar web files photos computer archive contacts settings error".split()
 
 
@@ -27,6 +29,8 @@ class SourceTest(unittest.TestCase):
     def test_icon_and_scene_names(self):
         for name in LEGACY + ADDED:
             self.assertIn(name, ICONS["icons"])
+        for name in REMOVED:
+            self.assertNotIn(name, ICONS["icons"])
         self.assertEqual(sorted(SCENES), sorted(ILLS["illustrations"]))
 
     def test_every_icon_has_a_stroked_line_and_no_per_icon_stroke_style(self):
@@ -86,7 +90,7 @@ class SourceTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "tints"):
             gen.load_icons(tinted)
         toned = json.loads(json.dumps(base))
-        toned["icons"]["compass"]["fill"][0]["tone"] = "sky"
+        toned["icons"]["clock"]["fill"][0]["tone"] = "sky"
         with self.assertRaises(ValueError):
             gen.load_icons(toned)
         ills = json.loads(json.dumps(ILLS))

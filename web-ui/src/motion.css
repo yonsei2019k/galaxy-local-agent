@@ -99,7 +99,7 @@
 .character-burst i:nth-child(2) { background: var(--color-coral); }
 .character-burst i:nth-child(3) { background: var(--color-cobalt); }
 .character-burst i:nth-child(4) { background: var(--color-mint); }
-.character-burst i:nth-child(5) { background: var(--color-lilac); }
+.character-burst i:nth-child(5) { background: var(--color-cobalt); }
 .skeleton { display: grid; gap: 10px; width: min(100%, 22rem); }
 .skeleton > span { position: relative; display: block; overflow: hidden; height: 14px; border-radius: var(--radius-pill); background: var(--color-group); }
 .skeleton > span::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .75), transparent); transform: translateX(-100%); }

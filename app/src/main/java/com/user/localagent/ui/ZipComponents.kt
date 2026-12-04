@@ -100,20 +100,6 @@ import kotlin.math.pow
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * Role tone for icon tiles and soft chips: [soft] is the tile background and [content] the icon/text color on it.
- * Every pair is at least 4.5:1 so the same pair can carry text (token coral-text is #B83C1D for that reason).
- * Deprecated by design 2.0: list rows lead with clay icons instead of toned tiles.
- */
-enum class ZipTone(val soft: Color, val content: Color) {
-    Cobalt(ZipHapTokens.CobaltSoft, ZipHapTokens.CobaltText),
-    Coral(ZipHapTokens.CoralSoft, ZipHapTokens.CoralText),
-    Mint(ZipHapTokens.MintSoft, ZipHapTokens.MintText),
-    Sun(ZipHapTokens.SunSoft, ZipHapTokens.SunText),
-    Lilac(ZipHapTokens.LilacSoft, ZipHapTokens.LilacText),
-    Neutral(ZipHapTokens.SurfaceSunken, ZipHapTokens.TextSub),
-}
-
-/**
  * The one status chip palette (design 2.0 `status-*` tokens, same as the web StatusChip). Ok: 연결됨/허용됨/끝남;
  * Attention: 확인 필요 (soft amber, not an alarm); Neutral: 연결 안 됨/권한 필요 and plain labels. Every pair carries
  * text at >= 4.5:1 and every fill differs from the white page and the grey group.
@@ -209,38 +195,6 @@ fun ZipIllustration(
     modifier: Modifier = Modifier,
 ) {
     Image(painterResource(illustration), contentDescription, modifier)
-}
-
-/**
- * Tile colors in the monochrome UI (2026-11-27, same rule as the web): a grey tile with an ink icon. Coral keeps its
- * tint because it means "needs the owner" or a failure; the other tones only named a category.
- */
-internal fun zipTileColors(tone: ZipTone): Pair<Color, Color> =
-    if (tone == ZipTone.Coral) tone.soft to tone.content else ZipHapColors.Soft to ZipHapColors.TextPrimary
-
-/**
- * 40dp rounded tile (radius 12): grey background and a 22dp duotone ink icon (coral tone keeps its tint).
- *
- * Deprecated (design 2.0): list rows lead with a clay icon ([ZipListRow] `clay`), buttons hold plain line icons.
- * Not annotated with @Deprecated so the build stays warning-free while Phase 3 moves the remaining callers;
- * scripts/design-icon-rule-report.py counts them and must reach 0 before this function is deleted.
- */
-@Composable
-fun ZipIconTile(
-    @DrawableRes icon: Int,
-    modifier: Modifier = Modifier,
-    tone: ZipTone = ZipTone.Cobalt,
-    contentDescription: String? = null,
-    size: Dp = ZipHapTokens.IconTile,
-    iconSize: Dp = 22.dp,
-) {
-    val (background, content) = zipTileColors(tone)
-    Box(
-        modifier.size(size).clip(RoundedCornerShape(ZipHapTokens.RadiusTile)).background(background),
-        contentAlignment = Alignment.Center,
-    ) {
-        ZipIcon(icon, contentDescription, tint = content, size = iconSize)
-    }
 }
 
 /**
@@ -358,8 +312,11 @@ fun ZipStatusChip(label: String, tone: ZipStatusTone = ZipStatusTone.Neutral, mo
 fun ZipStatusChip(status: ZipStatus, modifier: Modifier = Modifier) = ZipStatusChip(status.label, status.tone, modifier)
 
 /** Container and content colors of a pill. */
-internal fun zipPillColors(kind: ZipPillKind, onGroup: Boolean, destructive: Boolean = false): Pair<Color, Color> = when {
+internal fun zipPillColors(kind: ZipPillKind, onGroup: Boolean, destructive: Boolean = false, onDark: Boolean = false): Pair<Color, Color> = when {
     destructive -> ZipHapColors.Coral to Color.White
+    // Dark secure cards (approval, payment, lock): the primary pill inverts to light, the secondary is the card grey.
+    onDark && kind == ZipPillKind.Primary -> ZipHapTokens.NightText to ZipHapTokens.Night
+    onDark -> ZipHapTokens.NightCard to ZipHapTokens.NightText
     kind == ZipPillKind.Primary -> ZipPillStyle.Primary to ZipPillStyle.OnPrimary
     onGroup -> ZipPillStyle.OnGroup to ZipPillStyle.Content
     else -> ZipPillStyle.OnPage to ZipPillStyle.Content
@@ -400,8 +357,10 @@ fun ZipPill(
     @DrawableRes icon: Int? = null,
     contentDescription: String? = null,
     destructive: Boolean = false,
+    /** On a dark secure card (approval, payment, lock). */
+    onDark: Boolean = false,
 ) {
-    val (container, content) = zipPillColors(kind, onGroup, destructive)
+    val (container, content) = zipPillColors(kind, onGroup, destructive, onDark)
     val height = if (size == ZipPillSize.Regular) ZipPillStyle.RegularHeight else ZipPillStyle.SmallHeight
     val label = if (contentDescription == null) Modifier else Modifier.clearAndSetSemantics { this.contentDescription = contentDescription }
     Row(
@@ -437,61 +396,6 @@ fun ZipSectionTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * Full screen on the page color with a large title header (no app bar line). With [onBack] a 48dp back button row
- * sits above the title; [actions] go on the right of that row (or of the title when there is no back button).
- * Content is a column with the 16dp gutter and 24dp between sections. When [scrollable] is false the column fills
- * the remaining height and the caller scrolls (use this to host a LazyColumn). Window insets are left to the host.
- */
-@Composable
-fun ZipScreen(
-    title: String,
-    modifier: Modifier = Modifier,
-    onBack: (() -> Unit)? = null,
-    subtitle: String? = null,
-    actions: @Composable RowScope.() -> Unit = {},
-    scrollable: Boolean = true,
-    scrollState: ScrollState = rememberScrollState(),
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(modifier.fillMaxSize().background(ZipHapColors.Background)) {
-        if (onBack != null) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onBack) {
-                    ZipIcon(R.drawable.zi_back, contentDescription = "뒤로", tint = ZipHapColors.TextPrimary)
-                }
-                Spacer(Modifier.weight(1f))
-                actions()
-            }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(
-                start = ZipHapTokens.Gutter,
-                end = if (onBack == null) 4.dp else ZipHapTokens.Gutter,
-                top = if (onBack == null) 20.dp else 4.dp,
-                bottom = 12.dp,
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                ZipLargeTitle(title)
-                subtitle?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = ZipHapColors.TextSecondary) }
-            }
-            if (onBack == null) actions()
-        }
-        val body = Modifier.fillMaxWidth().weight(1f)
-        Column(
-            (if (scrollable) body.verticalScroll(scrollState) else body)
-                .padding(start = ZipHapTokens.Gutter, end = ZipHapTokens.Gutter, top = 4.dp, bottom = ZipHapTokens.SpaceSection),
-            verticalArrangement = Arrangement.spacedBy(ZipHapTokens.SpaceSection),
-            content = content,
-        )
-    }
-}
-
-/**
  * A section title and its panel use the same spacing and shape as the other page groups.
  * Rows inside bring their own 16dp padding; separate them with [ZipInsetDivider] only. For free text or forms pass
  * `contentPadding = PaddingValues(16.dp)`.
@@ -520,27 +424,6 @@ val ZipSectionRowPadding = PaddingValues(vertical = 6.dp)
 fun ZipInsetDivider(modifier: Modifier = Modifier, inset: Dp = ZipHapTokens.Space4) {
     Spacer(modifier.padding(horizontal = inset).height(2.dp))
 }
-
-@Composable
-internal fun ZipMenuIcon(@DrawableRes icon: Int, tone: ZipTone, size: Dp = ZipListRowStyle.IconSize) {
-    val clay = when (icon) {
-        R.drawable.zi_link, R.drawable.zi_group -> R.drawable.zi_clay_contacts
-        R.drawable.zi_calendar -> R.drawable.zi_clay_calendar
-        R.drawable.zi_search -> R.drawable.zi_clay_explore
-        R.drawable.zi_history, R.drawable.zi_download, R.drawable.zi_folder -> R.drawable.zi_clay_archive
-        R.drawable.zi_microphone -> R.drawable.zi_clay_mic
-        R.drawable.zi_settings, R.drawable.zi_shield -> R.drawable.zi_clay_settings
-        R.drawable.zi_image -> R.drawable.zi_clay_image
-        R.drawable.zi_sparkle -> R.drawable.zi_clay_sparkle
-        else -> null
-    }
-    if (clay == null || tone == ZipTone.Coral) {
-        ZipIconTile(icon, tone = tone, size = size, iconSize = 20.dp)
-    } else {
-        ZipIllustration(clay, null, Modifier.size(size))
-    }
-}
-
 
 // ---------------------------------------------------------------------------------------------------------------
 // Rows
@@ -638,26 +521,6 @@ fun ZipListGroup(
     }
 }
 
-/**
- * Legacy list row with a line icon on a tone tile (mapped to a clay icon where one exists, see [ZipMenuIcon]).
- * Design 2.0 replaces it with [ZipListRow]; Phase 3 moves the remaining callers.
- */
-@Composable
-fun ZipRow(
-    title: String,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    @DrawableRes icon: Int? = null,
-    iconTone: ZipTone = ZipTone.Cobalt,
-    trailing: @Composable (() -> Unit)? = null,
-    onClick: (() -> Unit)? = null,
-    showChevron: Boolean = onClick != null,
-    enabled: Boolean = true,
-) {
-    val click = if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier
-    ZipRowLayout(title, subtitle, icon?.let { { ZipMenuIcon(it, iconTone) } }, enabled, modifier.then(click), trailing, showChevron)
-}
-
 /** Ink switch colors (monochrome); the unchecked track keeps a 3:1 outline so the control stays visible on white. */
 @Composable
 fun zipSwitchColors() = SwitchDefaults.colors(
@@ -669,26 +532,6 @@ fun zipSwitchColors() = SwitchDefaults.colors(
     uncheckedTrackColor = ZipHapColors.SurfaceSunken,
     uncheckedBorderColor = ZipHapColors.Outline,
 )
-
-/** Row with a trailing ink switch; the whole row toggles (Role.Switch), so the touch target is the full row. */
-@Composable
-fun ZipSwitchRow(
-    title: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    subtitle: String? = null,
-    @DrawableRes icon: Int? = null,
-    iconTone: ZipTone = ZipTone.Cobalt,
-    enabled: Boolean = true,
-) {
-    ZipRowLayout(
-        title, subtitle, icon?.let { { ZipMenuIcon(it, iconTone) } }, enabled,
-        modifier.toggleable(value = checked, enabled = enabled, role = Role.Switch, onValueChange = onCheckedChange),
-        trailing = { Switch(checked = checked, onCheckedChange = null, enabled = enabled, colors = zipSwitchColors()) },
-        showChevron = false,
-    )
-}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Buttons (kept names; they draw the design 2.0 pill)
@@ -733,7 +576,7 @@ fun ZipTextButton(
         enabled = enabled,
         shape = RoundedCornerShape(ZipHapTokens.RadiusChip),
         colors = ButtonDefaults.textButtonColors(
-            contentColor = if (destructive) ZipTone.Coral.content else ZipHapColors.TextPrimary,
+            contentColor = if (destructive) ZipHapTokens.CoralText else ZipHapColors.TextPrimary,
             disabledContentColor = ZipHapColors.TextFaint,
         ),
     ) { Text(text, style = MaterialTheme.typography.labelLarge) }
@@ -744,7 +587,7 @@ fun ZipTextButton(
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * Filled input: sunken fill, no border or indicator line, radius 16; focus draws a 2dp cobalt ring (error: 2dp red).
+ * Filled input: sunken fill, no border or indicator line, radius 16; focus draws a soft 2dp focus-ring token ring (error: 2dp red).
  * Placeholder uses [ZipHapColors.Placeholder] (4.61:1 on the fill). [label] floats inside the field.
  */
 @Composable
@@ -772,7 +615,7 @@ fun ZipTextField(
     val shape = RoundedCornerShape(ZipHapTokens.RadiusControl)
     val ring = when {
         isError -> ZipHapColors.Error
-        focused -> ZipHapColors.Cobalt
+        focused -> ZipHapTokens.FocusRing
         else -> Color.Transparent
     }
     val none = Color.Transparent
@@ -798,16 +641,16 @@ fun ZipTextField(
         interactionSource = interaction,
         shape = shape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = ZipHapColors.SurfaceSunken,
-            unfocusedContainerColor = ZipHapColors.SurfaceSunken,
-            disabledContainerColor = ZipHapColors.SurfaceSunken,
-            errorContainerColor = ZipHapColors.SurfaceSunken,
+            focusedContainerColor = ZipHapTokens.Group,
+            unfocusedContainerColor = ZipHapTokens.Group,
+            disabledContainerColor = ZipHapTokens.Group,
+            errorContainerColor = ZipHapTokens.Group,
             focusedIndicatorColor = none,
             unfocusedIndicatorColor = none,
             disabledIndicatorColor = none,
             errorIndicatorColor = none,
-            cursorColor = ZipHapColors.Cobalt,
-            focusedLabelColor = ZipHapTokens.CobaltText,
+            cursorColor = ZipHapTokens.TextStrong,
+            focusedLabelColor = ZipHapTokens.TextSecondary,
             unfocusedLabelColor = ZipHapColors.TextSecondary,
             focusedTextColor = ZipHapColors.TextPrimary,
             unfocusedTextColor = ZipHapColors.TextPrimary,

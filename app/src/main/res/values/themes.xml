@@ -4,13 +4,13 @@
         <item name="android:textViewStyle">@style/ZipHapViewText</item>
         <item name="android:buttonStyle">@style/ZipHapViewButton</item>
         <item name="android:colorAccent">@color/zip_token_cobalt</item>
-        <item name="android:colorBackground">@color/zip_token_bg</item>
+        <item name="android:colorBackground">@color/zip_token_page</item>
         <item name="android:textColorPrimary">@color/zip_token_text</item>
         <item name="android:textColorSecondary">@color/zip_token_text_sub</item>
-        <item name="android:windowBackground">@color/zip_token_bg</item>
+        <item name="android:windowBackground">@color/zip_token_page</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLightNavigationBar">true</item>
-        <item name="android:statusBarColor">@color/zip_token_bg</item>
+        <item name="android:statusBarColor">@color/zip_token_page</item>
         <item name="android:navigationBarColor">@color/zip_token_surface</item>
     </style>
     <style name="ZipHapViewText" parent="@android:style/Widget.Material.Light.TextView">
