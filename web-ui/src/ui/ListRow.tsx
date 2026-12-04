@@ -9,6 +9,8 @@ export type ListRowTrailing =
   | { chip: { label: string; tone?: StatusTone } }
   | { value: string }
   | 'chevron'
+  /** Nothing on the right (drawer rows). */
+  | 'none'
 
 /**
  * A group of rows on the light grey group colour (radius 20), 4 between rows and no dividers.
@@ -42,8 +44,8 @@ export function ListRow({ clay, title, secondary, trailing, onClick, disabled }:
       {secondary && <span className="zu-row-secondary">{secondary}</span>}
     </span>
     {end === 'chevron' && <span className="zu-row-chevron" aria-hidden="true"><Icon name="chevronRight" /></span>}
-    {end && end !== 'chevron' && 'chip' in end && <StatusChip label={end.chip.label} tone={end.chip.tone} />}
-    {end && end !== 'chevron' && 'value' in end && <span className="zu-row-value">{end.value}</span>}
+    {end && end !== 'chevron' && end !== 'none' && 'chip' in end && <StatusChip label={end.chip.label} tone={end.chip.tone} />}
+    {end && end !== 'chevron' && end !== 'none' && 'value' in end && <span className="zu-row-value">{end.value}</span>}
   </>
   return <li>
     {onClick

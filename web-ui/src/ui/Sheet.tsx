@@ -6,7 +6,7 @@ import './ui.css'
  * they are wrapped in one list). The handle is also the close button, so the sheet closes by touch, Escape and a
  * tap outside. Same as ZipSheet in Compose.
  */
-export function Sheet({ open, title, onClose, closeLabel = '닫기', label, children, footer }: {
+export function Sheet({ open, title, onClose, closeLabel = '닫기', label, header, children, footer }: {
   open: boolean
   title?: string
   onClose(): void
@@ -14,6 +14,8 @@ export function Sheet({ open, title, onClose, closeLabel = '닫기', label, chil
   closeLabel?: string
   /** Spoken name of the sheet when there is no title. */
   label?: string
+  /** Optional content between the title and the rows (a face and a name, for example). */
+  header?: ReactNode
   children: ReactNode
   /** Optional pills under the rows. */
   footer?: ReactNode
@@ -37,6 +39,7 @@ export function Sheet({ open, title, onClose, closeLabel = '닫기', label, chil
     {open && <div className="zu-sheet-body">
       <button type="button" className="zu-sheet-handle" aria-label={closeLabel} onClick={onClose} />
       {title && <h2 className="zu-sheet-title" id={titleId}>{title}</h2>}
+      {header}
       <ul className="zu-group-rows">{children}</ul>
       {footer}
     </div>}

@@ -12,6 +12,8 @@ export const CHARACTER_SIZE = {
   workCard: 44,
   /** The 나의 집순이 card in the drawer. */
   drawerCard: 40,
+  /** The face at the top of the character menu sheet. */
+  characterMenu: 88,
   /** The 나의 집순이 screen. */
   myCharacter: 200,
 } as const

@@ -32,7 +32,7 @@ import { Character } from './character/Character'
 import { CHARACTER_SIZE, useEmptyStateCharacterSize } from './character/characterSizes'
 import { useCharacter } from './character/useCharacter'
 import { situationForMood, useCharacterMood } from './character/useCharacterMood'
-import type { CharacterSituation } from './character/characterData'
+import { characterName, endsWithConsonant, withCopula, type CharacterSituation } from './character/characterData'
 import { WorkCard } from './work/WorkCard'
 import { WorkSheet } from './work/WorkSheet'
 import { LiveWorkTranscript } from './work/LiveWorkTranscript'
@@ -70,6 +70,7 @@ function Welcome({ staff, guide, compact, situation, calendarGranted, hasDraft, 
   onCalendar(): void
 }) {
   const [character] = useCharacter()
+  const name = characterName(character)
   const heroSize = useEmptyStateCharacterSize()
   // The plain first screen only (staff rooms and the first-run guide keep their own flows).
   const suggestions = staff || guide || !onSendExample ? [] : roomSuggestions
@@ -78,12 +79,12 @@ function Welcome({ staff, guide, compact, situation, calendarGranted, hasDraft, 
     <div className={compact ? "welcome welcome--compact" : plain ? "welcome welcome--plain" : "welcome"}>
       {/* Concept match (2026-11-28): one big 집순이 on white, no room scene; the situation still drives its motion. */}
       {!compact && <div className="welcome-hero">
-        <MotionField className="welcome-character"><Character choice={character} situation={situation} size={heroSize} /></MotionField>
-        <h1>{staff ? `${staff}에게 말 걸기` : guide ? '안녕하세요, 집순이예요!' : '무엇을 해 둘까요?'}</h1>
+        <MotionField className="welcome-character"><Character choice={character} situation={situation} size={heroSize} name={name} /></MotionField>
+        <h1>{staff ? `${staff}에게 말 걸기` : guide ? `안녕하세요, ${withCopula(name)}!` : '무엇을 해 둘까요?'}</h1>
         {staff && <p>이 직원이 맡은 일을 확인하거나 간단한 일을 직접 부탁해 보세요.</p>}
-        {plain && onChangeCharacter && <button type="button" className="text-button welcome-character-change" onClick={onChangeCharacter}>집순이 모습 바꾸기</button>}
+        {plain && onChangeCharacter && <button type="button" className="text-button welcome-character-change" onClick={onChangeCharacter}>모습·이름 바꾸기</button>}
       </div>}
-      {compact && <h1>{staff ? `${staff}에게 말 걸기` : '집순이와 해볼 일'}</h1>}
+      {compact && <h1>{staff ? `${staff}에게 말 걸기` : `${name}${endsWithConsonant(name) ? '과' : '와'} 해볼 일`}</h1>}
       {!compact && suggestions.length > 0 && <div className="room-suggestions suggestion-list" role="group" aria-label="해볼 일 예시">
         {suggestions.map(({ text, icon }) => <button type="button" key={text} className="suggestion-chip" disabled={hasDraft}
           onClick={() => onSendExample?.(text)}><Icon name={icon} /><span>{text}</span></button>)}
@@ -229,10 +230,11 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
   onStayPhoto?: (messageId: string, index: number, kind?: 'map') => boolean
 }) {
   const [character] = useCharacter()
+  const name = characterName(character)
   const user = message.role === 'user'
   const assistant = message.role === 'assistant'
-  const author = assistant ? message.authorLabel ?? '집순이' : undefined
-  const startsGroup = assistant && (previousHasCards || !(previous?.role === 'assistant' && (previous.authorLabel ?? '집순이') === author))
+  const author = assistant ? message.authorLabel ?? name : undefined
+  const startsGroup = assistant && (previousHasCards || !(previous?.role === 'assistant' && (previous.authorLabel ?? name) === author))
   const printed = new Set((reportedWork ? runReport(reportedWork, message).updates : [])
     .flatMap(row => [row.label, row.detail, [row.label, row.detail].filter(Boolean).join(' · ')]))
   const report = reportLines(message.executionReport ?? []).filter(line => ![...printed].some(part => sameWorkCopy(line, part)))

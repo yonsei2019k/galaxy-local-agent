@@ -70,3 +70,14 @@
 }
 @keyframes character-listen { to { transform: perspective(320px) rotateY(8deg) rotateX(-5deg); } }
 @keyframes character-listen-face { to { transform: translate(2.5px, 1px); } }
+
+/* Name field at the top of the picker (design 2.0 phase 2). */
+.character-name { display: flex; flex-direction: column; gap: var(--space-1); }
+.character-name label { color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-bold); }
+.character-name-row { display: flex; gap: var(--space-2); }
+.character-name input { flex: 1; min-width: 0; min-height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-chip); background: var(--color-surface-sunken); color: var(--color-text); font: inherit; font-size: var(--fs-body); }
+.character-name input:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+.character-name input[aria-invalid="true"] { outline: 2px solid var(--color-coral-text); }
+.character-name-hint { margin: 0; color: var(--color-text-sub); font-size: var(--fs-small); }
+.character-name-hint--error { color: var(--color-coral-text); }
+.character-name-preview { margin-top: var(--space-2); color: var(--color-text); font-size: var(--fs-body); font-weight: var(--fw-bold); }

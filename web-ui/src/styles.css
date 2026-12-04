@@ -259,7 +259,6 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 .wordmark { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: var(--fs-title); font-weight: var(--fw-bold); letter-spacing: var(--ls-tight); white-space: nowrap; }
 .wordmark-sub { margin-inline-start: -10px; color: var(--muted); font-weight: var(--fw-medium); }
 .wordmark-display { font-family: var(--font-display); font-size: var(--fs-screen); font-weight: var(--fw-bold); line-height: 1; letter-spacing: 0; }
-.sidebar-search { margin-inline-start: auto; }
 
 /* Each group is one white card; the section title sits above it in small grey bold. */
 .shared-rooms, .thread-nav ul, .utility-nav, .destination-nav {
@@ -674,32 +673,6 @@ h1, h2, h3 { letter-spacing: var(--ls-tight); }
 .collab-recipient { display: flex; align-items: center; gap: 8px; margin-inline: 8px 0; color: var(--color-text-sub); font-size: var(--fs-small); }
 .collab-recipient select { min-height: 36px; min-width: 92px; padding: 0 12px; border: 0; border-radius: var(--radius-pill); background: var(--color-surface); color: var(--ink); font-weight: var(--fw-bold); }
 .collab-recipient select:disabled { opacity: .6; }
-
-/* Bottom navigation layout. Tab art and selected-state colors live in concept.css. */
-.bottom-nav {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  padding: 2px var(--pad) calc(3px + env(safe-area-inset-bottom));
-  gap: 4px;
-  border: 0;
-  background: var(--color-surface);
-}
-.bottom-nav button {
-  display: grid;
-  justify-items: center;
-  align-content: center;
-  min-height: var(--tap);
-  gap: 1px;
-  border: 0;
-  border-radius: var(--radius-chip);
-  background: transparent;
-  color: var(--color-text-sub);
-  font: inherit;
-  font-size: 11px;
-  font-weight: var(--fw-medium);
-}
-.bottom-nav button[aria-current="page"] { color: var(--color-text); font-weight: var(--fw-bold); }
-@media (min-width: 940px), (max-height: 480px) { .bottom-nav { display: none; } }
 
 /* Layout --------------------------------------------------------------------------------------------- */
 @media (min-width: 940px) {

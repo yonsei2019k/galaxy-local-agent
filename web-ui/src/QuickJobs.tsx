@@ -1,4 +1,6 @@
 import { Icon, type IconName } from './Icon'
+import { characterName, endsWithConsonant } from './character/characterData'
+import { useCharacter } from './character/useCharacter'
 
 const jobs: { label: string; request: string; icon: IconName }[] = [
   {
@@ -22,8 +24,9 @@ export function QuickJobs({ disabled, onChoose }: {
   disabled: boolean
   onChoose(text: string): void
 }) {
-  return <section className="quick-jobs" aria-label="집순이가 자주 맡는 알바">
-    <h2>집순이가 자주 맡는 알바</h2>
+  const name = characterName(useCharacter()[0])
+  return <section className="quick-jobs" aria-label={`${name}${endsWithConsonant(name) ? '이' : '가'} 자주 맡는 알바`}>
+    <h2>{name}{endsWithConsonant(name) ? '이' : '가'} 자주 맡는 알바</h2>
     <div className="suggestion-list">
       {jobs.map(({ label, request, icon }) =>
         <button className="suggestion-chip" type="button" key={label} disabled={disabled} onClick={() => onChoose(request)}>

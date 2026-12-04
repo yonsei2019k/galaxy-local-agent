@@ -5,7 +5,7 @@ import { Character, DEFAULT_CHARACTER_NAME } from './Character'
 import { CharacterPicker } from './CharacterPicker'
 import { CHARACTER_SIZE, COMPACT_HEIGHT_MAX, useEmptyStateCharacterSize } from './characterSizes'
 import {
-  COLORS, DEFAULT_CHARACTER, EXPR_OPTIONS, INK, SITUATION_LOOK, isCharacterChoice, mixHex,
+  COLORS, DEFAULT_CHARACTER, EXPR_OPTIONS, INK, SITUATION_LOOK, characterName, isCharacterChoice, mixHex, normalizeCharacterName, withCopula,
   type CharacterChoice, type CharacterSituation,
 } from './characterData'
 import { STORAGE_KEY, useCharacter, resetCharacterStoreForTest } from './useCharacter'
@@ -153,7 +153,7 @@ describe('Character', () => {
   })
 
   it('usesTheSharedSizesAndTheShortScreenEmptyState', () => {
-    expect(CHARACTER_SIZE).toEqual({ header: 44, emptyState: 168, emptyStateCompact: 132, workCard: 44, drawerCard: 40, myCharacter: 200 })
+    expect(CHARACTER_SIZE).toEqual({ header: 44, emptyState: 168, emptyStateCompact: 132, workCard: 44, drawerCard: 40, characterMenu: 88, myCharacter: 200 })
     const queries: string[] = []
     let compact = false
     vi.stubGlobal('matchMedia', (query: string) => {
@@ -247,6 +247,23 @@ describe('Character situations', () => {
   it('keepsTheWorriedFaceOutOfTheUserChoices', () => {
     expect(EXPR_OPTIONS.map(option => option.id)).not.toContain('worried')
     expect(isCharacterChoice({ variant: 'bear', color: 'butter', expr: 'worried' })).toBe(false)
+  })
+
+  it('validatesTheOwnerNameLikeTheHost', () => {
+    expect(normalizeCharacterName('  콩이 2호 ')).toBe('콩이 2호')
+    expect(normalizeCharacterName('Momo')).toBe('Momo')
+    expect(normalizeCharacterName('가'.repeat(12))).toBe('가'.repeat(12))
+    // NFC: decomposed jamo become the composed syllable.
+    expect(normalizeCharacterName('가')).toBe('가')
+    for (const bad of ['', '   ', '가'.repeat(13), '콩\n이', '콩\u0007이', '"콩이"', "콩'이", '콩이🐻', '콩  이', '콩_이', 'ＡＢ'])
+      expect(normalizeCharacterName(bad), JSON.stringify(bad)).toBeNull()
+    expect(characterName(DEFAULT_CHARACTER)).toBe('집순이')
+    expect(characterName({ ...DEFAULT_CHARACTER, name: '모모' })).toBe('모모')
+    expect(characterName({ ...DEFAULT_CHARACTER, name: '콩이🐻' })).toBe('집순이')
+    expect(isCharacterChoice({ ...DEFAULT_CHARACTER, name: '모모' })).toBe(true)
+    expect(isCharacterChoice({ ...DEFAULT_CHARACTER, name: ' 모모' })).toBe(false)
+    expect(withCopula('집순이')).toBe('집순이예요')
+    expect(withCopula('콩군')).toBe('콩군이에요')
   })
 
   it('showsAStaticPoseUnderReducedMotion', () => {

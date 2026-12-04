@@ -12,13 +12,12 @@
   background: var(--canvas);
 }
 /* Mirror the real action group on both sides so the room name stays on the centerline. */
-.topbar--center:has(.header-work--round) { --header-side: calc(2 * var(--touch-min) + var(--space-2)); }
 .topbar--center .topbar-context { display: contents; }
 .topbar--center .menu-button { grid-column: 1; justify-self: start; }
 .topbar--center .topbar-who { grid-column: 2; display: flex; flex-direction: column; align-items: center; justify-self: center; min-width: 0; max-width: 100%; }
 .topbar--center .topbar-actions { grid-column: 3; justify-self: end; gap: var(--space-2); }
 /* Keep all header controls inside their own touch target. */
-.topbar--center .menu-button, .topbar--center .topbar-round, .header-work--round {
+.topbar--center .menu-button {
   position: relative;
   display: inline-grid;
   place-items: center;
@@ -30,27 +29,10 @@
   background: var(--color-surface);
   color: var(--color-ink);
 }
-.header-work--round::after { content: none; }
-.topbar--center .menu-button svg, .topbar--center .topbar-round svg, .header-work--round svg { width: 20px; height: 20px; }
-.topbar--center .menu-button:not(:disabled):hover, .topbar--center .topbar-round:not(:disabled):hover,
-.header-work--round:hover { background: var(--color-soft-strong); color: var(--color-ink); }
-.header-work--round { cursor: pointer; }
-/* A live run puts a small ink dot on the clock; the state itself is in the button's text and title. */
-.header-work--round[data-live="true"]::before {
-  content: ""; position: absolute; top: 7px; right: 7px; width: 8px; height: 8px;
-  border-radius: 50%; background: var(--color-ink); box-shadow: 0 0 0 2px var(--color-soft);
-}
+.topbar--center .menu-button svg { width: 20px; height: 20px; }
+.topbar--center .menu-button:not(:disabled):hover { background: var(--color-soft-strong); color: var(--color-ink); }
 .topbar--center .character-button { min-width: var(--touch-min); min-height: var(--touch-min); }
 .topbar--center .character-button:hover { background: transparent; }
-/* A tiny pencil on the header 집순이 says it can be changed (owner request 2026-11-28). */
-/* A small white coin at the lower right, past the face, with a thin shadow so it reads on the white header. */
-.character-edit-badge {
-  position: absolute; right: -2px; bottom: 0; display: grid; place-items: center; width: 16px; height: 16px;
-  border-radius: 50%; background: var(--color-surface); color: var(--color-ink);
-  box-shadow: 0 1px 3px rgba(20, 19, 24, .22), 0 0 0 .5px rgba(20, 19, 24, .08);
-  pointer-events: none;
-}
-.character-edit-badge svg { width: 9px; height: 9px; }
 .welcome-character-change {
   min-height: 44px; padding: 0 var(--space-3); border: 0; border-radius: var(--radius-control);
   background: transparent; color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-medium);
@@ -287,25 +269,9 @@
   .workspace--single .composer--compact:has(.stop-button) .send-button:not(:has(span)) { width: 44px; min-width: 44px; }
 }
 
-/* Share the native bottom bar’s 56px targets and selected icon capsule. */
-.workspace--single .bottom-nav {
-  padding: 2px max(var(--pad), env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(var(--pad), env(safe-area-inset-left));
-  gap: 2px; background: var(--color-surface); border-block-start: 1px solid var(--color-divider);
-}
-.workspace--single .bottom-nav button {
-  min-height: 56px; gap: 2px; color: var(--color-text-sub); font-family: var(--font-ui); font-size: 12px; font-weight: 600;
-  line-height: 1.2; letter-spacing: -0.01em;
-}
-.workspace--single .bottom-nav button[aria-current="page"] { color: var(--color-cobalt-text); font-weight: var(--fw-heavy); }
-
 /* S8. Clay icons (design/clay.json): colorful soft 3D icons in tabs, the composer and menu rows; the chrome stays
    white, grey and ink. Inactive = paler, disabled = grey; meaning is always in the label or the button name. */
-.workspace .bottom-nav button svg.clay {
-  box-sizing: content-box; width: 24px; height: 24px; padding: 1px 10px; border-radius: var(--radius-pill); background: transparent;
-  filter: saturate(.5) brightness(1.05); opacity: .8;
-}
-.workspace .bottom-nav button[aria-current="page"] svg.clay { background: var(--color-cobalt-soft); filter: none; opacity: 1; }
-.workspace .bottom-nav button:disabled svg.clay, .attach-button:disabled svg.clay, .voice-button:disabled svg.clay,
+.attach-button:disabled svg.clay, .voice-button:disabled svg.clay,
 .sidebar-row:disabled > svg.clay { filter: grayscale(1); opacity: .5; }
 .attach-button svg.clay, .voice-button svg.clay { width: 26px; height: 26px; }
 .workspace--single .voice-button[aria-pressed="true"] { background: var(--color-surface); }
@@ -326,3 +292,38 @@
 .observed-source .observed-excerpt { margin-block-end: 8px; }
 .observed-results--clock li > strong { font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .observed-results .observed-link { display: inline-flex; align-items: center; justify-self: start; min-height: 48px; }
+
+/* Design 2.0 phase 2: slim work row under the header (replaces the clock button). Tapping opens the work list. */
+.header-progress { display: grid; gap: 4px; padding: 0 max(16px, env(safe-area-inset-right)) var(--space-2) max(16px, env(safe-area-inset-left)); background: var(--canvas); }
+.header-progress .header-progress-row { align-items: center; gap: var(--space-2); min-height: var(--touch-min); padding: 0 var(--space-3); border-radius: var(--radius-pill); background: var(--color-group, var(--color-surface-sunken)); color: var(--color-text); font-size: var(--fs-small); }
+.header-progress .header-progress-row::after { content: none; }
+.header-progress .header-progress-row .clay { flex: none; width: 24px; height: 24px; }
+.header-progress .header-work-text { flex: 0 1 auto; min-width: 0; }
+.header-progress-bar { position: relative; display: block; height: 3px; margin: 0 var(--space-3); overflow: hidden; border-radius: 2px; background: var(--color-soft-strong); }
+.header-progress-bar > span { position: absolute; inset: 0; width: 40%; border-radius: inherit; background: var(--color-ink); animation: header-progress-slide 1.4s ease-in-out infinite; }
+.header-progress-bar--known > span { width: 100%; transform-origin: left; animation: none; }
+@keyframes header-progress-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@media (prefers-reduced-motion: reduce) { .header-progress-bar > span { animation: none; width: 100%; opacity: .35; } }
+
+/* Character menu sheet head: the face, the name and the 모습·이름 바꾸기 pill. */
+.character-menu-head { display: flex; flex-direction: column; align-items: center; gap: var(--space-2); padding: var(--space-2) 0 var(--space-3); }
+.character-menu-name { color: var(--color-text); font-size: var(--type-title-size, 17px); font-weight: 700; }
+
+/* Design 2.0 drawer: search field, 새 대화, recent conversations, destinations, 나의 집순이 card at the bottom. */
+.drawer { gap: var(--space-3); background: var(--color-surface); }
+.mobile-sidebar:has(.drawer) { background: var(--color-surface); }
+.drawer-top { display: flex; align-items: center; gap: var(--space-2); }
+.drawer-search { display: flex; flex: 1; align-items: center; gap: var(--space-2); min-height: var(--touch-min); padding: 0 var(--space-4); border: 0; border-radius: var(--radius-pill); background: var(--color-surface-sunken); color: var(--color-text-sub); font: inherit; font-size: var(--fs-body); text-align: start; cursor: pointer; }
+.drawer-search svg { width: 18px; height: 18px; }
+.drawer-search .icon-soft { display: none; }
+.drawer-nav { display: flex; flex-direction: column; gap: var(--space-3); }
+.drawer .drawer-rows { padding: 0; background: transparent; }
+.drawer-recent h2 { margin: 0 var(--space-3) var(--space-1); color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-bold); }
+.drawer-thread { display: flex !important; align-items: center; gap: var(--space-1); }
+.drawer-thread > .zu-row { flex: 1; min-width: 0; }
+.drawer-thread > .zu-row[aria-current="page"] { background: var(--color-surface-sunken); }
+.drawer-thread .zu-row-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.drawer-destinations { padding-top: var(--space-3) !important; }
+.drawer-me-card { display: flex; align-items: center; gap: var(--space-3); margin-top: auto; padding: var(--space-3); border: 0; border-radius: var(--radius-card); background: var(--color-surface-sunken); color: var(--color-text); font: inherit; text-align: start; cursor: pointer; }
+.drawer-me-card:disabled { opacity: .5; cursor: default; }
+.drawer-me-card:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }

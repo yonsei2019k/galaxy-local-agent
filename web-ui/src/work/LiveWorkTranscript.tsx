@@ -1,6 +1,7 @@
 import type { ConversationMessage, Task } from '../bridge'
 import { Icon } from '../Icon'
 import { Character } from '../character/Character'
+import { characterName } from '../character/characterData'
 import { useCharacter } from '../character/useCharacter'
 import { situationForPhase } from '../character/useCharacterMood'
 import { workPresentation } from './workPresentation'
@@ -50,7 +51,7 @@ export function LiveWorkTranscript({ task, answer, onOpen }: {
   const usefulDetail = summary && ![report.goal, latest?.label, latest?.detail, answer?.text].some(line => line && sameWorkCopy(line, summary))
   const showGoal = !!task.liveReport?.goal && !report.plan.some(line => sameWorkCopy(line, report.goal))
   return (
-    <section className={`live-work work-card--${workPresentation(task).tone}`} id={`work-${task.id}`} tabIndex={-1} aria-label="집순이 작업 보고">
+    <section className={`live-work work-card--${workPresentation(task).tone}`} id={`work-${task.id}`} tabIndex={-1} aria-label={`${characterName(character)} 작업 보고`}>
       <div className="live-work-face"><Character choice={character} situation={situationForPhase(task.phase)} size={26} decorative /></div>
       <div className="live-work-body">
         <header className="live-work-summary">

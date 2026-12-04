@@ -1,5 +1,6 @@
 import { Character } from './character/Character'
 import { useCharacter } from './character/useCharacter'
+import { characterName } from './character/characterData'
 import type { Snapshot } from './bridge'
 import { Icon } from './Icon'
 import { StickerText } from './icons/Sticker'
@@ -11,7 +12,7 @@ const stages: Record<Talk['stage'], string> = {
   listening: '듣고 있어요.',
   finishing: '음성을 글로 바꾸고 있어요.',
   review: '인식된 말을 확인해 주세요.',
-  thinking: '집순이가 답변을 준비하고 있어요.',
+  thinking: '답변을 준비하고 있어요.',
   preparing: '읽어주기를 준비하고 있어요.',
   speaking: '답변을 읽고 있어요.',
 }
@@ -23,7 +24,7 @@ export function VoiceTalk({ talk, onListen, onSend, onClose }: {
   const canListen = !talk.blocked && ['idle', 'review', 'listening', 'preparing', 'speaking'].includes(talk.stage)
   const listenLabel = (talk.stage === 'speaking' || talk.stage === 'preparing') ? '읽기 멈추고 말하기'
     : talk.stage === 'listening' ? '말하기 완료' : talk.stage === 'review' ? '다시 말하기' : '말하기'
-  return <section className="voice-talk" aria-label="집순이 음성 대화">
+  return <section className="voice-talk" aria-label={`${characterName(character)} 음성 대화`}>
     <div className="voice-talk-heading">
       <span className="voice-avatar" data-stage={talk.stage} aria-hidden="true">
         <Character choice={character} size={40} decorative situation={talk.stage === 'listening' || talk.stage === 'finishing' ? 'listening'

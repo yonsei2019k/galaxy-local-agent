@@ -2,7 +2,7 @@ import { useId } from 'react'
 import './character.css'
 import { useVisibleMotion } from '../motion'
 import {
-  CHEEK, EXPRESSIONS, INK, PALETTES, SITUATION_LOOK, STATE_EXPR, mixHex,
+  CHEEK, DEFAULT_CHARACTER_NAME, EXPRESSIONS, INK, PALETTES, SITUATION_LOOK, STATE_EXPR, mixHex,
   type CharacterChoice, type CharacterFace, type CharacterSituation, type CharacterState,
 } from './characterData'
 
@@ -12,8 +12,7 @@ export const CHARACTER_FILTER_MIN_SIZE = 33
 // Shapes follow the approved concept's critter(): shaded by gradients and soft shadows, never outlined.
 const HOOD = 'M100 34 C152 34 178 66 178 116 C178 164 150 188 100 188 C50 188 22 164 22 116 C22 66 48 34 100 34Z'
 
-/** The name used when the owner has not chosen another one. */
-export const DEFAULT_CHARACTER_NAME = '집순이'
+export { DEFAULT_CHARACTER_NAME }
 
 export function Character({ choice, state: stateProp = 'none', situation, size, decorative, wiggle = 0, name: displayName = DEFAULT_CHARACTER_NAME }: {
   choice: CharacterChoice

@@ -1,5 +1,5 @@
 import { createContext, useContext, useSyncExternalStore } from 'react'
-import { DEFAULT_CHARACTER, isCharacterChoice, type CharacterChoice } from './characterData'
+import { DEFAULT_CHARACTER, isCharacterChoice, normalizeCharacterName, type CharacterChoice } from './characterData'
 
 export const STORAGE_KEY = 'ziphap.character.v1'
 
@@ -35,7 +35,8 @@ function subscribe(listener: () => void) {
 }
 
 function setCharacter(next: CharacterChoice) {
-  current = { variant: next.variant, color: next.color, expr: next.expr }
+  current = { variant: next.variant, color: next.color, expr: next.expr,
+    ...(next.name !== undefined && normalizeCharacterName(next.name) === next.name ? { name: next.name } : {}) }
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(current))
   } catch { /* storage unavailable: keep the in-memory choice */ }

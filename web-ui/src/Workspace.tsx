@@ -11,7 +11,9 @@ import { situationForMood, useCharacterMood } from './character/useCharacterMood
 import type { Panel, Snapshot } from './bridge'
 import { runControls } from './composer'
 import { ComposerSheet } from './ComposerSheet'
-import { HeaderWorkLine } from './work/HeaderWorkLine'
+import { HeaderProgress, HeaderWorkLine, hasWork, workSummary } from './work/HeaderWorkLine'
+import { ListRow, Pill, Sheet } from './ui'
+import { characterName } from './character/characterData'
 import { StickerText, withoutEmoji } from './icons/Sticker'
 import { QuickJobs } from './QuickJobs'
 
@@ -23,24 +25,19 @@ const shortcuts: { panel: Panel; label: string; clay: ClayName }[] = [
   { panel: 'settings', label: '설정', clay: 'settings' },
 ]
 
-const mainDestinations: { panel: Panel; label: string; clay: ClayName }[] = [
-  { panel: 'chat', label: '기본 채팅', clay: 'chat' },
-  { panel: 'contacts', label: '연락처', clay: 'contacts' },
-  { panel: 'capabilities', label: '둘러보기', clay: 'explore' },
+/**
+ * Design 2.0 drawer (single conversation, plan section 1): search, 새 대화, recent conversations, then one group of
+ * destinations and the 나의 집순이 card at the bottom. The bottom tabs are gone; 연락처 moved under 앱과 서비스 연결 >
+ * 내 휴대폰, 이 대화 moved to each recent row's ⋯ and the character menu, 기본 채팅 to 새 대화 and the recent list.
+ */
+export const drawerDestinations: { panel: Panel; label: string; clay: ClayName }[] = [
+  { panel: 'capabilities', label: '할 수 있는 일', clay: 'sparkle' },
   { panel: 'history', label: '보관함', clay: 'archive' },
-  { panel: 'settings', label: '나의 집순이', clay: 'me' },
+  { panel: 'services', label: '앱과 서비스 연결', clay: 'connections' },
+  { panel: 'appSettings', label: '설정', clay: 'settings' },
 ]
 
-export function BottomNavigation({ enabled, onNavigate }: { enabled: boolean; onNavigate(panel: Panel): void }) {
-  return <nav className="bottom-nav" aria-label="빠른 이동">
-    {mainDestinations.filter(item => item.panel !== 'contacts').map(({ panel, label, clay }) =>
-      <button key={panel} type="button" disabled={!enabled} aria-current={panel === 'chat' ? 'page' : undefined}
-        onClick={() => onNavigate(panel)}><Clay name={clay} /><span>{label}</span></button>
-    )}
-  </nav>
-}
-
-export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpenOffice, onNavigate, onClose, onChooseJob, jobsDisabled, onManage }: {
+export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpenOffice, onNavigate, onClose, onChooseJob, jobsDisabled, onManage, onNewChat }: {
   snapshot: Snapshot | null
   enabled: boolean
   collaborationOpen: boolean
@@ -50,21 +47,24 @@ export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpen
   onClose?(): void
   onChooseJob?(text: string): void
   jobsDisabled?: boolean
-  onManage?(): void
+  /** Opens the conversation actions (rename, delete, export...) for the thread with this id. */
+  onManage?(id: string): void
+  onNewChat?(): void
 }) {
   const [character] = useCharacter()
   const staff = snapshot?.staffRooms
   const threads = staff ?? snapshot?.threads ?? []
   const single = snapshot?.singleConversation === true
+  // One conversation app: the recent list holds the open conversation only (no room switcher).
+  if (single) return <Drawer snapshot={snapshot} enabled={enabled} threads={(snapshot?.threads ?? []).filter(thread => thread.selected)} onSelect={onSelect} onNavigate={onNavigate}
+    onClose={onClose} onChooseJob={onChooseJob} jobsDisabled={jobsDisabled} onManage={onManage} onNewChat={onNewChat} />
   return (
     <div className="sidebar-content">
       <div className="sidebar-brand">
-        <span className="wordmark"><Character choice={character} size={32} decorative /> {single ? <span className="wordmark-display">집순이</span> : <>ZipHap<span className="wordmark-sub">.Agent</span></>}</span>
-        {single && <button type="button" className="icon-button sidebar-search" aria-label="대화 검색" disabled={!enabled}
-          onClick={() => onNavigate('historySearch')}><Icon name="search" /></button>}
+        <span className="wordmark"><Character choice={character} size={32} decorative /> ZipHap<span className="wordmark-sub">.Agent</span></span>
         {onClose && <button type="button" className="icon-button" aria-label="사이드바 닫기" onClick={onClose}><Icon name="close" /></button>}
       </div>
-      {!single && <><nav className="shared-rooms" aria-label="메인 채팅">
+      <nav className="shared-rooms" aria-label="메인 채팅">
         <button type="button" className="sidebar-row" disabled={!enabled}
           aria-current={snapshot?.officeSelected && !collaborationOpen ? 'page' : undefined} onClick={onOpenOffice}>
           <Clay name="contacts" /><span>사무실</span><Icon name="chevronRight" className="row-chevron" />
@@ -89,22 +89,72 @@ export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpen
           <Clay name="contacts" /><span>협력사 핫라인</span><Icon name="chevronRight" className="row-chevron" />
         </button>
       </nav>
-      </>}
-      <nav className={single ? "destination-nav" : "utility-nav"} aria-label="앱 메뉴">
-        {(single ? mainDestinations : shortcuts).map(({ panel, label, clay }) => (
-          <button key={panel} type="button" className="sidebar-row" disabled={!enabled}
-            aria-current={single && panel === 'chat' ? 'page' : undefined} onClick={() => onNavigate(panel)}>
+      <nav className="utility-nav" aria-label="앱 메뉴">
+        {shortcuts.map(({ panel, label, clay }) => (
+          <button key={panel} type="button" className="sidebar-row" disabled={!enabled} onClick={() => onNavigate(panel)}>
             <Clay name={clay} /><span>{label}</span><Icon name="chevronRight" className="row-chevron" />
           </button>
         ))}
-        {single && <button type="button" className="sidebar-row" disabled={!enabled} onClick={() => onNavigate('services')}>
-          <Icon name="group" /><span>앱과 서비스 연결</span><Icon name="chevronRight" className="row-chevron" />
-        </button>}
-        {single && onManage && <button type="button" className="sidebar-row" disabled={!enabled} onClick={onManage}>
-          <Icon name="chat" /><span>이 대화</span><Icon name="chevronRight" className="row-chevron" />
-        </button>}
       </nav>
-      {single && onChooseJob && <QuickJobs disabled={jobsDisabled === true} onChoose={onChooseJob} />}
+    </div>
+  )
+}
+
+function Drawer({ snapshot, enabled, threads, onSelect, onNavigate, onClose, onChooseJob, jobsDisabled, onManage, onNewChat }: {
+  snapshot: Snapshot | null
+  enabled: boolean
+  threads: Snapshot['threads']
+  onSelect(id: string): void
+  onNavigate(panel: Panel): void
+  onClose?(): void
+  onChooseJob?(text: string): void
+  jobsDisabled?: boolean
+  onManage?(id: string): void
+  onNewChat?(): void
+}) {
+  const [character] = useCharacter()
+  const name = characterName(character)
+  return (
+    <div className="sidebar-content drawer" data-testid="drawer">
+      <div className="drawer-top">
+        <button type="button" className="drawer-search" aria-label="대화 검색" disabled={!enabled}
+          onClick={() => onNavigate('historySearch')}><Icon name="search" /><span>대화 찾기</span></button>
+        {onClose && <button type="button" className="icon-button" aria-label="사이드바 닫기" onClick={onClose}><Icon name="close" /></button>}
+      </div>
+      <nav className="drawer-nav" aria-label="앱 메뉴">
+        <ul className="zu-group-rows drawer-rows">
+          <ListRow clay="newChat" title="새 대화" trailing="none" disabled={!enabled || !onNewChat} onClick={() => onNewChat?.()} />
+        </ul>
+        <section className="drawer-recent" aria-label="최근 대화">
+          <h2>최근</h2>
+          {threads.length > 0 ? <ul className="zu-group-rows drawer-rows">{threads.map(thread => {
+            const title = thread.title || '제목 없는 대화'
+            return <li key={thread.id} className="drawer-thread">
+              <button type="button" className="zu-row" aria-current={thread.selected ? 'page' : undefined} disabled={!enabled}
+                onClick={() => onSelect(thread.id)}>
+                <Clay name="conversation" />
+                <span className="zu-row-text"><span className="zu-row-title"><StickerText text={title} /></span></span>
+                {thread.working && <span className="room-working" role="status" aria-label="작업 중" title="작업 중" />}
+              </button>
+              {onManage && <button type="button" className="zu-iconbutton drawer-thread-more" aria-label={`${withoutEmoji(title)} 대화 메뉴`}
+                aria-haspopup="dialog" disabled={!enabled} onClick={() => onManage(thread.id)}><span><Icon name="more" /></span></button>}
+            </li>
+          })}</ul> : snapshot?.ready && <p className="no-threads">대화가 없습니다.</p>}
+        </section>
+        <ul className="zu-group-rows drawer-rows drawer-destinations">
+          {drawerDestinations.map(({ panel, label, clay }) =>
+            <ListRow key={panel} clay={clay} title={label} trailing="none" disabled={!enabled} onClick={() => onNavigate(panel)} />)}
+        </ul>
+      </nav>
+      {onChooseJob && <QuickJobs disabled={jobsDisabled === true} onChoose={onChooseJob} />}
+      <button type="button" className="drawer-me-card" data-testid="drawer-me-card" aria-label={`나의 ${name}`} disabled={!enabled}
+        onClick={() => onNavigate('settings')}>
+        <Character choice={character} size={CHARACTER_SIZE.drawerCard} decorative />
+        <span className="zu-row-text">
+          <span className="zu-row-title">{name}</span>
+          <span className="zu-row-secondary">모습 · 한 일 · 사용량</span>
+        </span>
+      </button>
     </div>
   )
 }
@@ -124,7 +174,7 @@ export function MobileSidebar({ open, onClose, children }: { open: boolean; onCl
   </dialog>
 }
 
-export function Header({ snapshot, enabled, onMenu, onManage, onRename, onOpenWork, onOpenTools, pickerOpen, onPickerOpen, onPickerClose, onCharacterPickerShown }: {
+export function Header({ snapshot, enabled, onMenu, onManage, onRename, onOpenWork, onOpenTools, onNewChat, onNavigate, pickerOpen, onPickerOpen, onPickerClose, onCharacterPickerShown }: {
   snapshot: Snapshot | null
   /** The one character picker is opened from the header, the empty chat, or 나의 집순이 (native flag). */
   pickerOpen: boolean
@@ -138,7 +188,11 @@ export function Header({ snapshot, enabled, onMenu, onManage, onRename, onOpenWo
   onRename(title: string): boolean
   onOpenWork(): void
   onOpenTools(): void
+  /** Character menu rows: 새 대화 and 나의 집순이. */
+  onNewChat?(): void
+  onNavigate?(panel: Panel): void
 }) {
+  const [menuOpen, setMenuOpen] = useState(false)
   const currentThread = snapshot?.threads.find(thread => thread.selected)
   const [titleDraft, setTitleDraft] = useState<string | null>(null)
   const [character, setCharacter] = useCharacter()
@@ -157,21 +211,37 @@ export function Header({ snapshot, enabled, onMenu, onManage, onRename, onOpenWo
   // The header face stays calm (S8, 2026-11-28): a paused or failed run shows its own face on its work card,
   // so the small 집순이 here never turns worried. Its motion (data-mood on the button) still follows the run.
   const headerSituation = situationForMood(mood) === 'blocked' ? 'idle' : situationForMood(mood)
+  const name = characterName(character)
+  const work = hasWork(snapshot)
+  // Each row closes the menu first, then runs the same handler the old header buttons used.
+  const fromMenu = (action: () => void) => () => { setMenuOpen(false); action() }
 
-  return (
+  return (<>
     <header className={single ? 'topbar topbar--center' : 'topbar'}>
       <div className="topbar-context">
         <button type="button" className="icon-button menu-button" aria-label="대화 및 앱 메뉴 열기" onClick={onMenu}><Icon name="menu" /></button>
         {single && <>
           <div className="topbar-who">
-            <button type="button" className="character-button" data-mood={mood} aria-label="집순이 모습 바꾸기" title="집순이 모습 바꾸기" onClick={onPickerOpen}>
+            <button type="button" className="character-button" data-mood={mood} aria-label={`${name} 메뉴 열기`} title={`${name} 메뉴`}
+              aria-haspopup="dialog" onClick={() => setMenuOpen(true)}>
               <Character choice={character} situation={headerSituation} size={CHARACTER_SIZE.header} decorative />
               {mood === 'thinking' && <span className="character-thinking" aria-hidden="true"><i /><i /><i /></span>}
               {mood === 'done' && <span className="character-burst" aria-hidden="true"><i /><i /><i /><i /><i /></span>}
-              <span className="character-edit-badge" aria-hidden="true"><Icon name="edit" /></span>
             </button>
-            <span className="topbar-title" title={currentThread?.title ? withoutEmoji(currentThread.title) : undefined}><StickerText text={currentThread?.title || '집순이'} /></span>
+            <span className="topbar-title" title={currentThread?.title ? withoutEmoji(currentThread.title) : undefined}><StickerText text={currentThread?.title || name} /></span>
           </div>
+          {/* Owner decision 2026-12-05: the character opens the header menu; the right-side buttons moved here. */}
+          <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} label={`${name} 메뉴`}
+            header={<div className="character-menu-head" data-testid="character-menu">
+              <Character choice={character} size={CHARACTER_SIZE.characterMenu} name={name} />
+              <span className="character-menu-name">{name}</span>
+              <Pill kind="secondary" size="small" onClick={fromMenu(onPickerOpen)}>모습·이름 바꾸기</Pill>
+            </div>}>
+            <ListRow clay="newChat" title="새 대화" disabled={!enabled || !onNewChat} onClick={fromMenu(() => onNewChat?.())} />
+            {work && <ListRow clay="running" title="진행 중인 작업" secondary={workSummary(snapshot)} onClick={fromMenu(onOpenWork)} />}
+            <ListRow clay="conversation" title="이 대화" secondary="이름 바꾸기, 지우기, 내보내기" disabled={!enabled} onClick={fromMenu(onManage)} />
+            <ListRow clay="me" title={`나의 ${name}`} disabled={!enabled || !onNavigate} onClick={fromMenu(() => onNavigate?.('settings'))} />
+          </Sheet>
           <CharacterPicker open={pickerOpen} value={character} onChange={setCharacter} onClose={onPickerClose} />
         </>}
         {!single && <div className="topbar-heading">
@@ -191,13 +261,12 @@ export function Header({ snapshot, enabled, onMenu, onManage, onRename, onOpenWo
           <button type="button" onClick={() => setTitleDraft(null)}>취소</button>
         </form>}
       </div>
-      <div className="topbar-actions">
-        {/* The work line becomes a round button beside the conversation button; its text stays for screen readers. */}
-        {single && <HeaderWorkLine snapshot={snapshot} onOpen={onOpenWork} round />}
+      {!single && <div className="topbar-actions">
         <button type="button" className="icon-button topbar-round" aria-label="이 대화" title="이 대화" disabled={!enabled} onClick={onManage}><Icon name="chat" /></button>
-      </div>
+      </div>}
     </header>
-  )
+    {single && <HeaderProgress snapshot={snapshot} onOpen={onOpenWork} />}
+  </>)
 }
 
 const STATUS_VISIBLE_MS = 6_000
