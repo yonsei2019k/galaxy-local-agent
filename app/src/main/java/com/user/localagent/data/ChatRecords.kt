@@ -13,6 +13,7 @@ import com.user.localagent.core.ConversationPrivacy
 import com.user.localagent.core.ScheduledReadAdmission
 import com.user.localagent.core.ScheduledReadCancellation
 import com.user.localagent.core.ScheduledReadPolicy
+import com.user.localagent.core.DailyReadSchedule
 import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadScope
 import com.user.localagent.inference.GenerationStopReason
@@ -78,7 +79,8 @@ data class ChunkAppendResult(val inserted:Boolean,val sequence:Int,val chars:Int
 data class ThreadDeleteResult(val messagesDeleted:Int,val derivedClaimsDeleted:Int,val runsCancelled:Int)
 data class ProjectDeleteResult(val threadsDeleted:Int,val messagesDeleted:Int,val derivedClaimsDeleted:Int,val runsCancelled:Int)
 data class ChatMessagePage(val messages:List<MessageRecord>,val nextPosition:Long?)
-internal data class ScheduledReadRegistration(val id: String, val title: String, val dueAt: Long)
+internal data class ScheduledReadRegistration(val id: String, val title: String, val dueAt: Long, val daily: DailyReadSchedule?)
+internal data class DailyReadDispatch(val occurrenceId: String? = null, val nextDueAt: Long? = null, val early: Boolean = false)
 
 class ChatConverters {
     @TypeConverter fun settings(value:ProjectSettings):String=Json.encodeToString(value)
@@ -641,12 +643,12 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         }
 
     internal suspend fun scheduleRead(registrationRunId: String, title: String, prompt: String, at: Long, tool: String,
-        clockReceiptOnly: Boolean = false): ChatRunRecord =
+        clockReceiptOnly: Boolean = false, daily: DailyReadSchedule? = null): ChatRunRecord =
         database.withTransaction {
             val source = validRun(registrationRunId)
             check(source.status == "running" && !ScheduledReadPolicy.isId(source.id))
             val (scope, disabled) = scheduledScope(source) ?: error("예약할 원래 대화가 변경되었습니다.")
-            val plan = ScheduledReadRequest(title, prompt, at, tool, scope, clockReceiptOnly)
+            val plan = ScheduledReadRequest(title, prompt, at, tool, scope, clockReceiptOnly, daily)
             check(plan.allows(scope, tool, disabled)){"현재 대화에서 허용한 기기 내 조회만 예약할 수 있습니다."}
             val id = plan.idFor(registrationRunId)
             dao.run(id)?.let { return@withTransaction it }
@@ -668,7 +670,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         val entries = rows.take(limit).mapNotNull { row ->
             check(ScheduledReadPolicy.isId(row.id))
             val plan = Json.decodeFromString<ScheduledReadRequest>(row.contextJson)
-            if (plan.allows(scope, plan.tool, disabled)) ScheduledReadRegistration(row.id, plan.title, plan.atEpochMillis)
+            if (plan.allows(scope, plan.tool, disabled)) ScheduledReadRegistration(row.id, plan.title, plan.atEpochMillis, plan.daily)
             else null
         }
         entries to (offset + limit).takeIf { rows.size > limit }
@@ -691,22 +693,53 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         val record = dao.run(id) ?: return@withTransaction null
         if (record.status != ScheduledReadPolicy.SCHEDULED) return@withTransaction record
         val plan = Json.decodeFromString<ScheduledReadRequest>(record.contextJson)
+        if (plan.daily != null) return@withTransaction record
         val current = scheduledScope(record)
         when (plan.admission(record.status, at, current?.first, current?.second.orEmpty())) {
             ScheduledReadAdmission.WAIT, ScheduledReadAdmission.CLOSED -> record
             ScheduledReadAdmission.REVOKED -> record.copy(status="paused", errorCode="scheduled_scope_changed", updatedAt=now())
                 .also { dao.run(it) }
-            ScheduledReadAdmission.READY -> {
-                val user = addMessage(record.threadId, record.branchId, "user", plan.prompt)
-                val payload = QueuedChatRequest(record.id, record.threadId, record.branchId, record.projectId,
-                    plan.prompt, record.modelId, false, emptyList(), user.id,
-                    scheduledReadTool = plan.tool, scheduledClockReceiptOnly = plan.clockReceiptOnly)
-                val queued = record.copy(status="queued", userMessageId=user.id, contextJson=payload.toJson(), updatedAt=now())
-                dao.run(queued)
-                beginAssistant(queued.id)
-                queued
-            }
+            ScheduledReadAdmission.READY -> enqueueScheduledOccurrence(record, plan)
         }
+    }
+
+    /** The same transaction advances the series and creates at most one run for the due occurrence. */
+    internal suspend fun promoteDailyScheduledRead(seriesId: String, expectedDueAt: Long, at: Long = now()): DailyReadDispatch =
+        database.withTransaction {
+            require(ScheduledReadPolicy.isId(seriesId))
+            val series = dao.run(seriesId)?.takeIf { it.status == ScheduledReadPolicy.SCHEDULED }
+                ?: return@withTransaction DailyReadDispatch()
+            val plan = Json.decodeFromString<ScheduledReadRequest>(series.contextJson)
+            val daily = plan.daily ?: return@withTransaction DailyReadDispatch()
+            val current = scheduledScope(series)
+            if (!plan.allows(current?.first, plan.tool, current?.second.orEmpty())) {
+                dao.run(series.copy(status="paused", errorCode="scheduled_scope_changed", updatedAt=now()))
+                return@withTransaction DailyReadDispatch()
+            }
+            val occurrenceId = ScheduledReadPolicy.occurrenceId(seriesId, expectedDueAt)
+            if (plan.atEpochMillis != expectedDueAt) {
+                val existing = dao.run(occurrenceId)
+                return@withTransaction DailyReadDispatch(existing?.id, plan.atEpochMillis)
+            }
+            if (at < expectedDueAt) return@withTransaction DailyReadDispatch(early=true)
+            val nextDueAt = daily.nextAfter(at)
+            val child = series.copy(id=occurrenceId, createdAt=at, updatedAt=at)
+            enqueueScheduledOccurrence(child, plan, seriesId)
+            dao.run(series.copy(contextJson=Json.encodeToString(plan.copy(atEpochMillis=nextDueAt)), updatedAt=now()))
+            DailyReadDispatch(occurrenceId, nextDueAt)
+        }
+
+    private suspend fun enqueueScheduledOccurrence(row: ChatRunRecord, plan: ScheduledReadRequest,
+        seriesId: String? = null): ChatRunRecord {
+        val user = addMessage(row.threadId, row.branchId, "user", plan.prompt)
+        val payload = QueuedChatRequest(row.id, row.threadId, row.branchId, row.projectId, plan.prompt,
+            row.modelId, false, emptyList(), user.id, scheduledReadTool=plan.tool,
+            scheduledClockReceiptOnly=plan.clockReceiptOnly, scheduledReadSeriesId=seriesId,
+            scheduledReadOccurrenceAt=plan.atEpochMillis.takeIf { seriesId != null })
+        val queued = row.copy(status="queued", userMessageId=user.id, contextJson=payload.toJson(), updatedAt=now())
+        dao.run(queued)
+        beginAssistant(queued.id)
+        return queued
     }
 
     internal suspend fun pauseRejectedScheduledRead(id: String) = database.withTransaction {
@@ -762,14 +795,25 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             tool !in ScheduledReadPolicy.localReads || tool in disabled || request.previousSteps.any {it.tool!=tool} ||
             request.runId!=row.id || request.threadId!=row.threadId || request.branchId!=row.branchId ||
             request.projectId!=row.projectId || request.modelId!=row.modelId || request.userMessageId!=row.userMessageId)return null
+        if (!dailySeriesActive(row)) return null
         val source=local.messageById(request.userMessageId) ?: return null
         return request.takeIf {source.role=="user" && source.threadId==row.threadId && source.text==it.text &&
             dao.position(row.branchId,source.id)!=null}
     }
 
-    private fun requireScheduledOutputActive(run: ChatRunRecord) {
+    private suspend fun dailySeriesActive(run: ChatRunRecord): Boolean {
+        val payload = Json.parseToJsonElement(run.contextJson).jsonObject
+        val seriesId = payload["scheduledReadSeriesId"]?.jsonPrimitive?.contentOrNull ?: return true
+        val series = dao.run(seriesId) ?: return false
+        return series.status == ScheduledReadPolicy.SCHEDULED && series.threadId == run.threadId &&
+            series.branchId == run.branchId && series.projectId == run.projectId &&
+            series.threadRevision == run.threadRevision && series.projectRevision == run.projectRevision
+    }
+
+    private suspend fun requireScheduledOutputActive(run: ChatRunRecord) {
         if (ScheduledReadPolicy.isId(run.id) &&
-            (run.errorCode == ScheduledReadPolicy.STOP_REQUESTED || run.errorCode == ScheduledReadPolicy.WORKER_STOPPED)
+            (run.errorCode == ScheduledReadPolicy.STOP_REQUESTED || run.errorCode == ScheduledReadPolicy.WORKER_STOPPED ||
+                !dailySeriesActive(run))
         ) throw kotlinx.coroutines.CancellationException("예약 실행이 중단되었습니다.")
     }
 
@@ -878,7 +922,8 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         val r=dao.run(runId)?:error("작업을 찾을 수 없습니다.")
         val scheduledStop=r.errorCode.takeIf {
             ScheduledReadPolicy.isId(runId)&&it in setOf(ScheduledReadPolicy.STOP_REQUESTED,ScheduledReadPolicy.WORKER_STOPPED)
-        }
+        } ?: if (ScheduledReadPolicy.isId(runId) && r.status !in TERMINAL && !dailySeriesActive(r))
+            ScheduledReadPolicy.STOP_REQUESTED else null
         val goalStop=r.errorCode==com.user.localagent.GOAL_STOP_REQUESTED
         val finalStatus=when(scheduledStop){
             ScheduledReadPolicy.STOP_REQUESTED->"cancelled"

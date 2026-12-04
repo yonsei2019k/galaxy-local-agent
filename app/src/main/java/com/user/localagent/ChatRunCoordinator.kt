@@ -4307,11 +4307,16 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         updateDraft(draft.value,expectedThreadId)
     }
     fun actionSummary(call:ToolCall):String {
-        if (call.name == com.user.localagent.core.ScheduledReadToolCatalog.CREATE &&
-            com.user.localagent.core.ScheduledReadToolCatalog.clockReceiptOnly(call)) {
+        if (call.name == com.user.localagent.core.ScheduledReadToolCatalog.CREATE) {
             val datetime = call.arguments["datetime"]?.jsonPrimitive?.content.orEmpty()
             val request = call.arguments["prompt"]?.jsonPrimitive?.content.orEmpty()
-            return "예약 시각: $datetime\n원래 요청: $request\n예약 시각에 기기의 날짜·시각을 한 번 조회해 그대로 알려드립니다."
+            val daily = com.user.localagent.core.ScheduledReadToolCatalog.dailySchedule(call)
+            val clockOnly = com.user.localagent.core.ScheduledReadToolCatalog.clockReceiptOnly(call)
+            if (daily != null) {
+                return "첫 실행 $datetime\n이후 매일 ${daily.time} (${daily.zoneId})\n원래 요청: $request\n" +
+                    "허용한 기기 내 조회만 반복하고, 결과는 이 대화에 남겨요."
+            }
+            if (clockOnly) return "예약 시각: $datetime\n원래 요청: $request\n예약 시각에 기기의 날짜·시각을 한 번 조회해 그대로 알려드립니다."
         }
         if(call.name!="reply_messenger_notification")return call.arguments.toString()
         val target=com.user.localagent.integrations.MessengerInbox.messages.value.firstOrNull {it.id==call.arguments["id"]?.jsonPrimitive?.content}

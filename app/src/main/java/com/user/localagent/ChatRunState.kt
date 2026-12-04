@@ -38,6 +38,8 @@ data class QueuedChatRequest(
     val goalWorkObservations:JsonArray=JsonArray(emptyList()),
     val formReplyWorkRoot:String?=null,
     val formReplyId:String?=null,
+    val scheduledReadSeriesId: String? = null,
+    val scheduledReadOccurrenceAt: Long? = null,
 ) {
     init {
         AgentWorkMode.parse(mode)
@@ -80,6 +82,10 @@ data class QueuedChatRequest(
             }
         } else require(officeParentId == null)
         require(!scheduledClockReceiptOnly || scheduledReadTool == ScheduledReadPolicy.CLOCK_TOOL)
+        require((scheduledReadSeriesId == null) == (scheduledReadOccurrenceAt == null))
+        scheduledReadSeriesId?.let { seriesId ->
+            require(scheduledReadTool != null && runId == ScheduledReadPolicy.occurrenceId(seriesId, checkNotNull(scheduledReadOccurrenceAt)))
+        }
         require(goalLedger.size<=GoalSegmentBinding.MAX_LEDGER_ENTRIES)
         require(goalLedger.map {it.sourceRunId to it.stepIndex}.distinct().size==goalLedger.size)
         goalSegment?.let { segment->
@@ -122,6 +128,7 @@ data class QueuedChatRequest(
         put("capturedPcRevision",capturedPcRevision);put("allowCloudText",allowCloudText)
         capturedPcTextDefault?.let {put("capturedPcTextDefault",it)}
         scheduledReadTool?.let {put("scheduledReadTool",it)}
+        scheduledReadSeriesId?.let { put("scheduledReadSeriesId", it); put("scheduledReadOccurrenceAt", scheduledReadOccurrenceAt) }
         officeStage?.let { put("officeStage", it.name) }
         officeParentId?.let { put("officeParentId", it) }
         if (scheduledClockReceiptOnly) put("scheduledClockReceiptOnly", true)
@@ -179,7 +186,9 @@ data class QueuedChatRequest(
                 o["goalOwnerReplyParentDigest"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
                 o["goalWorkObservations"]?.let(GoalWorkContext::parse)?:JsonArray(emptyList()),
                 o["formReplyWorkRoot"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
-                o["formReplyId"]?.let {require(it is JsonPrimitive&&it.isString);it.content})
+                o["formReplyId"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
+                o["scheduledReadSeriesId"]?.let {require(it is JsonPrimitive && it.isString);it.content},
+                o["scheduledReadOccurrenceAt"]?.let {require(it is JsonPrimitive && !it.isString);it.long})
         }
     }
 }

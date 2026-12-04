@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
 import androidx.work.await
+import com.user.localagent.core.DailyReadSchedule
 import com.user.localagent.core.ScheduledReadPolicy
 import com.user.localagent.core.HarnessStep
 import com.user.localagent.core.ObservedToolOutcome
@@ -21,6 +22,7 @@ import com.user.localagent.data.LocalDatabase
 import com.user.localagent.data.LocalRepository
 import com.user.localagent.data.ProjectSettings
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -443,6 +445,35 @@ class ScheduledReadStoreValidation {
             assertEquals(listOf(second.id), chat.listScheduledReads(caller.id, 10, 0).first.map { it.id })
             chat.promoteScheduledRead(second.id, due + 1)
             assertTrue(chat.listScheduledReads(caller.id, 10, 0).first.isEmpty())
+        }
+    }
+
+    @Test fun aDailyReadCreatesOneOccurrenceAcrossRepeatedDeliveryAndStopsAfterCancellation() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val room = chat.createThread(null, "QA daily schedule")
+            val owner = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+            val first = Instant.parse("2035-07-18T22:40:00Z").toEpochMilli()
+            val later = Instant.parse("2035-07-21T04:40:00Z").toEpochMilli()
+            val next = Instant.parse("2035-07-21T22:40:00Z").toEpochMilli()
+            val series = chat.scheduleRead(owner.id, "Daily clock", "Read the device time",
+                first, ScheduledReadPolicy.CLOCK_TOOL, true, DailyReadSchedule("07:40", "Asia/Seoul"))
+
+            assertTrue(chat.promoteDailyScheduledRead(series.id, first, first - 1).early)
+            val one = chat.promoteDailyScheduledRead(series.id, first, later)
+            val two = chat.promoteDailyScheduledRead(series.id, first, later + 1)
+            assertEquals(one, two)
+            assertEquals(next, one.nextDueAt)
+            val occurrence = checkNotNull(one.occurrenceId)
+            assertEquals(occurrence, ScheduledReadPolicy.occurrenceId(series.id, first))
+            assertEquals(listOf(occurrence), chat.queuedRuns().map { it.id })
+            assertEquals(listOf(series.id), chat.listScheduledReads(owner.id, 10, 0).first.map { it.id })
+            chat.startRun(occurrence)
+            chat.verifyScheduledRead(occurrence, room.id)
+
+            chat.cancelScheduledRead(owner.id, series.id)
+            assertNull(chat.promoteDailyScheduledRead(series.id, next, next).occurrenceId)
+            assertTrue(runCatching { chat.verifyScheduledRead(occurrence, room.id) }.exceptionOrNull() is CancellationException)
+            assertTrue(runCatching { chat.writeRunAnswer(occurrence, "late answer") }.exceptionOrNull() is CancellationException)
         }
     }
 

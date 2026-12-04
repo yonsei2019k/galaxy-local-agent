@@ -1,5 +1,6 @@
 package com.user.localagent.core
 
+import java.time.Instant
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -70,6 +71,38 @@ class ScheduledReadPolicyTest {
         assertThrows(IllegalArgumentException::class.java) {
             ToolRegistry.validate(schedule(ScheduledReadPolicy.CLOCK_TOOL, JsonPrimitive("true")))
         }
+    }
+
+    @Test fun dailyClockSurvivesDelayAndTheFallClockOverlap() {
+        val daily = DailyReadSchedule("01:30", "America/New_York")
+        val firstOccurrence = Instant.parse("2026-11-01T05:30:00Z")
+        val sameWallTimeAgain = Instant.parse("2026-11-01T06:30:00Z")
+        val nextDay = Instant.parse("2026-11-02T06:30:00Z")
+        assertEquals(firstOccurrence.toEpochMilli(), daily.nextAfter(firstOccurrence.minusSeconds(1).toEpochMilli()))
+        assertEquals(nextDay.toEpochMilli(), daily.nextAfter(firstOccurrence.toEpochMilli()))
+        assertEquals(nextDay.toEpochMilli(), daily.nextAfter(sameWallTimeAgain.toEpochMilli()))
+        assertEquals(Instant.parse("2026-11-05T06:30:00Z").toEpochMilli(),
+            daily.nextAfter(Instant.parse("2026-11-04T23:20:00Z").toEpochMilli()))
+    }
+
+    @Test fun dailyReadKeepsLegacyIdentityAndRejectsMismatchedFirstOffset() {
+        fun call(first: String, zone: String) = ToolCall("daily", ScheduledReadToolCatalog.CREATE, buildJsonObject {
+            put("title", "Clock")
+            put("prompt", "Read the device clock each day")
+            put("datetime", first)
+            put("readTool", ScheduledReadPolicy.CLOCK_TOOL)
+            put(ScheduledReadToolCatalog.DAILY_ZONE, zone)
+        })
+        val approved = ToolRegistry.validate(call("2026-12-05T07:40:00+09:00", "Asia/Seoul"))
+        val daily = checkNotNull(ScheduledReadToolCatalog.dailySchedule(approved))
+        assertEquals("07:40", daily.time)
+        assertNotEquals(plan.idFor("owner"), plan.copy(daily = daily).idFor("owner"))
+        assertThrows(IllegalArgumentException::class.java) {
+            ToolRegistry.validate(call("2026-12-05T07:40:00+08:00", "Asia/Seoul"))
+        }
+        val series = plan.copy(daily = daily).idFor("owner")
+        assertEquals(ScheduledReadPolicy.occurrenceId(series, 100), ScheduledReadPolicy.occurrenceId(series, 100))
+        assertNotEquals(ScheduledReadPolicy.occurrenceId(series, 100), ScheduledReadPolicy.occurrenceId(series, 101))
     }
 
     @Test fun pendingReservationsArePrivateAndOnlyUseBoundedPagination() {

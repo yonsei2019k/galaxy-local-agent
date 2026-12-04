@@ -13,6 +13,7 @@ import com.user.localagent.AppContainer
 import com.user.localagent.FailureLog
 import com.user.localagent.LocalAgentApplication
 import com.user.localagent.core.ScheduledReadPolicy
+import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadToolCatalog
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ToolResult
@@ -27,6 +28,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -45,9 +47,9 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
         when (call.name) {
             ScheduledReadToolCatalog.CREATE -> {
                 val due = OffsetDateTime.parse(text("datetime")).toInstant().toEpochMilli()
+                val daily = ScheduledReadToolCatalog.dailySchedule(call)
                 val record = app.repository.chat.scheduleRead(registrationRunId, text("title").trim(), text("prompt"),
-                    due, text("readTool"),
-                    ScheduledReadToolCatalog.clockReceiptOnly(call))
+                    due, text("readTool"), ScheduledReadToolCatalog.clockReceiptOnly(call), daily)
                 if (record.status == ScheduledReadPolicy.SCHEDULED) {
                     try {
                         recovery.rearm(record.id, due)
@@ -77,6 +79,7 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
                                 put("scheduleId", entry.id)
                                 put("title", entry.title)
                                 put("scheduledAt", Instant.ofEpochMilli(entry.dueAt).atZone(zone).toOffsetDateTime().toString())
+                                entry.daily?.let { put("dailyTime", it.time); put("dailyZone", it.zoneId) }
                             })
                         }
                     })
@@ -90,7 +93,11 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
                 val record = recovery.cancel { app.scopedRuns.cancelScheduledRead(registrationRunId, id) }
                 scheduledReadCancellationReceipt(
                     call, id, record.status, record.errorCode == ScheduledReadPolicy.STOP_REQUESTED,
-                    cancelSystemWork = { WorkManager.getInstance(context).cancelUniqueWork(id).await() },
+                    cancelSystemWork = {
+                        val manager = WorkManager.getInstance(context)
+                        manager.cancelUniqueWork(id).await()
+                        manager.cancelAllWorkByTag(dailyTag(id)).await()
+                    },
                     onUnconfirmed = { error ->
                         FailureLog.record(context, "scheduled_read_cancel", error, "system_cleanup_unconfirmed")
                     },
@@ -107,15 +114,29 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
             FailureLog.record(context, "scheduled_read_restore", error, "schedule_rearm_failed")
         }
 
+    internal suspend fun deliverDaily(id: String, dueAt: Long): Boolean {
+        val dispatch = app.repository.chat.promoteDailyScheduledRead(id, dueAt)
+        if (dispatch.early) return true
+        dispatch.occurrenceId?.let { app.scopedRuns.deliverScheduledRead(it) }
+        dispatch.nextDueAt?.let { recovery.rearm(id, it) }
+        return false
+    }
+
     private suspend fun arm(id: String, time: Long, refreshDelay: Boolean) = withContext(Dispatchers.IO) {
-        val request = OneTimeWorkRequestBuilder<ScheduledReadWorker>()
-            .setInputData(workDataOf(INPUT_ID to id))
-            .setInitialDelay((time - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
+        val record = app.repository.chat.run(id)
+        val dailyDue = record?.takeIf { it.status == ScheduledReadPolicy.SCHEDULED }?.let {
+            Json.decodeFromString<ScheduledReadRequest>(it.contextJson).takeIf { plan -> plan.daily != null }?.atEpochMillis
+        }
+        val key = if (dailyDue == null) id else "$id-at-$dailyDue"
+        val input = if (dailyDue == null) workDataOf(INPUT_ID to id) else workDataOf(INPUT_ID to id, INPUT_DUE to dailyDue)
+        val builder = OneTimeWorkRequestBuilder<ScheduledReadWorker>()
+            .setInputData(input)
+            .setInitialDelay(((dailyDue ?: time) - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
-            .build()
+        if (dailyDue != null) builder.addTag(dailyTag(id))
         check(withTimeoutOrNull(5_000) {
             val policy = if (refreshDelay) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
-            WorkManager.getInstance(context).enqueueUniqueWork(id, policy, request).await()
+            WorkManager.getInstance(context).enqueueUniqueWork(key, policy, builder.build()).await()
             true
         } == true) { "scheduled_read_arm_timeout" }
     }
@@ -127,7 +148,11 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
         }.toString(), verification, summary,
     )
 
-    companion object { const val INPUT_ID = "scheduledReadId" }
+    companion object {
+        const val INPUT_ID = "scheduledReadId"
+        const val INPUT_DUE = "scheduledReadDueAt"
+        private fun dailyTag(id: String) = "daily-reads-$id"
+    }
 }
 
 class ScheduledReadWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
@@ -135,7 +160,10 @@ class ScheduledReadWorker(context: Context, parameters: WorkerParameters) : Coro
         val id = inputData.getString(ScheduledReadWork.INPUT_ID)?.takeIf(ScheduledReadPolicy::isId) ?: return Result.failure()
         val app = (applicationContext as? LocalAgentApplication)?.container ?: return Result.failure()
         return try {
-            if (app.scopedRuns.deliverScheduledRead(id)) Result.retry() else {
+            val dueAt = inputData.getLong(ScheduledReadWork.INPUT_DUE, 0L)
+            if (dueAt > 0) {
+                if (app.scheduledReads.deliverDaily(id, dueAt)) Result.retry() else Result.success()
+            } else if (app.scopedRuns.deliverScheduledRead(id)) Result.retry() else {
                 app.repository.chat.awaitScheduledRead(id)
                 Result.success()
             }
