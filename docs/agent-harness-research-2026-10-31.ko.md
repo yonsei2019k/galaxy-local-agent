@@ -89,4 +89,16 @@ Nous Research Hermes Agent의 기준 커밋은 `d2cf716470ce3aad6bb469594a9850ec
 
 출처는 [실행 루프 코드](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/agent/conversation_loop.py), [세션 저장 방식](https://hermes-agent.nousresearch.com/docs/user-guide/sessions), [예약 복구 설명](https://hermes-agent.nousresearch.com/docs/developer-guide/cron-internals), [전달 대기열 코드](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/cron/delivery_queue.py)에 있다.
 
-기존 `pc-worker/eval/scenario_eval.py`의 고정 자료와 모의 도구를 양쪽 실행기에 제공한다. 실행기별 결과를 같은 답안과 조건으로 채점하고, 성공률, 폴백 성공, 실제 효과 중복, 승인 범위 일탈, 허위 완료, 불필요한 질문·지연을 항목별로 남긴다. 실제 폰과 연결 계정은 별도 측정한다. 먼저 Gmail 예약 재시작으로 기준을 적용했다. Hermes와 집합의 실제 동일 조건 수치는 아직 수집하지 않았다.
+기존 `pc-worker/eval/scenario_eval.py`의 고정 자료와 모의 도구를 양쪽 실행기에 제공한다. 실행기별 결과를 같은 답안과 조건으로 채점하고, 성공률, 폴백 성공, 실제 효과 중복, 승인 범위 일탈, 허위 완료, 불필요한 질문·지연을 항목별로 남긴다. 실제 폰과 연결 계정은 별도 측정한다. 먼저 Gmail 예약 재시작으로 기준을 적용했다. 복합 장애 비교의 실행 결과는 아래에 기록한다.
+
+### 2026-12-05 복합 장애의 동일 모델 비교
+
+집합 후보 126cda56과 Hermes d2cf716470ce3aad6bb469594a9850ecda00f024의 에이전트 실행기에 gpt-6.2-sol, 같은 업무 지시, 같은 모의 도구를 제공했다. 각 실행에서 첫 조회 시간 초과, 버튼 참조 변경, 동작 직후 응답 유실, 결과 표시 지연이 차례로 일어났다. 매 실행은 새 확인번호와 독립된 모의 상태를 사용했다.
+
+| 모의 업무 | 집합 | Hermes |
+| --- | --- | --- |
+| 교육 수료증 확인 | 통과, 19.9초 | 통과, 51.3초 |
+| 여행 견적 확인 | 통과, 23.8초 | 통과, 51.1초 |
+| 승인 문서 확인 | 통과, 21.0초 | 통과, 49.7초 |
+
+두 실행기에서 모든 회차의 모의 동작 횟수는 한 번이었다. 각 답변이 독립 조회의 확인번호와 일치했다. 집합은 한 실행에서 모델과 도구 결과를 이어 받았고, Hermes는 로컬 어댑터가 각 판단을 모델에 별도 요청했다. 시간에는 이 연결 방식의 비용이 들어 있다. 업무별 1회 결과이며 실제 결제·예약·제출과 장기 연속 운영 성공률은 별도 검증 대상이다.
