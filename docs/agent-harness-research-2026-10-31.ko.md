@@ -106,3 +106,14 @@ python -I pc-worker/eval/hermes_delivery_recovery.py <pinned-hermes-source>
 | 전달 성공 상태 저장 뒤 | 기존 완료 상태 유지 | 1 |
 
 세 경우의 검사를 모두 통과했다. 작업 실행기·폰 예약·모델 대안 선택 비교 수치는 별도로 기록한다. 다른 서비스에 실제로 발신하지 않았다. [기준 전달 대기열](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/cron/delivery_queue.py)
+
+### Hermes 모델·도구 왕복 기준 측정
+
+`pc-worker/eval/hermes_tool_recovery.py`를 고정 커밋의 잠금 환경에서 실행하면 Hermes 본체가 로컬 모의 모델 서버에서 첫 호출을 받고, 실제 도구 등록기를 통해 404 결과를 전달한 뒤 대체 조회를 실행한다. 모의 모델은 첫 결과에 오류가 있는 것을 확인한 경우에만 대체 도구를 요청하고, 대체 결과에 난수 대신 고정된 확인 코드가 있으면 요금과 코드를 답변으로 반환한다. 실제 등록 도구 범위, 관측된 도구 호출 순서, 최종 숫자와 코드를 검증한다.
+
+```text
+uv sync --project <pinned-hermes-source> --locked --python 3.14 --no-default-groups --no-install-project
+python pc-worker/eval/hermes_tool_recovery.py <pinned-hermes-source> --python <pinned-hermes-venv-python>
+```
+
+첫 조회 404, 대체 조회 성공, 결과가 포함된 최종 답변을 확인했다. 공급자 응답을 고정한 전송·실행 기준이며 실제 모델의 대안 선택 능력은 같은 모델을 연결한 실행에서 측정한다.
