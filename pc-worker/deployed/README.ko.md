@@ -6,6 +6,23 @@
 
 초기 페어링에는 OpenSSL이 필요하다. 설치 폴더의 `bin/openssl.exe`, 기존 Git의 OpenSSL, 시스템 경로 순서로 찾는다. 별도로 준비한 실행 파일을 쓰려면 `ZIPHAP_OPENSSL`에 절대 경로를 지정한다. 초기 구성이 중단되면 다시 실행할 수 있다. 이미 페어링된 인증서 또는 키가 빠졌다면 기존 연결 자료를 덮어쓰지 않고 오류를 표시한다.
 
+### 새 Windows 작업기 설치
+
+신뢰할 수 있는 Windows Python 런타임을 준비한다. 런타임 폴더에는 `python.exe`, `pythonw.exe`와 대응하는 표준 라이브러리가 있어야 한다. 저장소 루트에서 다음을 실행한다. OpenSSL은 시작 전에 Git for Windows, 시스템 경로 또는 `ZIPHAP_OPENSSL`로 제공한다.
+
+```powershell
+py -3 pc-worker/install-worker.py --runtime 'C:\경로\Python'
+```
+
+기본 설치 위치는 `%LOCALAPPDATA%\ZipHap\Compute`다. 다른 빈 경로는 `--target`으로 지정한다. Tailscale로 처음 연결할 때는 `--overlay`를 추가한다. 설치기는 현재 Windows 사용자와 SYSTEM만 접근할 수 있는 폴더에서 설정을 준비한 뒤 설치 위치로 옮긴다. 기존 폴더가 있으면 내용을 유지하고 종료한다. 설치에 실패하면 원인을 해결한 뒤 같은 설치 명령을 다시 실행한다.
+
+```powershell
+$compute = "$env:LOCALAPPDATA\ZipHap\Compute"
+& "$compute\python\pythonw.exe" -E -s "$compute\supervisor.py"
+```
+
+설치가 완료되면 위 명령으로 감독기를 시작하고 휴대폰 앱에서 새 PC를 연결한다. 브라우저 작업에는 Chrome 또는 Edge가 필요하다. 모델 파일, 클라우드 실행 공급자 계정과 로그인 자동 시작은 PC에서 별도로 설정한다. `pairing.json`에는 연결 자료가 있으므로 외부에 공유하지 않는다.
+
 Tailscale의 브로드캐스트 검색이 닿지 않으면 집순이에서 PC의 Tailscale IPv4 주소로 찾을 수 있다. 이 주소로 검색 응답도 오지 않으면 PC에서 `worker/security.py --overlay`를 실행해 연결 파일에 Tailscale 주소를 넣는다. 기존 인증서와 연결 토큰은 유지되며, 연결 파일은 예전 앱의 가져오기 기능도 읽을 수 있다.
 
 - 제외: 모델·런타임(`runtime*`, `llama-runtime`, `models`), 설정·토큰(`config.json`, `pairing.json`), 인증서·키, 기록 파일, `*.before-*` 백업.
