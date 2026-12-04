@@ -367,6 +367,58 @@ class ConnectionContractsTest {
         h.responses.add(ApiResponse(200,"{\"id\":\"m1\",\"payload\":{\"mimeType\":\"text/plain\",\"body\":{\"data\":\"$encoded\"}}}"))
         val result=ConnectionRuntime(h).execute(call("read_gmail_message","id" to "m1"));assertTrue(result.data.contains("본문"));assertTrue(result.data.contains("\"htmlExecuted\":false"))
     }
+
+    @Test fun gmailHeadlinesReadOnlyMatchedHeadersAndKeepPartialEvidence() = runBlocking {
+        val query = call(GmailHeadlineRead.NAME, "query" to "subject:market & after:2026/12/03")
+        val host = Host().apply {
+            responses += ApiResponse(200, """{"messages":[{"id":"mail1"},{"id":"mail2"},{"id":"mail3"}],"nextPageToken":"more"}""")
+            responses += ApiResponse(200, """{"id":"mail1","payload":{"headers":[{"name":"Subject","value":"Market brief"},{"name":"From","value":"news@example.test"},{"name":"To","value":"hidden@example.test"}],"body":{"data":"private-body"}}}""")
+            responses += ApiResponse(404, "{}")
+            responses += ApiResponse(200, """{"id":"different","payload":{"headers":[]}}""")
+        }
+        val outcome = ConnectionRuntime(host).execute(query)
+        assertTrue(outcome.success)
+        assertEquals("gmail_headlines_partial", outcome.code)
+        val result = Json.parseToJsonElement(outcome.data).jsonObject
+        assertEquals(2, result.getValue("notRetrieved").jsonPrimitive.int)
+        assertTrue(result.getValue("hasMore").jsonPrimitive.boolean)
+        assertFalse(result.getValue("completeDataset").jsonPrimitive.boolean)
+        assertEquals("Market brief", result.getValue("data").jsonArray.single().jsonObject.getValue("subject").jsonPrimitive.content)
+        assertFalse(outcome.data.contains("private-body"))
+        assertFalse(outcome.data.contains("hidden@example.test"))
+        assertTrue(GmailHeadlineRead.NAME in ConnectionCatalog.privateReadNames)
+        assertTrue(host.sent.all { it.method == "GET" && it.body == null })
+        assertEquals("maxResults=5&q=subject:market & after:2026/12/03", java.net.URI(host.sent.first().url).query)
+        assertTrue(host.sent.drop(1).all { "format=metadata" in it.url })
+    }
+
+    @Test fun gmailHeadlinesDoNotReturnPreviouslyReadDataAfterTheAccountChanges() = runBlocking {
+        val host = Host().apply {
+            responses += ApiResponse(200, """{"messages":[{"id":"mail1"},{"id":"mail2"}]}""")
+            responses += ApiResponse(200, """{"id":"mail1","payload":{"headers":[{"name":"Subject","value":"private-one"}]}}""")
+            responses += ApiResponse(200, """{"id":"mail2","payload":{"headers":[]}}""")
+            afterSend = { if (sent.size == 3) identity = identity!!.copy(generation = 2) }
+        }
+        val outcome = ConnectionRuntime(host).execute(call(GmailHeadlineRead.NAME, "query" to "newer_than:1d"))
+        assertFalse(outcome.success)
+        assertEquals("connection_changed", outcome.code)
+        assertFalse(outcome.data.contains("private-one"))
+    }
+
+    @Test fun gmailHeadlinesKeepObservedResultsAndStopAtTheProviderLimit() = runBlocking {
+        val host = Host().apply {
+            responses += ApiResponse(200, """{"messages":[{"id":"mail1"},{"id":"mail2"},{"id":"mail3"}]}""")
+            responses += ApiResponse(200, """{"id":"mail1","payload":{"headers":[{"name":"Subject","value":"First observed"}]}}""")
+            responses += ApiResponse(429, "{}")
+        }
+        val outcome = ConnectionRuntime(host).execute(call(GmailHeadlineRead.NAME, "query" to "newer_than:1d"))
+        val fields = Json.parseToJsonElement(outcome.data).jsonObject
+        assertTrue(outcome.success)
+        assertEquals("gmail_headlines_partial", outcome.code)
+        assertEquals("quota_exhausted_wait_no_paid_upgrade", fields.getValue("deferredReason").jsonPrimitive.content)
+        assertEquals(2, fields.getValue("notRetrieved").jsonPrimitive.int)
+        assertEquals(3, host.sent.size)
+    }
     @Test fun repeatedMessagesArePreservedAndWholeHistoryNeverClaimed() {
         val input="채팅 기록\n--------------- 2026년 10월 30일 금요일 ---------------\n[친구] [오전 9:05] 안녕\n[친구] [오전 9:05] 안녕\n두 번째 메시지의 다음 줄"
         val parsed=KakaoExportParser.parse(input);assertEquals(2,parsed.messages.size);assertEquals("2026-10-30",parsed.messages[0].date);assertTrue(parsed.messages[1].text.contains("다음 줄"));assertFalse(parsed.completeHistory)

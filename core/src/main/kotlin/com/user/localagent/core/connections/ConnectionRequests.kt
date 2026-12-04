@@ -98,6 +98,7 @@ object ConnectionRequests {
                     add(buildJsonObject {put("insertText",buildJsonObject {put("objectId","ziphap_body");put("text",text)})})
                 })}.toString())},readback={ApiRequest("https://slides.googleapis.com/v1/presentations/${key(it)}")},verify={textProof(it,text)})}
             "search_gmail_messages"->readPage("https://gmail.googleapis.com/gmail/v1/users/me/messages?maxResults=10&q="+encode(call.s("query")))
+            GmailHeadlineRead.NAME -> read(GmailHeadlineRead.searchUrl(call.s("query")))
             "read_gmail_message"->read("https://gmail.googleapis.com/gmail/v1/users/me/messages/$id?format=full")
             "create_gmail_draft"->{val to=call.s("to");val subject=call.s("subject");require(to.matches(Regex("[^\\s@,;<>]+@[^\\s@,;<>]+\\.[^\\s@,;<>]+")) && listOf(to,subject).none {it.any {c->c=='\r'||c=='\n'}})
                 val encodedSubject=Base64.getEncoder().encodeToString(subject.toByteArray(StandardCharsets.UTF_8))

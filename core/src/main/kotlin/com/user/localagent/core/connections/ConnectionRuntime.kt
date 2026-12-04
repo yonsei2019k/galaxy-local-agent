@@ -34,6 +34,7 @@ interface ConnectionHost {
 /** One bounded execution lane. Network permissions are rechecked before every request and cache hit. */
 class ConnectionRuntime(private val host:ConnectionHost) {
     private val lane=Mutex()
+    private class ReadAuthorityChanged : IllegalStateException()
     private data class Cached(val at:Long,val body:String,val etag:String)
     private val cache=linkedMapOf<String,Cached>()
     fun clearCache(){synchronized(cache){cache.clear()}}
@@ -69,32 +70,38 @@ class ConnectionRuntime(private val host:ConnectionHost) {
             check(host.reserveRequest(plan.service)){"daily_budget_exhausted"}
             return host.sendAuthorized(plan.service,request,access).also {require(it.body.toByteArray().size<=2*1024*1024){"response_too_large"}}
         }
+        suspend fun read(request: ApiRequest): ApiResponse {
+            val canRetry = request.method == "GET" && plan.service !in
+                setOf(ConnectedService.TELEGRAM, ConnectedService.NAVER_MAIL, ConnectedService.X_BOOKMARKS)
+            verifyReadAccess()
+            val first = try { send(request) } catch (timeout: SocketTimeoutException) {
+                if (!canRetry) throw timeout
+                null
+            }
+            val response = if (first == null || (canRetry && first.status in setOf(502, 503, 504) && !first.hasRetryAfter)) {
+                delay(250)
+                verifyReadAccess()
+                send(request)
+            } else first
+            verifyReadAccess()
+            if (host.access(plan.service) != access) throw ReadAuthorityChanged()
+            return response
+        }
+        fun readFailure(response: ApiResponse) = if (response.status in setOf(502, 503, 504) && response.hasRetryAfter)
+            fail("service_requested_delay") else httpFailure(response.status, false)
         try {
             if(call.name in GmailSendContract.names)return@withLock GmailSendRuntime.execute(host,call,access,operation,::send,
                 approveGmailSend?:{preview->host.approveGmailSend(preview)}).also {clearCache()}
             if(!plan.writes) {
+                if (call.name == GmailHeadlineRead.NAME)
+                    return@withLock GmailHeadlineRead.read(plan.first, ::read, ::readFailure, host::now)
                 val cacheKey=digest(principalKey+fingerprint)
                 val cached=synchronized(cache){cache.remove(cacheKey)?.also {cache[cacheKey]=it}}
                 val candidate=cached?.takeIf {host.now()-it.at in 0..30_000 && plan.first.method=="GET"}
                 val request=if(candidate!=null)plan.first.copy(extraHeaders=plan.first.extraHeaders+("If-None-Match" to candidate.etag))else plan.first
-                val canRetry = request.method == "GET" && plan.service !in
-                    setOf(ConnectedService.TELEGRAM, ConnectedService.NAVER_MAIL, ConnectedService.X_BOOKMARKS)
-                verifyReadAccess()
-                val first = try { send(request) } catch (timeout: SocketTimeoutException) {
-                    if (!canRetry) throw timeout
-                    null
-                }
-                val response = if (first == null || (canRetry && first.status in setOf(502, 503, 504) && !first.hasRetryAfter)) {
-                    delay(250)
-                    verifyReadAccess()
-                    send(request)
-                } else first
-                verifyReadAccess()
-                if(host.access(plan.service)!=access)return@withLock fail("connection_changed")
+                val response = read(request)
                 if(response.status==304&&candidate!=null)return@withLock readOutcome(call,candidate.body,true)
-                if (response.status in setOf(502, 503, 504) && response.hasRetryAfter)
-                    return@withLock fail("service_requested_delay")
-                if(response.status !in 200..299)return@withLock httpFailure(response.status,false)
+                if(response.status !in 200..299)return@withLock readFailure(response)
                 if(call.name=="read_drive_text_file")require(response.contentType.startsWith("text/")||response.contentType.contains("json")){"not_a_text_file"}
                 val outcome=readOutcome(call,response.body,false)
                 if(!outcome.success)return@withLock outcome
@@ -166,6 +173,7 @@ class ConnectionRuntime(private val host:ConnectionHost) {
                     })
                 }}.toString(),"verified")
         }catch(cancel:CancellationException){clearCache();throw cancel}
+        catch(_:ReadAuthorityChanged){clearCache();fail("connection_changed")}
         catch(_:Exception){clearCache();if(plan.writes)uncertain("write_requires_reconciliation")else fail("read_failed_or_access_changed")}
     }
     private fun readOutcome(call:ToolCall,body:String,cached:Boolean):ConnectionOutcome {
