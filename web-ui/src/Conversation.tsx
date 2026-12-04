@@ -423,7 +423,9 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const cardsByMessage = new Map<string, Task[]>()
   const cardsBeforeAnswer = new Map<string, Task[]>()
   const workByAnswer = new Map<string, Task>()
-  const reportTasks = tasks.filter(task => {
+  const showWebsiteInTranscript = !archivedPage || websiteAnchor !== null
+  const reportSource = !showWebsiteInTranscript && snapshot?.ready ? snapshot.tasks : tasks
+  const reportTasks = reportSource.filter(task => {
     if (task.phase === 'waiting_input' && !task.liveReport) return false
     const answer = answerFor(task)
     const report = runReport(task, answer)
@@ -442,7 +444,9 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
     peers.push(task)
     group.set(id, peers)
   }
-  for (const task of [websiteWork, loginWork]) if (task?.liveReport && task.assistantMessageId) workByAnswer.set(task.assistantMessageId, task)
+  if (showWebsiteInTranscript) {
+    for (const task of [websiteWork, loginWork]) if (task?.liveReport && task.assistantMessageId) workByAnswer.set(task.assistantMessageId, task)
+  }
   const placed = new Set([...cardsByMessage.values(), ...cardsBeforeAnswer.values()].flatMap(cards => cards.map(card => card.id)))
   const unplacedTasks = reportTasks.filter(task => !placed.has(task.id) &&
     task.phase !== 'clarification_record')

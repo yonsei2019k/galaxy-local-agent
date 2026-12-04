@@ -16,6 +16,7 @@ const shotDir = path.join(out, customDist ? 'custom-dist' : '', reducedMotion ==
 const metricsFile = process.env.CHAT_VISUAL_METRICS || (reducedMotion === 'reduce' ? 'metrics.reduced-motion.json' : customDist ? 'metrics.custom-dist.json' : 'metrics.json');
 const widths = [[360, 800], [393, 852], [412, 915]];
 const SNAPSHOT_EVENT = 'ziphap:snapshot'; // web-ui/src/bridge.ts
+const WORK_CARDS = '.task-card:not(.website-input-slot), .work-card, .live-work';
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
 
 // 기존 화면의 알려진 대비 부족. 컨트롤러 결정 전까지 허용 목록으로 기록한다.
@@ -47,7 +48,7 @@ after(async () => {
   server?.close();
 });
 
-function measure() {
+function measure(workCards) {
   const parse = c => { const m = c.match(/rgba?\(([^)]+)\)/); const p = m[1].split(/[ ,\/]+/).map(Number); return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1]; };
   const over = (top, bot) => { const a = top[3]; return [0, 1, 2].map(i => top[i] * a + bot[i] * (1 - a)).concat(1); };
   const lum = ([r, g, b]) => { const f = v => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
@@ -87,12 +88,12 @@ function measure() {
   // 가시 항목: 스크롤 컨테이너(main.conversation) 안에서 센다.
   // 세는 규칙: 항목 높이의 50% 이상이 box 안에 보이거나, 보이는 높이가 120px 이상.
   // 가장 바깥 카드만 센다(중첩 제외, .website-input-slot 제외, 숨은 요소 제외).
-  const CARD = '.message, .work-card, .task-card';
+  const CARD = '.message, ' + workCards;
   const main = document.querySelector('main.conversation');
   if (!main) throw new Error('main.conversation missing');
   const box = main.getBoundingClientRect();
   const outer = [...document.querySelectorAll(CARD)].filter(el =>
-    !el.classList.contains('website-input-slot') && !el.parentElement?.closest(CARD) && visible(el));
+    !el.parentElement?.closest(CARD) && visible(el));
   const visibleItems = outer.filter(el => {
     const r = el.getBoundingClientRect();
     if (!(r.bottom > box.top && r.top < box.bottom)) return false;
@@ -132,7 +133,8 @@ const expectations = {
   empty: { messages: 0, cards: 0 }, chatShort: { messages: 2, cards: 0 }, chatLong: { messages: 20, cards: 0 },
   taskRunning: { messages: 1, cards: 1 }, taskPaused: { messages: 1, cards: 1 }, taskWaitingGoal: { messages: 1, cards: 1 },
   taskFailed: { messages: 1, cards: 1 }, taskCompleted: { messages: 2, cards: 1 }, unanchoredTasks: { messages: 1, cards: 3 },
-  mixedLong: { messages: 20, cards: 10 }, twoLiveTasks: { messages: 1, cards: 2 }, websiteCard: { messages: 1, cards: 2 }, files: { messages: 2, cards: 0 },
+  mixedLong: { messages: 20, cards: 10 }, twoLiveTasks: { messages: 1, cards: 2 }, websiteCard: { messages: 1, cards: 1 }, files: { messages: 2, cards: 0 },
+  websiteHistory: { messages: 1, cards: 1 },
   camping: { messages: 4, cards: 1 },
   choices: { messages: 2, cards: 0 }, approval: { messages: 1, cards: 1 },
   guide: { messages: 0, cards: 0 },
@@ -159,7 +161,16 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
           window.dispatchEvent(new CustomEvent(event, { detail }));
           return !document.querySelector('.loading') && document.querySelectorAll('.message').length === wantMessages;
         }, [SNAPSHOT_EVENT, snapshot, want.messages], { polling: 50, timeout: 5000 });
-        await page.waitForFunction(cards => document.querySelectorAll('.task-card, .work-card').length >= cards, want.cards, { timeout: 5000 });
+        await page.waitForFunction(([selector, cards]) => document.querySelectorAll(selector).length >= cards, [WORK_CARDS, want.cards], { timeout: 5000 });
+        if (name === 'websiteCard') {
+          assert.equal(await page.locator('#work-w1').count(), 1);
+          assert.equal(await page.locator('#website-work #work-w1').getByText('웹페이지 열기').count(), 1);
+        }
+        if (name === 'websiteHistory') {
+          assert.equal(await page.locator('#website-work').count(), 0);
+          assert.equal(await page.locator('#work-old-web + .message').count(), 1);
+          assert.equal(await page.locator('#work-old-web').getByText('신청 안내 확인').count(), 1);
+        }
         if (['conceptRunning', 'devicePaused', 'receipts'].includes(name)) {
           const tabs = page.getByRole('navigation', { name: '빠른 이동' });
           assert.equal(await tabs.locator('button svg[data-clay]').count(), 4);
@@ -264,7 +275,7 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
           await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
         });
         await page.screenshot({ path: path.join(shotDir, `${name}-${width}.png`) });
-        const m = await page.evaluate(measure);
+        const m = await page.evaluate(measure, WORK_CARDS);
         metrics.push({
           fixture: name, width, visibleItems: m.visibleItems, medianCardHeight: m.medianCardHeight, overflowX: m.docOverflow || m.convOverflow,
           docScrollWidth: m.docScrollWidth, convScrollWidth: m.convScrollWidth, convClientWidth: m.convClientWidth,

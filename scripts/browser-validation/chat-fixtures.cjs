@@ -13,6 +13,9 @@ const assistant = (id, text, extra = {}) => ({ id, role: 'assistant', text, ...e
 const task = (id, phase, label, detail, extra = {}) =>
   ({ id, phase, label, detail, canCancel: phase === 'running' || phase === 'queued', ...extra });
 const live = (tasks, extra = {}) => ({ ...base, busy: true, activeRunId: tasks[0].id, actionEpoch: 2, tasks, ...extra });
+const runningReport = (id, label, detail) => ({
+  plan: [], updates: [{ id, label, detail, state: 'running' }],
+});
 
 const longParagraph = '이 문단은 한국어와 English가 섞인 긴 설명입니다. The quick brown fox jumps over the lazy dog, 그리고 서비스 상태를 확인한 다음 결과를 정리해서 다시 보고합니다. ' +
   '긴 토큰 예시 https://example.invalid/a/very/long/path/that/keeps/going/and/going/without/any/break 도 포함됩니다. '.repeat(2);
@@ -102,7 +105,9 @@ function choices() {
 const conceptRunning = { ...base, busy: true, activeRunId: 'cr1', actionEpoch: 2,
   messages: [user('cu1', '교육 영상 끝까지 듣고 이수증 저장해 줘'),
     assistant('ca1', '맡겨 주세요. 영상이 끝날 때까지 지켜보고, 수료되면 이수증을 저장해 둘게요.')],
-  tasks: [task('cr1', 'running', '교육 영상 재생', '3강 중 2강 · 진행률 확인 중'),
+  tasks: [task('cr1', 'running', '교육 영상 재생', '3강 중 2강 · 진행률 확인 중', {
+    messageId: 'cu1', liveReport: runningReport('cr-check', '교육 진행률 확인', '3강 중 2강'),
+  }),
     task('cr2', 'completed', '로그인 확인 완료', '직접 입력하신 뒤 이어서 진행했어요')] };
 
 // 지금 폰 화면(device-now.png)과 같은 장면: 일시 정지. 호스트는 문장을 쓰지 않는다(2026-11-28 통합).
@@ -172,11 +177,25 @@ module.exports = {
   taskFailed: { ...base, messages: [u], tasks: [anchored(task('r4', 'failed', '자료 정리', '파일을 열지 못했습니다', { evidence }))] },
   taskCompleted: { ...base, messages: [u, assistant('a1', '정리를 마쳤습니다.')], tasks: [anchored(task('r5', 'completed', '자료 정리', '완료했습니다', { evidence }))] },
   unanchoredTasks: { ...base, messages: [u], tasks: [task('x1', 'completed', '이전 작업', '완료했습니다'), task('x2', 'failed', '다른 작업', '실패했습니다'), task('x3', 'paused', '보류 작업', '일시 중지')] },
-  twoLiveTasks: live([anchored(task('l1', 'running', '첫째 작업', '진행 중')), anchored(task('l2', 'queued', '둘째 작업', '대기 중'))], { messages: [u] }),
-  websiteCard: live([task('w1', 'running', '웹 작업', '', { messageId: 'u1' })], {
+  twoLiveTasks: live([anchored(task('l1', 'running', '첫째 작업', '진행 중', {
+    liveReport: runningReport('l-check', '강의 자료 확인', '자료 목록 읽는 중'),
+  })), anchored(task('l2', 'queued', '둘째 작업', '대기 중'))], { messages: [u] }),
+  websiteCard: live([task('w1', 'running', '웹 작업', '', {
+    messageId: 'u1', liveReport: runningReport('w-check', '웹페이지 열기', '원래 페이지 읽는 중'),
+  })], {
     messages: [u],
-    websiteCard: { id: 'w1', messageId: 'u1', title: '웹사이트 작업', status: '페이지를 확인하는 중입니다', steps: ['접속 중', '페이지를 확인하는 중입니다'], working: true },
+    websiteCard: { id: 'w1', runId: 'w1', messageId: 'u1', title: '웹사이트 작업', status: '웹페이지 확인 중', steps: ['접속 중', '페이지 확인 중'], working: true },
   }),
+  websiteHistory: {
+    ...base, hasNewerMessages: true,
+    messages: [assistant('old-answer', '확인한 페이지를 정리하고 있어요.')],
+    tasks: [task('old-web', 'running', '웹 작업', '', {
+      messageId: 'off-page-request', assistantMessageId: 'old-answer',
+      liveReport: runningReport('old-checked', '신청 안내 확인', '공식 페이지 읽는 중'),
+    })],
+    websiteCard: { id: 'browser', runId: 'old-web', messageId: 'off-page-request', title: '웹사이트 작업',
+      status: '웹페이지 확인 중', steps: [], working: true },
+  },
   files: { ...base, messages: [user('f0', '보고서를 만들어 주세요'), assistant('f1', '보고서를 PDF로 만들었습니다.', { fileFormats: ['pdf'] })] },
   camping: camping(),
   choices: choices(),
