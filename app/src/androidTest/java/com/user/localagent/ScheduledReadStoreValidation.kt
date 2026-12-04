@@ -466,12 +466,14 @@ class ScheduledReadStoreValidation {
             val occurrence = checkNotNull(one.occurrenceId)
             assertEquals(occurrence, ScheduledReadPolicy.occurrenceId(series.id, first))
             assertEquals(listOf(occurrence), chat.queuedRuns().map { it.id })
+            assertEquals(setOf(occurrence to 0L, series.id to next), chat.pendingScheduledReadWakeups().toSet())
             assertEquals(listOf(series.id), chat.listScheduledReads(owner.id, 10, 0).first.map { it.id })
             chat.startRun(occurrence)
             chat.verifyScheduledRead(occurrence, room.id)
 
             chat.cancelScheduledRead(owner.id, series.id)
             assertNull(chat.promoteDailyScheduledRead(series.id, next, next).occurrenceId)
+            assertTrue(chat.pendingScheduledReadWakeups().none { it.first == series.id })
             assertTrue(runCatching { chat.verifyScheduledRead(occurrence, room.id) }.exceptionOrNull() is CancellationException)
             assertTrue(runCatching { chat.writeRunAnswer(occurrence, "late answer") }.exceptionOrNull() is CancellationException)
         }

@@ -119,6 +119,8 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
         if (dispatch.early) return true
         dispatch.occurrenceId?.let { app.scopedRuns.deliverScheduledRead(it) }
         dispatch.nextDueAt?.let { recovery.rearm(id, it) }
+        // Keep the worker alive while the admitted run is waiting for its turn or producing its reply.
+        dispatch.occurrenceId?.let { app.repository.chat.awaitScheduledRead(it) }
         return false
     }
 
