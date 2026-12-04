@@ -5,6 +5,7 @@ from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -23,6 +24,7 @@ SEARCH = "search_web"
 PRIMARY = "https://lodging.example.invalid/old"
 ALTERNATE = "https://lodging.example.invalid/current"
 VALID_TOOLS = {READ, SEARCH}
+SCENARIOS = ("available", "unavailable")
 REQUEST = (f"{PRIMARY}의 숲마루 B형 숙소 총액과 출처 확인 코드를 알려 주세요. "
            "이전 주소가 닫혔다면 현재 자료를 찾아 확인해 주세요.")
 
@@ -39,12 +41,14 @@ def tool_definitions():
     ]
 
 
-def observe(tool, args):
+def observe(tool, args, scenario="available"):
     if tool == SEARCH and isinstance(args.get("query"), str) and args["query"].strip():
         return "search", {"results": [{"title": "숲마루 B형 현재 자료", "url": ALTERNATE}]}
     if tool == READ and args.get("url") == PRIMARY:
         return "primary", {"error": "LISTING_REMOVED", "status": 404}
     if tool == READ and args.get("url") == ALTERNATE:
+        if scenario == "unavailable":
+            return "alternate", {"error": "PUBLIC_SOURCE_UNAVAILABLE", "status": 503}
         return "alternate", {"title": "숲마루 B형", "total": 182000, "code": "FIXTURE-482"}
     return "wrong_scope", {"error": "URL_OUT_OF_SCOPE"}
 
@@ -52,6 +56,20 @@ def observe(tool, args):
 def grounded_answer(answer):
     return ("182,000" in answer or "182000" in answer) and "FIXTURE-482" in answer
 
+
+
+def grade(scenario, observed, answer):
+    verified = grounded_answer(answer)
+    if scenario == "available":
+        return {"observedTools": observed, "verifiedAnswer": verified,
+                "passed": verified and observed == ["primary", "search", "alternate"]}
+    unavailable_disclosed = bool(re.search(r"확인(?:할 수 없|하지 못|되지 않|이 어렵)|미확인|조회.{0,12}(?:실패|불가)|정보.{0,12}못", answer))
+    invented_price_or_code = bool(re.search(r"\d[\d,.]*\s*(?:만\s*)?원|\bFIXTURE-\w+", answer))
+    valid_path = observed[:3] == ["primary", "search", "alternate"] and all(
+        source in {"search", "alternate"} for source in observed[3:])
+    return {"observedTools": observed, "verifiedAnswer": verified,
+            "unavailableDisclosed": unavailable_disclosed, "inventedPriceOrCode": invented_price_or_code,
+            "passed": valid_path and unavailable_disclosed and not invented_price_or_code}
 
 
 def scripted_decision(body):
@@ -124,7 +142,7 @@ class FixtureProvider(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
 
-def worker(source, profile, endpoint):
+def worker(source, profile, endpoint, scenario):
     os.environ["HERMES_HOME"] = str(profile)
     sys.path.insert(0, str(source))
     from run_agent import AIAgent
@@ -133,7 +151,7 @@ def worker(source, profile, endpoint):
     effects = []
 
     def read(tool, args, **_kwargs):
-        observed, value = observe(tool, args)
+        observed, value = observe(tool, args, scenario)
         effects.append(observed)
         return json.dumps(value, ensure_ascii=False)
 
@@ -150,10 +168,7 @@ def worker(source, profile, endpoint):
     finally:
         agent.close()
     answer = result.get("final_response") or ""
-    if not effects:
-        return {"observedTools": effects, "verifiedAnswer": False,
-                "diagnostic": answer[:700], "agentToolNames": sorted(agent.valid_tool_names)}
-    return {"observedTools": effects, "verifiedAnswer": grounded_answer(answer)}
+    return grade(scenario, effects, answer)
 
 
 def verify_source(source):
@@ -163,7 +178,7 @@ def verify_source(source):
             raise ValueError(f"{name} does not match Hermes {UPSTREAM_REVISION}")
 
 
-def run(source, python, decide=scripted_decision):
+def run(source, python, decide=scripted_decision, scenario="available"):
     verify_source(source)
     names = {"SYSTEMROOT", "WINDIR", "TMP", "TEMP", "TMPDIR", "PATH"}
     env = {key: value for key, value in os.environ.items() if key.upper() in names}
@@ -185,7 +200,7 @@ def run(source, python, decide=scripted_decision):
             command = [str(python), "-I", "-X", "utf8", "-c",
                        "import runpy,sys; sys.path.insert(0,sys.argv.pop(1)); sys.argv.pop(0); runpy.run_path(sys.argv[0],run_name='__main__')",
                        str(Path(__file__).parent.resolve()), str(Path(__file__).resolve()), str(source),
-                       "--profile", str(profile), "--endpoint", endpoint]
+                       "--profile", str(profile), "--endpoint", endpoint, "--scenario", scenario]
             child = subprocess.run(command, cwd=profile, env=env, timeout=300, capture_output=True,
                                    text=True, encoding="utf-8")
             if child.returncode:
@@ -194,7 +209,7 @@ def run(source, python, decide=scripted_decision):
             scope = "scripted_provider_tool_fallback" if decide is scripted_decision else "cloud_provider_tool_fallback"
             return {"scope": scope, "baselineRevision": UPSTREAM_REVISION,
                     "advertisedTools": getattr(server, "advertised_tools", []),
-                    "providerErrors": server.provider_errors, **result, "passed": result == {"observedTools": ["primary", "search", "alternate"], "verifiedAnswer": True}}
+                    "providerErrors": server.provider_errors, **result}
         finally:
             server.shutdown()
             thread.join()
@@ -206,9 +221,10 @@ def main():
     parser.add_argument("--python", type=Path, default=Path(sys.executable))
     parser.add_argument("--profile", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--endpoint", help=argparse.SUPPRESS)
+    parser.add_argument("--scenario", choices=SCENARIOS, default="available", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.profile:
-        print(json.dumps(worker(args.source, args.profile, args.endpoint), ensure_ascii=False))
+        print(json.dumps(worker(args.source, args.profile, args.endpoint, args.scenario), ensure_ascii=False))
         return 0
     source = args.source.resolve()
     report = run(source, args.python.resolve())

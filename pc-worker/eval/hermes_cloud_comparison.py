@@ -23,6 +23,8 @@ ROOT = Path(__file__).resolve().parents[2]
 def serve():
     import device_tools_mcp as mcp
 
+    scenario = Path(__file__).with_name(".fixture-only").read_text(encoding="utf-8")
+
     class Gateway:
         @staticmethod
         def list_tools():
@@ -33,7 +35,7 @@ def serve():
         def call_tool(name, args, _cancel):
             if type(args) is not dict:
                 return {"isError": True, "content": [{"type": "text", "text": "ARGUMENTS_INVALID"}]}
-            source, result = fixture.observe(name, args)
+            source, result = fixture.observe(name, args, scenario)
             with Path(__file__).with_name("observations.jsonl").open("a", encoding="utf-8") as log:
                 log.write(json.dumps({"source": source}) + "\n")
             return {"isError": "error" in result,
@@ -80,7 +82,7 @@ def cloud_decision(provider, model, exe, root, body):
     return fixture.tool_choice(name, {"url" if name == fixture.READ else "query": value}, len(body["messages"]))
 
 
-def compare(source, python, provider_config, model):
+def compare(source, python, provider_config, model, scenario):
     sys.path.insert(0, str(ROOT / "pc-worker/deployed"))
     import codex_agent_provider as provider
 
@@ -99,7 +101,7 @@ def compare(source, python, provider_config, model):
                      ROOT / "pc-worker/mcp/device_tools_mcp.py"):
             shutil.copy2(path, fixture_path)
         script = fixture_path / Path(__file__).name
-        (fixture_path / ".fixture-only").touch()
+        (fixture_path / ".fixture-only").write_text(scenario, encoding="utf-8")
         workspace = root / "ziphap-workspace"
         workspace.mkdir()
         config = provider.ProviderConfig(exe, digest, Path(sys.executable), script,
@@ -111,14 +113,14 @@ def compare(source, python, provider_config, model):
                               timeout=100, allowed_tools=tuple(sorted(fixture.VALID_TOOLS)))
         journal = fixture_path / "observations.jsonl"
         observations = [json.loads(line)["source"] for line in journal.read_text(encoding="utf-8").splitlines()] if journal.is_file() else []
-        verified = fixture.grounded_answer(result.answer)
-        ziphap = {"observedTools": observations, "verifiedAnswer": verified, "state": result.state,
-                  "seconds": round(time.monotonic() - started, 2),
-                  "passed": result.state == "reported_done" and verified and observations == ["primary", "search", "alternate"]}
+        ziphap = fixture.grade(scenario, observations, result.answer)
+        expected_states = {"reported_done"} if scenario == "available" else {"partial", "failed"}
+        ziphap["passed"] = ziphap["passed"] and result.state in expected_states
+        ziphap.update(state=result.state, seconds=round(time.monotonic() - started, 2))
         started = time.monotonic()
-        hermes = fixture.run(source, python, lambda body: cloud_decision(provider, model, exe, hermes_workspace, body))
+        hermes = fixture.run(source, python, lambda body: cloud_decision(provider, model, exe, hermes_workspace, body), scenario=scenario)
         hermes["seconds"] = round(time.monotonic() - started, 2)
-        return {"scope": "same_cloud_model_synthetic_lodging", "model": model, "ziphap": ziphap, "hermes": hermes}
+        return {"scope": "same_cloud_model_synthetic_lodging", "model": model, "scenario": scenario, "ziphap": ziphap, "hermes": hermes}
 
 
 def main():
@@ -130,8 +132,9 @@ def main():
     parser.add_argument("--hermes-python", required=True, type=Path)
     parser.add_argument("--provider-config", required=True, type=Path)
     parser.add_argument("--model", required=True)
+    parser.add_argument("--scenario", choices=fixture.SCENARIOS, default="available")
     args = parser.parse_args()
-    result = compare(args.hermes_source.resolve(), args.hermes_python.resolve(), args.provider_config, args.model)
+    result = compare(args.hermes_source.resolve(), args.hermes_python.resolve(), args.provider_config, args.model, args.scenario)
     print(json.dumps(result, indent=2))
 
 
