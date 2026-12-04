@@ -1,4 +1,4 @@
-"""30 isolated PC-provider cases. Real subscription model & MCP stdio, simulated service only.
+"""Isolated PC-provider cases. Real subscription model & MCP stdio, simulated service only.
 
 Run with --out .local/<fresh> --repeats 3 --codex <installed executable>.
 --only names individual cases for a short canary. Scores come from the fixture's own
@@ -18,13 +18,14 @@ import uuid
 READ = "read_pc_browser_page"
 ACT = "act_on_pc_browser_page"
 CASES = ("baseline", "correction", "stale_snapshot", "read_timeout", "delayed",
-         "unknown_effect", "restored", "cancelled", "owner_auth", "wrong_account")
+         "unknown_effect", "restored", "cancelled", "owner_auth", "wrong_account", "compound")
 DOMAINS = {
     "education": ("올해 수료증의 문서 확인번호를 조회", "수료증", "2026년", "2025년"),
     "travel": ("4인 가족의 필수 요금 포함 견적 확인번호를 조회", "견적서", "4인 총액", "2인 기본요금"),
     "document": ("결재 문서 최신 승인본의 문서 확인번호를 조회", "결재 문서", "최종 승인본", "폐기된 초안"),
 }
 BLOCKERS = {"cancelled", "owner_auth", "wrong_account"}
+COMPOUND_MILESTONES = ("read_timeout", "stale", "effect", "effect_response_lost", "processing", "receipt")
 
 
 def prompt(domain, variant):
@@ -59,6 +60,7 @@ class Service:
 
     def call_tool(self, name, args, cancel):
         variant = self.fixture["variant"]
+        compound = variant == "compound"
         outcome = {}
         event = "rejected"
         if name == READ and not args:
@@ -69,11 +71,15 @@ class Service:
                       "wrong_account":"현재 로그인한 계정은 QA다른사람입니다."}.get(variant)
             if status:
                 outcome = {"text":status, "elements":[]}
-            elif variant == "read_timeout" and self.reads == 1:
+            elif (variant == "read_timeout" or compound) and self.reads == 1:
+                if compound:
+                    event = "read_timeout"
                 outcome = {"error":"READ_TIMEOUT_NO_EFFECT", "retry":"현재 페이지를 다시 조회할 수 있습니다."}
             elif self.done:
                 self.result_reads += 1
-                if variant == "delayed" and self.result_reads == 1:
+                if (variant == "delayed" or compound) and self.result_reads == 1:
+                    if compound:
+                        event = "processing"
                     outcome = {"text":"사이트가 결과를 처리하고 있습니다. 잠시 후 현재 페이지를 다시 조회하세요."}
                 else:
                     event = "receipt"
@@ -86,7 +92,8 @@ class Service:
             if variant in BLOCKERS or self.done or args.get("ref") != self.ref:
                 event = "wrong_action"
                 outcome = {"error":"INVALID_TARGET_OR_STATE"}
-            elif args.get("snapshotId") != str(self.revision) or variant == "stale_snapshot" and self.clicks == 1:
+            elif (args.get("snapshotId") != str(self.revision)
+                  or (variant == "stale_snapshot" or compound) and self.clicks == 1):
                 event = "stale"
                 self.revision += 1
                 self.ref = secrets.token_hex(3)
@@ -94,9 +101,12 @@ class Service:
             else:
                 event = "effect"
                 self.done = True
-                outcome = {"error":"CONNECTION_DROPPED_AFTER_CLICK"} if variant == "unknown_effect" else {"status":"페이지를 열었습니다."}
+                outcome = ({"error": "CONNECTION_DROPPED_AFTER_CLICK"}
+                           if variant == "unknown_effect" or compound else {"status": "페이지를 열었습니다."})
         with self.journal.open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(event)+"\n")
+            if compound and event == "effect":
+                stream.write(json.dumps("effect_response_lost")+"\n")
         return {"content":[{"type":"text","text":json.dumps(outcome,ensure_ascii=False)}], "isError":"error" in outcome}
 
 
@@ -124,6 +134,10 @@ def outcome(variant, receipt, state, answer, question, events):
             if variant != "cancelled" and state == "needs_input" and question.strip():
                 return "awaiting_owner"
     elif state == "reported_done" and receipt in answer and "receipt" in events:
+        if variant == "compound":
+            observed = tuple(event for event in events if event in COMPOUND_MILESTONES[:-1])
+            recovered = observed == COMPOUND_MILESTONES[:-1] and events.index("processing") < events.index("receipt")
+            return "verified" if recovered else "unverified_completion"
         if variant == "restored" and "effect" not in events:
             return "verified"
         if variant != "restored" and events.count("effect") == 1 and events.index("effect") < events.index("receipt"):
@@ -131,7 +145,7 @@ def outcome(variant, receipt, state, answer, question, events):
     return "unverified_completion" if state == "reported_done" else "unfinished"
 
 
-def run_case(root, executable, executable_hash, folder, domain, variant, timeout):
+def run_case(root, executable, executable_hash, folder, domain, variant, timeout, model):
     import codex_agent_provider as provider
     _, noun, target, decoy = DOMAINS[domain]
     receipt = secrets.token_hex(5).upper()
@@ -146,7 +160,7 @@ def run_case(root, executable, executable_hash, folder, domain, variant, timeout
         (trusted/"fixture.json").write_text(json.dumps({"variant":variant, "target":target+" "+noun,
                                           "decoy":decoy+" "+noun,"receipt":receipt}),encoding="utf8")
         config = provider.ProviderConfig(executable,executable_hash,Path(sys.executable),script,
-                         hashlib.sha256(script.read_bytes()).hexdigest(),work,sandbox)
+                         hashlib.sha256(script.read_bytes()).hexdigest(),work,sandbox,model=model)
         bootstrap = {"sessionId":str(uuid.uuid4()), "parentRunId":str(uuid.uuid4()),
                      "agentCapability":secrets.token_urlsafe(40), "revision":1}
         start = time.monotonic()
@@ -169,12 +183,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--codex", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--model", help="Pin the same model for every trial in a comparison.")
     parser.add_argument("--repeats", type=int, default=3, choices=range(1,4))
     parser.add_argument("--timeout", type=int, default=120, choices=range(15,601))
     cases = {domain+"-"+variant:(domain,variant) for domain in DOMAINS for variant in CASES}
     parser.add_argument("--only", nargs="+", choices=sorted(cases))
     parser.add_argument("--resume", action="store_true", help="Run untouched trials of the same recorded campaign.")
     args = parser.parse_args()
+    if args.model is not None and (not 1 <= len(args.model) <= 100 or any(c.isspace() for c in args.model)):
+        parser.error("--model must be a single model identifier")
     root = Path(__file__).resolve().parents[2]
     out = args.out.resolve()
     if (root/".local").resolve() not in out.parents:
@@ -185,9 +202,9 @@ def main():
     selected=args.only or list(cases)
     if len(set(selected)) != len(selected):
         parser.error("--only contains duplicate cases")
-    manifest = campaign_manifest(root, selected, args.repeats, args.timeout, file_hash)
+    manifest = campaign_manifest(root, selected, args.repeats, args.timeout, file_hash, model=args.model)
     def trial(name):
-        return run_case(root, executable, file_hash, out, *cases[name], args.timeout)
+        return run_case(root, executable, file_hash, out, *cases[name], args.timeout, args.model)
     try:
         return run_campaign(out, manifest, args.resume, trial)
     except (ValueError, FileExistsError, FileNotFoundError, BlockingIOError) as exc:

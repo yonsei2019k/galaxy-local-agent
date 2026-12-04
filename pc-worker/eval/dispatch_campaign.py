@@ -9,10 +9,10 @@ from pathlib import Path
 import tempfile
 
 
-def campaign_manifest(root, cases, repeats, timeout, binary_hash):
+def campaign_manifest(root, cases, repeats, timeout, binary_hash, *, model=None):
     files = ("eval/dispatch_campaign.py", "eval/long_goal_dispatch_eval.py",
              "deployed/codex_agent_provider.py", "mcp/device_tools_mcp.py")
-    return {"version": 1, "cases": cases, "repeats": repeats, "timeout": timeout,
+    return {"version": 1, "cases": cases, "repeats": repeats, "timeout": timeout, "requestedModel": model,
             "executableSha256": binary_hash, "sources": {
                 name: hashlib.sha256((root / "pc-worker" / name).read_bytes()).hexdigest() for name in files}}
 
