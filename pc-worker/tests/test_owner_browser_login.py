@@ -1,5 +1,6 @@
 """Exercise the actual owner-input CDP code using locally fulfilled HTTPS pages."""
 import json
+import re
 import sys
 import time
 import unittest
@@ -7,6 +8,19 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deployed'))
 import browser_agent as browser
+
+
+def attach_test_chromium(playwright, agent):
+    # _ensure already attached the worker to this isolated instance. Read its
+    # browser socket directly instead of starting another HTTP readiness probe.
+    lines = (agent.profile / 'DevToolsActivePort').read_text(encoding='ascii').splitlines()
+    if len(lines) < 2:
+        raise AssertionError('Isolated Chromium did not publish its browser socket')
+    port, endpoint = lines[:2]
+    if (not re.fullmatch(r'[0-9]{1,5}', port) or not 1 <= int(port) <= 65535
+            or not re.fullmatch(r'/devtools/browser/[0-9a-f-]+', endpoint)):
+        raise AssertionError('Isolated Chromium published a malformed browser socket')
+    return playwright.chromium.connect_over_cdp(f'ws://127.0.0.1:{port}{endpoint}', timeout=10_000)
 
 
 def wait_for_worker(future, page):
@@ -146,7 +160,7 @@ class OwnerLogin(unittest.TestCase):
         self.addCleanup(agent.dispose)
         agent._ensure()
         with sync_playwright() as pw:
-            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            chrome = attach_test_chromium(pw, agent)
             context = chrome.contexts[0]
             context.route(url, lambda route: route.fulfill(content_type='text/html', body='<body></body>'))
             def exercise():
@@ -186,7 +200,7 @@ class OwnerLogin(unittest.TestCase):
         self.addCleanup(agent.dispose)
         agent._ensure()
         with sync_playwright() as pw:
-            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            chrome = attach_test_chromium(pw, agent)
             context = chrome.contexts[0]
             context.route(url, lambda route: route.fulfill(content_type='text/html', body='<body></body>'))
             def exercise():
@@ -225,7 +239,7 @@ class OwnerLogin(unittest.TestCase):
         self.addCleanup(agent.dispose)
         agent._ensure()
         with sync_playwright() as pw:
-            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            chrome = attach_test_chromium(pw, agent)
             context = chrome.contexts[0]
             def serve(route):
                 if route.request.url not in (first_url, second_url):
@@ -266,7 +280,7 @@ class OwnerLogin(unittest.TestCase):
         self.addCleanup(agent.dispose)
         agent._ensure()
         with sync_playwright() as pw:
-            chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+            chrome = attach_test_chromium(pw, agent)
             context = chrome.contexts[0]
             def serve(route):
                 if route.request.url not in (base + 'viewform', base + 'formResponse'):
@@ -325,7 +339,7 @@ class OwnerLogin(unittest.TestCase):
         try:
             agent._ensure()
             with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+                chrome = attach_test_chromium(pw, agent)
                 context = chrome.contexts[0]
                 def serve(route):
                     req = route.request
@@ -374,12 +388,14 @@ class OwnerLogin(unittest.TestCase):
 
     def test_image_link_follows_its_same_origin_popup(self):
         from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
         origin = 'https://example.org'
         agent = browser.BrowserAgent()
         try:
             agent._ensure()
             with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+                chrome = attach_test_chromium(pw, agent)
                 context = chrome.contexts[0]
                 context.route(origin + '/**', lambda route: route.fulfill(
                     content_type='text/html; charset=utf-8',
@@ -388,7 +404,9 @@ class OwnerLogin(unittest.TestCase):
                 def open_popup():
                     opened = agent.open({'url': origin + '/'})
                     control = next(e for e in opened['elements'] if e['label'] == '수강하기')
-                    return agent.act({'snapshotId':opened['snapshotId'],'ref':control['ref'],'action':'click'})
+                    # The active page socket still works while HTTP discovery is unavailable.
+                    with patch.object(agent, '_port', return_value=None):
+                        return agent.act({'snapshotId':opened['snapshotId'],'ref':control['ref'],'action':'click'})
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(open_popup)
                     result = wait_for_worker(future, context.pages[0])
@@ -412,7 +430,7 @@ class OwnerLogin(unittest.TestCase):
         try:
             agent._ensure()
             with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+                chrome = attach_test_chromium(pw, agent)
                 context = chrome.contexts[0]
                 context.route(origin + '/**', lambda route: route.fulfill(
                     content_type='text/html; charset=utf-8', body=rows))
@@ -438,7 +456,7 @@ class OwnerLogin(unittest.TestCase):
         try:
             agent._ensure()
             with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+                chrome = attach_test_chromium(pw, agent)
                 context = chrome.contexts[0]
                 def route(request):
                     if request.request.url.endswith('/receipt.pdf'):
@@ -479,7 +497,7 @@ class OwnerLogin(unittest.TestCase):
         try:
             agent._ensure()
             with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+                chrome = attach_test_chromium(pw, agent)
                 context = chrome.contexts[0]
                 context.route(home, lambda route: route.fulfill(
                     content_type='text/html', body='<input type="password">'))
@@ -503,7 +521,7 @@ class OwnerLogin(unittest.TestCase):
         try:
             agent._ensure()
             with sync_playwright() as pw:
-                chrome = pw.chromium.connect_over_cdp(f'http://127.0.0.1:{agent._port()}')
+                chrome = attach_test_chromium(pw, agent)
                 context = chrome.contexts[0]
                 def route(request):
                     path = request.request.url.removeprefix(origin)

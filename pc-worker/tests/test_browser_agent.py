@@ -196,6 +196,31 @@ class Policy(unittest.TestCase):
             self.assertEqual(result, {'error':'ACTION_OUTCOME_UNKNOWN', 'navigationError': expected, 'dataOnly':True})
             self.assertIsNone(agent.snapshot)
 
+    def test_popup_connection_loss_does_not_read_the_opener_as_the_result(self):
+        from unittest.mock import Mock
+
+        agent = b.BrowserAgent(profile='unused')
+        agent._settle = Mock()
+        agent._read = Mock(side_effect=AssertionError('The opener cannot verify the popup result'))
+        original = 'https://booking.example/find'
+        agent.page = Mock(target_id='original')
+        agent.page.call.return_value = {'targetInfos': [{
+            'openerId': 'original', 'targetId': 'destination', 'type': 'page',
+            'url': 'https://booking.example/next',
+        }]}
+        agent.page.ws.sock.getpeername.side_effect = OSError('Socket disconnected')
+        agent.snapshot = {'id': 'old'}
+        agent.pending = object()
+
+        result = agent._observe_action('click', {'ref': 'e1'}, {'label': 'Next'}, {'original'}, original)
+
+        self.assertEqual(result, {
+            'error': 'ACTION_OUTCOME_UNKNOWN', 'navigationError': 'POPUP_CONNECTION_LOST', 'dataOnly': True,
+        })
+        self.assertIsNone(agent.snapshot)
+        self.assertIsNone(agent.pending)
+        agent._read.assert_not_called()
+
     def test_public_korail_lookup_block_is_not_a_transaction_receipt(self):
         known = 'https://www.korail.com/ticket/search/general'
         agent = b.BrowserAgent(profile='unused')

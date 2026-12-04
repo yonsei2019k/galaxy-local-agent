@@ -701,10 +701,10 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
 
     private fun browserFailure(error:String,shown:Boolean?=null,attemptedControl:String?=null,navigationError:String?=null)=buildJsonObject {
         put("error",error)
-        put("hint",hint(navigationError?.takeIf { it in setOf("EXTERNAL_POPUP","AMBIGUOUS_POPUP") } ?: error))
+        put("hint",hint(navigationError?.takeIf { it in setOf("EXTERNAL_POPUP","AMBIGUOUS_POPUP","POPUP_CONNECTION_LOST") } ?: error))
         shown?.let { put("phoneBrowserVisible",it) }
         attemptedControl?.trim()?.take(60)?.takeIf(String::isNotBlank)?.let { put("attemptedControl",it) }
-        navigationError?.takeIf { it in setOf("PAGE_TIMEOUT","PAGE_UNREACHABLE","HTTP_ERROR","TLS_ERROR","HTTPS_REQUIRED","NAVIGATION_BLOCKED","EXTERNAL_POPUP","AMBIGUOUS_POPUP","PAGE_CONTENT_UNAVAILABLE","HTTP_403","HTTP_404") }
+        navigationError?.takeIf { it in setOf("PAGE_TIMEOUT","PAGE_UNREACHABLE","HTTP_ERROR","TLS_ERROR","HTTPS_REQUIRED","NAVIGATION_BLOCKED","EXTERNAL_POPUP","AMBIGUOUS_POPUP","POPUP_CONNECTION_LOST","PAGE_CONTENT_UNAVAILABLE","HTTP_403","HTTP_404") }
             ?.let { put("navigationError",it) }
     }.toString()
 
@@ -713,6 +713,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         "FIELD_READ_ONLY"->"이 칸은 직접 입력할 수 없어요. 옆의 선택 버튼을 열어 항목을 고른 뒤 다시 확인해 주세요."
         "EXTERNAL_POPUP"->"다른 사이트의 새 창이 열렸어요. 그 창은 이 작업에서 확인할 수 없어 같은 버튼을 다시 누르지 않고 원래 사이트에서 결과를 확인해야 해요."
         "AMBIGUOUS_POPUP"->"새 창이 여러 개 열려 어느 창에 결과가 있는지 확인하지 못했어요. 같은 버튼을 다시 누르기 전에 원래 사이트에서 결과를 확인해 주세요."
+        "POPUP_CONNECTION_LOST"->"새 창은 열렸지만 브라우저 연결이 끊겼어요. 같은 버튼을 다시 누르기 전에 원래 사이트에서 결과를 확인해 주세요."
         "HTTP_404"->"이 주소의 페이지를 찾지 못했어요. 같은 주소를 반복해서 열지 말고 공식 메뉴나 최신 안내를 확인해 주세요."
         "PAGE_CONTENT_UNAVAILABLE"->"페이지는 열렸지만 읽을 본문이나 선택할 버튼이 보이지 않아요. 공식 사이트의 다른 페이지나 앱에서 이어갈 수 있는지 확인해 주세요."
         "HTTP_403"->"사이트가 이 브라우저의 접속을 거절했어요. 공식 앱이나 사이트 연결에서 직접 열 수 있는지 확인해 주세요."

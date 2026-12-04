@@ -1013,10 +1013,13 @@ class BrowserAgent:
         target = opened[0]
         if not url_allowed(target.get('url')) or browser_origin(target['url']) != browser_origin(source_url):
             return 'EXTERNAL_POPUP'
-        port = self._port()
-        if port is None:
-            return
-        new_page = _Page(f"ws://127.0.0.1:{port}/devtools/page/{target['targetId']}")
+        # The opener already has a verified loopback connection to this Chrome.
+        # A fresh HTTP probe can fail even while that connection is still usable.
+        try:
+            port = opener.ws.sock.getpeername()[1]
+            new_page = _Page(f"ws://127.0.0.1:{port}/devtools/page/{target['targetId']}")
+        except (OSError, BrowserError):
+            return 'POPUP_CONNECTION_LOST'
         try:
             new_page.call('Page.enable', timeout=4)
             new_page.call('Runtime.enable', timeout=4)

@@ -123,6 +123,7 @@ object CloudAgentFinals {
         if(!result.success||result.verification!=VerificationState.VERIFIED){
             val target=label(page?.get("attemptedControl"))?.let { "‘$it’ 버튼" } ?: "누르려던 버튼"
             val destinationFailure=when(label(page?.get("navigationError"))){
+                "POPUP_CONNECTION_LOST"->"새 창과 연결이 끊김"
                 "PAGE_TIMEOUT"->"다음 화면이 안 옴"
                 "PAGE_UNREACHABLE","HTTP_ERROR"->"다음 화면이 안 열림"
                 "TLS_ERROR","HTTPS_REQUIRED"->"다음 화면에 안전하게 못 이어짐"
