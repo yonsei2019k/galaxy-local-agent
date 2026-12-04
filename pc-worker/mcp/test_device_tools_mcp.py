@@ -1,6 +1,7 @@
 """Offline MCP bridge regressions. Fake transports only; no phone/model/credentials."""
 
 import copy
+import http.client
 import io
 import json
 import ssl
@@ -109,6 +110,22 @@ class DirectGatewayTests(unittest.TestCase):
         self.assertTrue(observation["effectVerified"])
         self.assertEqual("PHONE_EXECUTOR", observation["evidenceSource"])
         self.assertEqual(1, len(transport.submissions()))
+
+
+    def test_lost_direct_submission_retains_the_typed_original_receipt(self):
+        transport, clock = FakeTransport(), Clock()
+        transport.responses = [mcp.TransientBridgeInterruption("TRANSPORT_UNAVAILABLE"), receipt()]
+        gateway = mcp.DirectGateway(binding(), transport, clock.now, clock.now, clock.wait, lambda: CALL)
+        gateway.list_tools()
+
+        ok, observation = gateway.call_tool("read_note", {"id": "fixture"})
+
+        self.assertTrue(ok)
+        self.assertTrue(observation["effectVerified"])
+        self.assertEqual(CALL, observation["callId"])
+        self.assertEqual(1, len(transport.submissions()))
+        self.assertEqual([BASE + "/calls/" + CALL],
+                         [path for method, path, _ in transport.calls if "/calls/" in path])
 
 
 def rpc(method, params=None, identifier=1):
@@ -256,13 +273,13 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(3, len(polls))
         self.assertTrue(all(call[1] == BASE + "/calls/" + CALL for call in polls))
 
-    def receipt_transport_error(self, error):
+    def receipt_transport_error(self, error, method="GET", path=BASE + "/calls/" + CALL, body=None):
         transport = mcp.WorkerTransport(binding())
         transport._config = {"port": 12345, "token": "synthetic-token"}
         transport._opener = Mock()
         transport._opener.open.side_effect = error
         with self.assertRaises(mcp.BridgeError) as failure:
-            transport.request("GET", BASE + "/calls/" + CALL)
+            transport.request(method, path, body)
         return failure.exception
 
     def test_interrupted_receipt_get_finishes_claimed_write_and_allows_next_read(self):
@@ -351,6 +368,39 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(CALL, gateway.uncertain_call)
         self.assert_code("PREVIOUS_EFFECT_UNRESOLVED", gateway.call_tool, "read_note", {"id": "x"})
         self.assertEqual(1, len(transport.submissions()))
+
+    def test_lost_submission_response_reads_only_the_original_receipt(self):
+        gateway, transport, _ = fixture()
+        fault = self.receipt_transport_error(http.client.IncompleteRead(b"partial"), "POST", BASE + "/call", {})
+        transport.responses = [fault,
+                               receipt("CLAIMED"), receipt()]
+        result = gateway.call_tool("read_note", {"id": "x"})
+        self.assertTrue(json.loads(result["content"][0]["text"])["effectVerified"])
+        self.assertEqual(1, len(transport.submissions()))
+        self.assertEqual([BASE + "/calls/" + CALL] * 2,
+                         [path for method, path, _ in transport.calls if "/calls/" in path])
+        self.assertIsNone(gateway.uncertain_call)
+
+    def test_lost_submission_without_a_receipt_stays_unresolved(self):
+        gateway, transport, _ = fixture()
+        fault = self.receipt_transport_error(TimeoutError(), "POST", BASE + "/call", {})
+        transport.responses = [fault,
+                               mcp.BridgeError("SESSION_UNAVAILABLE"), receipt()]
+        self.assert_code("SESSION_UNAVAILABLE", gateway.call_tool, "read_note", {"id": "x"})
+        self.assert_code("PREVIOUS_EFFECT_UNRESOLVED", gateway.call_tool, "read_note", {"id": "x"})
+        self.assertEqual(CALL, gateway.uncertain_call)
+        self.assertEqual(1, len(transport.submissions()))
+
+    def test_cancellation_during_lost_submission_never_fetches_the_receipt(self):
+        gateway, transport, _ = fixture()
+        cancelled = threading.Event()
+        transport.on_post = cancelled.set
+        fault = self.receipt_transport_error(ConnectionResetError(), "POST", BASE + "/call", {})
+        transport.responses = [fault, receipt()]
+        self.assert_code("WAIT_CANCELLED_EFFECT_UNKNOWN", gateway.call_tool, "read_note", {"id": "x"}, cancelled)
+        self.assertEqual(1, len(transport.submissions()))
+        self.assertFalse(any("/calls/" in path for _, path, _ in transport.calls))
+        self.assertEqual(CALL, gateway.uncertain_call)
 
     def test_unknown_state_does_not_replay_a_claimed_write(self):
         for state in ("UNKNOWN_EFFECT", "CANCELLED", "UNRECOGNIZED"):
@@ -514,8 +564,12 @@ class PlanTransport(FakeTransport):
         self.status.update(requiresPlan=True, plan=None)
         self.plan_state = "AWAITING_HOST"
         self.on_plan = None
+        self.status_errors = []
 
     def request(self, method, path, body=None, timeout=5):
+        if method == "GET" and path == BASE and self.status_errors:
+            self.calls.append((method, path, body))
+            raise self.status_errors.pop(0)
         if method == "POST" and path == BASE + "/plan":
             self.calls.append((method, path, copy.deepcopy(body)))
             self.status["plan"] = plan_metadata(body, self.plan_state)
@@ -542,6 +596,7 @@ def plan_fixture():
 class PlanTests(unittest.TestCase):
     # Reuse the error assertion without inheriting/rerunning the baseline cases.
     assert_code = GatewayTests.assert_code
+    receipt_transport_error = GatewayTests.receipt_transport_error
 
     def test_agent_budget_is_bounded_and_immutable_including_legacy_sessions(self):
         for limit, planned in ((0, True), (True, True), ("20", True), (129, True), (19, False)):
@@ -807,6 +862,43 @@ class PlanTests(unittest.TestCase):
         self.assertFalse(value["isError"])
         self.assertEqual(1, len(transport.plans()))
         self.assertEqual([], transport.domain_calls())
+
+    def test_plan_acceptance_survives_preflight_and_wait_interruptions(self):
+        gateway, transport, _ = plan_fixture()
+        fault = self.receipt_transport_error(ConnectionResetError(), "GET", BASE)
+        transport.status_errors = [fault]
+        def accept_and_interrupt():
+            transport.status["plan"]["state"] = "ACCEPTED"
+            transport.status_errors = [fault, fault]
+            raise self.receipt_transport_error(TimeoutError(), "POST", BASE + "/plan", {})
+        transport.on_plan = accept_and_interrupt
+        result = gateway.call_tool("plan_task", plan_arguments())
+        self.assertEqual("ACCEPTED", json.loads(result["content"][0]["text"])["state"])
+        self.assertFalse(gateway.call_tool("read_note", {"id": "x"})["isError"])
+        self.assertEqual(1, len(transport.plans()))
+        self.assertEqual(1, len(transport.domain_calls()))
+
+    def test_plan_retry_preserves_cancellation_and_rejection(self):
+        for outcome in ("cancelled", "changed", "rejected"):
+            with self.subTest(outcome=outcome):
+                gateway, transport, clock = plan_fixture()
+                stop = threading.Event()
+                fault = self.receipt_transport_error(ConnectionResetError(), "GET", BASE)
+                transport.on_plan = lambda: transport.status_errors.append(fault)
+                def wait(event, seconds):
+                    clock.wait(event, seconds)
+                    if outcome == "cancelled" and not transport.status_errors:
+                        stop.set()
+                    elif outcome == "changed":
+                        transport.status["plan"]["goal"] = "A different plan"
+                    elif outcome == "rejected":
+                        transport.status["plan"]["state"] = "REJECTED"
+                gateway.wait = wait
+                expected = {"cancelled": "PLAN_WAIT_CANCELLED", "changed": "PLAN_CHANGED",
+                            "rejected": "PLAN_REJECTED"}[outcome]
+                self.assert_code(expected, gateway.call_tool, "plan_task", plan_arguments(), stop)
+                self.assertEqual(1, len(transport.plans()))
+                self.assertEqual([], transport.domain_calls())
 
     def test_transport_plan_endpoint_preserves_fixed_headers_and_disallows_plan_ack(self):
         transport = mcp.WorkerTransport(binding())

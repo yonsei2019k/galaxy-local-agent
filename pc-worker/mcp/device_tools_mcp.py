@@ -7,6 +7,7 @@ Only stdlib is required. stdout is newline-delimited MCP JSON-RPC, never logging
 """
 
 import hashlib
+import http.client
 import json
 import math
 import os
@@ -33,7 +34,8 @@ WORKSPACE_TOOLS = frozenset(("pc_inspect_workspace", "pc_read_file"))
 MAX_DEPTH = 24
 MAX_WAIT_SECONDS = 120
 POLL_SECONDS = 0.25
-RECEIPT_POLL_RETRIES = 2
+READ_RETRIES = 2
+STATUS_READ_SECONDS = 12
 MAX_REJECTED_CALLS = 6
 # Pre-submission rejections caused by the model's own call content.
 COUNTED_REJECTIONS = frozenset({"UNKNOWN_TOOL", "INVALID_ARGUMENTS", "TOOL_OUTSIDE_ACCEPTED_PLAN",
@@ -67,8 +69,8 @@ class BridgeError(Exception):
         return self.code if not self.detail else self.code + ": " + self.detail
 
 
-class ReceiptPollInterrupted(BridgeError):
-    """An already submitted call's read-only status GET lost its connection."""
+class TransientBridgeInterruption(BridgeError):
+    """The exchange lost its connection before delivering a complete response."""
 
 
 def parse_json(raw):
@@ -163,7 +165,7 @@ class WorkerTransport:
     """Fixed loopback TLS origin and DPAPI config, matching local_llm_mcp's loader.
 
     Config and certificates are operator/deployment inputs, never tool arguments.
-    POST failures stay ambiguous. The gateway may reread a known call's receipt.
+    An interrupted POST may be reconciled only through the corresponding read.
     """
 
     def __init__(self, binding, home=None, *, config_loader=None):
@@ -227,10 +229,12 @@ class WorkerTransport:
             code = {401: "UNAUTHORIZED", 403: "SCOPE_REJECTED", 404: "SESSION_UNAVAILABLE",
                     409: "CONFLICT", 410: "SESSION_EXPIRED", 423: "BUSY"}.get(error.code, "HTTP_ERROR")
             raise BridgeError(code) from None
+        except http.client.IncompleteRead:
+            raise TransientBridgeInterruption("TRANSPORT_UNAVAILABLE") from None
         except OSError as error:
             reason = error.reason if isinstance(error, urllib.error.URLError) else error
-            if is_poll and isinstance(reason, (ConnectionError, TimeoutError)):
-                raise ReceiptPollInterrupted("TRANSPORT_UNAVAILABLE") from None
+            if isinstance(reason, (ConnectionError, TimeoutError)):
+                raise TransientBridgeInterruption("TRANSPORT_UNAVAILABLE") from None
             raise BridgeError("TRANSPORT_UNAVAILABLE") from None
         except (ValueError, UnicodeError):
             raise BridgeError("INVALID_RESPONSE") from None
@@ -471,9 +475,7 @@ class Gateway:
     def base(self):
         return "/v1/agent/sessions/" + self.binding.session_id
 
-    def _snapshot(self, snapshot=None):
-        if snapshot is None:
-            snapshot = self.transport.request("GET", self.base)
+    def _snapshot(self, snapshot):
         if (not isinstance(snapshot, dict) or snapshot.get("sessionId") != self.binding.session_id
                 or type(snapshot.get("revision")) is not int
                 or snapshot["revision"] < self.last_revision
@@ -557,7 +559,7 @@ class Gateway:
         return parse_json(json_bytes(plan))
 
     def list_tools(self):
-        catalog, digest = self._snapshot()
+        catalog, digest = self._read_status(threading.Event())
         self.catalog, self.catalog_digest = catalog, digest
         # Copy the wire value: callers cannot mutate the captured schema by reference.
         tools = list(catalog.values())
@@ -593,7 +595,7 @@ class Gateway:
             else:
                 validate_arguments(arguments, self.catalog[name]["inputSchema"])
             checking_proposal = False
-            self._snapshot()  # Reject stale/revoked/changed grants before every enqueue.
+            self._read_status(cancel)  # Reject stale/revoked/changed grants before every enqueue.
             if cancel.is_set():
                 raise BridgeError("CANCELLED_BEFORE_SUBMISSION")
             if virtual_plan:
@@ -614,8 +616,14 @@ class Gateway:
             call_id = canonical_uuid(self.new_id())
             deadline = self.monotonic() + MAX_WAIT_SECONDS
             submitted = True  # An HTTP error after this point may conceal an accepted effect.
-            response = self.transport.request("POST", self.base + "/call",
-                                              {"callId": call_id, "tool": name, "arguments": arguments})
+            receipt_path = self.base + "/calls/" + call_id
+            def time_left():
+                return self._receipt_time_left(cancel, deadline)
+            try:
+                response = self.transport.request("POST", self.base + "/call",
+                                                  {"callId": call_id, "tool": name, "arguments": arguments})
+            except TransientBridgeInterruption:
+                response = self._read_with_retry(receipt_path, cancel, time_left)
             if name in PUBLIC_WEB_READS and response == {
                     "callId": call_id, "state": "SKIPPED", "reason": "PUBLIC_READ_REPEAT"}:
                 return self.format_result({"error": "PUBLIC_READ_REPEAT", "detail":
@@ -629,20 +637,11 @@ class Gateway:
                     "or choose a different permitted target."}, failed=True)
             sequence = None
             while True:
-                self._receipt_time_left(cancel, deadline)
+                time_left()
                 outcome, sequence = self._call_response(response, call_id, sequence, name, sequence_before_submission)
                 if outcome is not None:
                     return outcome
-                for attempt in range(RECEIPT_POLL_RETRIES + 1):
-                    delay = min(POLL_SECONDS * 2 ** attempt, self._receipt_time_left(cancel, deadline))
-                    self.wait(cancel, delay)
-                    timeout = min(5, self._receipt_time_left(cancel, deadline))
-                    try:
-                        response = self.transport.request("GET", self.base + "/calls/" + call_id, timeout=timeout)
-                        break
-                    except ReceiptPollInterrupted:
-                        if attempt == RECEIPT_POLL_RETRIES:
-                            raise
+                response = self._read_with_retry(receipt_path, cancel, time_left, wait_first=True)
         except Exception as error:
             if submitted:
                 self.uncertain_call = call_id
@@ -654,16 +653,43 @@ class Gateway:
         finally:
             self._call_lock.release()
 
+    def _read_with_retry(self, path, cancel, time_left, *, wait_first=False):
+        delay = POLL_SECONDS if wait_first else 0
+        for attempt in range(READ_RETRIES + 1):
+            if delay:
+                self.wait(cancel, min(delay, time_left()))
+            try:
+                return self.transport.request("GET", path, timeout=min(5, time_left()))
+            except TransientBridgeInterruption:
+                if attempt == READ_RETRIES:
+                    raise
+                delay = max(POLL_SECONDS, delay * 2)
+
+    def _read_status(self, cancel):
+        deadline = self.monotonic() + STATUS_READ_SECONDS
+        def time_left():
+            if cancel.is_set():
+                raise BridgeError("CANCELLED_BEFORE_SUBMISSION")
+            return self._time_left(deadline, "TRANSPORT_UNAVAILABLE", "SESSION_EXPIRED")
+        response = self._read_with_retry(self.base, cancel, time_left)
+        time_left()
+        return self._snapshot(response)
+
+    def _time_left(self, deadline, timeout_code, expiry_code):
+        remaining = deadline - self.monotonic()
+        if self.expires_at is not None:
+            grant_remaining = self.expires_at / 1000 - self.wall_clock()
+            if grant_remaining <= 0:
+                raise BridgeError(expiry_code)
+            remaining = min(remaining, grant_remaining)
+        if remaining <= 0:
+            raise BridgeError(timeout_code)
+        return remaining
+
     def _receipt_time_left(self, cancel, deadline):
         if cancel.is_set():
             raise BridgeError("WAIT_CANCELLED_EFFECT_UNKNOWN")
-        grant_remaining = self.expires_at / 1000 - self.wall_clock()
-        if grant_remaining <= 0:
-            raise BridgeError("SESSION_EXPIRED_EFFECT_UNKNOWN")
-        remaining = deadline - self.monotonic()
-        if remaining <= 0:
-            raise BridgeError("WAIT_TIMEOUT_EFFECT_UNKNOWN")
-        return min(grant_remaining, remaining)
+        return self._time_left(deadline, "WAIT_TIMEOUT_EFFECT_UNKNOWN", "SESSION_EXPIRED_EFFECT_UNKNOWN")
 
     def _check_plan_proposal(self, arguments):
         if self.proposed_plan is not None and json_bytes(arguments) != json_bytes(self.proposed_plan):
@@ -676,20 +702,25 @@ class Gateway:
     def _plan_task(self, arguments, cancel):
         self.proposed_plan = parse_json(json_bytes(arguments))
         deadline = self.monotonic() + MAX_WAIT_SECONDS
-        if self.plan is None:
-            response = self.transport.request("POST", self.base + "/plan", self.proposed_plan)
-            if not isinstance(response, dict):
-                raise BridgeError("INVALID_PLAN_METADATA")
-            self._snapshot(response)
-            if self.plan is None:
-                raise BridgeError("INVALID_PLAN_METADATA")
-        while True:
+        def time_left():
             if cancel.is_set():
                 raise BridgeError("PLAN_WAIT_CANCELLED")
-            if self.wall_clock() * 1000 >= self.expires_at:
-                raise BridgeError("SESSION_EXPIRED")
-            if self.monotonic() >= deadline:
-                raise BridgeError("PLAN_WAIT_TIMEOUT")
+            return self._time_left(deadline, "PLAN_WAIT_TIMEOUT", "SESSION_EXPIRED")
+        if self.plan is None:
+            try:
+                response = self.transport.request("POST", self.base + "/plan", self.proposed_plan)
+            except TransientBridgeInterruption as error:
+                self._snapshot(self._read_with_retry(self.base, cancel, time_left))
+                if self.plan is None:
+                    raise error
+            else:
+                if not isinstance(response, dict):
+                    raise BridgeError("INVALID_PLAN_METADATA")
+                self._snapshot(response)
+                if self.plan is None:
+                    raise BridgeError("INVALID_PLAN_METADATA")
+        while True:
+            time_left()
             if self.plan["state"] == "REJECTED":
                 raise BridgeError("PLAN_REJECTED")
             if self.plan["state"] == "ACCEPTED":
@@ -698,14 +729,7 @@ class Gateway:
                     "requiredTools": self.plan["requiredTools"], "constraints": self.plan["constraints"],
                     "evidenceSource": "PHONE_PLAN_ACK", "effectVerified": False}
                 return self.format_result(payload)
-            self.wait(cancel, min(POLL_SECONDS, max(0, deadline - self.monotonic())))
-            if cancel.is_set():
-                raise BridgeError("PLAN_WAIT_CANCELLED")
-            if self.wall_clock() * 1000 >= self.expires_at:
-                raise BridgeError("SESSION_EXPIRED")
-            if self.monotonic() >= deadline:
-                raise BridgeError("PLAN_WAIT_TIMEOUT")
-            self._snapshot()
+            self._snapshot(self._read_with_retry(self.base, cancel, time_left, wait_first=True))
 
     def _call_response(self, response, call_id, sequence, tool, sequence_before_submission):
         if (not isinstance(response, dict) or set(response) - {"callId", "sequence", "state", "result", "resultSource"}

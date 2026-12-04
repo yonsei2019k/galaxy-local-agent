@@ -1224,11 +1224,13 @@ class AgentBridgePlanTests(unittest.TestCase):
         self.assertTrue(self.broker.read_recovery_context(
             self.owner, self.sid, self.phone, before_plan=True)["readBudgetExhausted"])
 
-    def test_mcp_completes_the_negotiated_budget_after_a_lost_receipt(self):
+    def test_mcp_completes_the_negotiated_budget_after_lost_responses(self):
         self.owner = uid()
         self.grant["parentRunId"] = self.owner
         self._register(20)
         submissions = []
+        lost_proposal = []
+        lost_submission = []
         lost_receipts = []
 
         def exchange(method, path, body=None, timeout=5):
@@ -1238,26 +1240,33 @@ class AgentBridgePlanTests(unittest.TestCase):
             if method == "POST" and suffix == "/plan":
                 approval = {"planDigest": value["plan"]["planDigest"], "accepted": True}
                 self.assertEqual(200, self.phone_request("POST", "/plan-ack", approval)[0])
+                lost_proposal.append(approval["planDigest"])
+                raise mcp.TransientBridgeInterruption("TRANSPORT_UNAVAILABLE")
             if method == "POST" and suffix == "/call":
                 submissions.append(body)
                 _, ack = self.claim(body)
                 self.assertEqual(200, self.post_result(body, ack)[1][0])
+                if value["sequence"] == 19:
+                    lost_submission.append(value["callId"])
+                    raise mcp.TransientBridgeInterruption("TRANSPORT_UNAVAILABLE")
             if suffix.startswith("/calls/") and value["sequence"] == 19 and not lost_receipts:
                 lost_receipts.append(value["callId"])
-                raise mcp.ReceiptPollInterrupted("TRANSPORT_UNAVAILABLE")
+                raise mcp.TransientBridgeInterruption("TRANSPORT_UNAVAILABLE")
             return value
 
         gateway = mcp.Gateway(mcp.Binding(self.sid, self.owner, self.agent), SimpleNamespace(request=exchange),
                               wall_clock=lambda: self.clock.epoch() / 1000, wait=lambda event, seconds: None)
         gateway.list_tools()
-        gateway.call_tool("plan_task", self.plan(["get_current_datetime", "save_note"]))
+        proposal = gateway.call_tool("plan_task", self.plan(["get_current_datetime", "save_note"]))
+        self.assertEqual(lost_proposal, [json.loads(proposal["content"][0]["text"])["planDigest"]])
         for sequence in range(1, 21):
             tool = "save_note" if sequence == 19 else "get_current_datetime"
             result = gateway.call_tool(tool, {"content": "fixture"} if sequence == 19 else {})
             evidence = json.loads(result["content"][0]["text"])
             self.assertEqual((sequence, True, submissions[-1]["callId"]),
                              (evidence["sequence"], evidence["effectVerified"], evidence["callId"]))
-        self.assertEqual([submissions[18]["callId"]], lost_receipts)
+        self.assertEqual([submissions[18]["callId"]], lost_submission)
+        self.assertEqual(lost_submission, lost_receipts)
         self.assertEqual(1, sum(call["tool"] == "save_note" for call in submissions))
         self.assertEqual(20, len({call["callId"] for call in submissions}))
         with self.assertRaisesRegex(mcp.BridgeError, "CALL_BUDGET"):
