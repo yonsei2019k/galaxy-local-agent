@@ -12,7 +12,10 @@ export const CHARACTER_FILTER_MIN_SIZE = 33
 // Shapes follow the approved concept's critter(): shaded by gradients and soft shadows, never outlined.
 const HOOD = 'M100 34 C152 34 178 66 178 116 C178 164 150 188 100 188 C50 188 22 164 22 116 C22 66 48 34 100 34Z'
 
-export function Character({ choice, state: stateProp = 'none', situation, size, decorative, wiggle = 0 }: {
+/** The name used when the owner has not chosen another one. */
+export const DEFAULT_CHARACTER_NAME = '집순이'
+
+export function Character({ choice, state: stateProp = 'none', situation, size, decorative, wiggle = 0, name: displayName = DEFAULT_CHARACTER_NAME }: {
   choice: CharacterChoice
   state?: CharacterState
   /** Situation from real app state; when given it picks the prop layer, face and motion. */
@@ -20,13 +23,15 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
   size: number
   decorative?: boolean
   wiggle?: number
+  /** Display name for the accessible label (renaming arrives with the 나의 집순이 screen). */
+  name?: string
 }) {
   const c = PALETTES[choice.color] ?? PALETTES.butter
   const look = situation ? SITUATION_LOOK[situation] : undefined
   const state = look?.state ?? stateProp
   const exprKey: CharacterFace = look?.face ?? (state === 'none' ? choice.expr : STATE_EXPR[state])
   const e = EXPRESSIONS[exprKey]
-  const a11y = decorative ? { 'aria-hidden': true as const } : { role: 'img' as const, 'aria-label': '집순이' }
+  const a11y = decorative ? { 'aria-hidden': true as const } : { role: 'img' as const, 'aria-label': displayName.trim() || DEFAULT_CHARACTER_NAME }
   const { ref, reduced, visible } = useVisibleMotion<SVGSVGElement>()
   // One page shows several 집순이 at once, so every gradient and filter id is per instance.
   const uid = `zc${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
@@ -38,6 +43,7 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
   const shade = mixHex(c.fill, c.dark, 0.6)
   const edge = mixHex(c.dark, '#372D45', 0.22)
   const inner = mixHex(c.light, '#FFFFFF', 0.25)
+  const rim = mixHex(c.light, '#FFFFFF', 0.3)
   const face = choice.color === 'snow' || choice.color === 'grey' ? '#FFF8EF' : '#FFF1E4'
   return (
     <svg ref={ref} className={`character character--state-${state}${situation ? ` character--sit-${situation}` : ''}${size > 32 ? ' character--full-motion' : ''}`}
@@ -55,10 +61,11 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
           <stop stopColor={c.dark} /><stop offset=".42" stopColor={shade} />
           <stop offset=".85" stopColor={c.light} /><stop offset="1" stopColor={inner} />
         </linearGradient>
-        <linearGradient id={id('reflection')} x1="0%" y1="0%" x2="92%" y2="80%">
-          <stop stopColor="#FFFFFF" stopOpacity=".87" /><stop offset=".54" stopColor="#FFFFFF" stopOpacity=".50" />
-          <stop offset="1" stopColor="#FFFFFF" stopOpacity=".06" />
+        <linearGradient id={id('coat')} x1="0" y1="0" x2="0" y2="1">
+          <stop stopColor="#FFFFFF" stopOpacity=".42" /><stop offset=".32" stopColor="#FFFFFF" stopOpacity=".06" />
+          <stop offset=".36" stopColor="#FFFFFF" stopOpacity="0" />
         </linearGradient>
+        <clipPath id={id('body')}><path d={HOOD} /></clipPath>
         <linearGradient id={id('eye')} x1="0%" y1="0%" x2="0%" y2="100%">
           <stop stopColor="#4C3C49" /><stop offset=".45" stopColor={INK} />
           <stop offset=".78" stopColor="#201A24" /><stop offset="1" stopColor="#66505B" />
@@ -130,10 +137,21 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
         <circle cx="87" cy="178" r="4.2" fill={url('hood')} />
         <circle cx="112" cy="177" r="4.2" fill={url('hood')} />
       </g>
-      <g data-layer="gloss" fill={url('reflection')}>
-        {filtered && <path d="M37 83 C43 59 71 39 100 40 C82 44 74 52 66 59 C52 70 44 75 37 83Z" filter={soft} opacity=".90" />}
-        <path d="M45 73 C49 63 61 53 71 49 C75 48 76 50 73 53 C66 59 59 64 53 71 C47 78 43 79 45 73Z" />
-        {filtered && <path d="M79 48 Q83 43 90 43 Q92 44 89 46 Q83 50 79 49Z" />}
+      {/* Glazed finish from the concept's critter(): a clear coat over the top, a rim light along the bottom
+          edge and a sweep band, all clipped to the hood; then the speculars, which drift with a turn. */}
+      <g data-layer="coat" clipPath={url('body')}>
+        <path d={HOOD} fill={url('coat')} />
+        <path data-layer="rim-light" d="M30 150 C60 196 140 196 170 150" fill="none" stroke={rim}
+          strokeWidth={filtered ? 7 : 5} strokeLinecap="round" opacity={filtered ? .55 : .4} filter={soft} />
+        {/* The sweep needs the blur, so small figures leave it out; character.css shows it only while motion is allowed. */}
+        {filtered && <g className="character-sweep" data-layer="sweep">
+          <rect x="-40" y="0" width="34" height="220" fill="#FFFFFF" opacity=".38" transform="skewX(-18)" filter={soft} />
+        </g>}
+      </g>
+      <g data-layer="gloss" fill="#FFFFFF">
+        {filtered && <ellipse data-layer="specular-soft" cx="66" cy="58" rx="26" ry="12" transform="rotate(-30 66 58)" opacity=".55" filter={soft} />}
+        <ellipse data-layer="specular" cx="60" cy="56" rx="9" ry="4.2" transform="rotate(-30 60 56)" opacity=".95" />
+        <circle data-layer="glint" cx="150" cy="78" r="3" opacity=".8" />
       </g>
       </g>
       </g>

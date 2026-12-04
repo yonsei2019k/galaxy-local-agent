@@ -3,6 +3,7 @@ import './work.css'
 import { withStickers } from '../icons/Sticker'
 import type { RunProgress, Task } from '../bridge'
 import { Character } from '../character/Character'
+import { CHARACTER_SIZE } from '../character/characterSizes'
 import { useCharacter } from '../character/useCharacter'
 import { situationForPhase } from '../character/useCharacterMood'
 import { detailLine, workPresentation } from './workPresentation'
@@ -45,7 +46,7 @@ export function WorkCard({ task, onOpen }: { task: Task; onOpen(taskId: string):
     <button type="button" id={`work-${task.id}`} className={`work-card work-card--${presentation.tone}`}
       onClick={() => onOpen(task.id)}>
       <span className={`work-icon${justFinished ? ' work-icon--just-finished' : ''}`}>
-        <Character choice={character} situation={situationForPhase(task.phase)} size={40} decorative />
+        <Character choice={character} situation={situationForPhase(task.phase)} size={CHARACTER_SIZE.workCard} decorative />
       </span>
       <span className="work-text">
         <span className="work-title" dir="auto">{withStickers(task.label || '작업')}</span>

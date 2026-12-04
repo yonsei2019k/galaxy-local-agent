@@ -1,10 +1,11 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Character } from './Character'
+import { Character, DEFAULT_CHARACTER_NAME } from './Character'
 import { CharacterPicker } from './CharacterPicker'
+import { CHARACTER_SIZE, COMPACT_HEIGHT_MAX, useEmptyStateCharacterSize } from './characterSizes'
 import {
-  DEFAULT_CHARACTER, EXPR_OPTIONS, INK, SITUATION_LOOK, isCharacterChoice, mixHex,
+  COLORS, DEFAULT_CHARACTER, EXPR_OPTIONS, INK, SITUATION_LOOK, isCharacterChoice, mixHex,
   type CharacterChoice, type CharacterSituation,
 } from './characterData'
 import { STORAGE_KEY, useCharacter, resetCharacterStoreForTest } from './useCharacter'
@@ -101,6 +102,75 @@ describe('Character', () => {
     act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={64} />))
     expect(host.querySelector('filter')).not.toBeNull()
     expect(host.querySelectorAll('[filter]').length).toBeGreaterThan(0)
+  })
+
+  it('glazesEveryVariantAndColorInsideTheHood', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    for (const variant of ['bear', 'cat', 'bunny'] as const) {
+      for (const color of COLORS.map(item => item.id)) {
+        act(() => root.render(<Character choice={{ variant, color, expr: 'basic' }} size={120} />))
+        const coat = host.querySelector('[data-layer="coat"]')!
+        const clipId = coat.getAttribute('clip-path')!.slice(5, -1)
+        expect(host.querySelector(`clipPath[id="${clipId}"] path`), `${variant}/${color}`).not.toBeNull()
+        const coatFill = coat.querySelector(':scope > path')!.getAttribute('fill')!.slice(5, -1)
+        const stops = [...host.querySelectorAll(`[id="${coatFill}"] stop`)]
+        expect(stops[0].getAttribute('stop-color')).toBe('#FFFFFF')
+        expect(stops.at(-1)!.getAttribute('stop-opacity')).toBe('0')
+        expect(Number(stops.at(-1)!.getAttribute('offset'))).toBeLessThanOrEqual(.36)
+        expect(coat.querySelector('[data-layer="rim-light"]')).not.toBeNull()
+        expect(coat.querySelector('[data-layer="sweep"]')).not.toBeNull()
+        for (const layer of ['specular', 'specular-soft', 'glint']) {
+          expect(host.querySelector(`[data-layer="gloss"] [data-layer="${layer}"]`), `${variant}/${color}/${layer}`).not.toBeNull()
+        }
+      }
+    }
+    vi.unstubAllGlobals()
+  })
+
+  it('dropsTheSweepAndBlurOnSmallOrReducedFigures', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={32} decorative />))
+    expect(host.querySelector('[data-layer="sweep"]')).toBeNull()
+    expect(host.querySelector('[data-layer="specular-soft"]')).toBeNull()
+    expect(host.querySelector('[data-layer="specular"]')).not.toBeNull()
+    expect(host.querySelector('[data-layer="rim-light"]')).not.toBeNull()
+    expect(host.querySelector('[filter]')).toBeNull()
+    vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }))
+    act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={200} />))
+    // Reduced motion keeps the still glaze; character.css only shows the sweep on animated figures.
+    expect(host.querySelector('.character')?.getAttribute('data-animated')).toBe('false')
+    expect(host.querySelector('[data-layer="sweep"]')?.getAttribute('class')).toBe('character-sweep')
+    expect(host.querySelector('[data-layer="coat"]')).not.toBeNull()
+    vi.unstubAllGlobals()
+  })
+
+  it('labelsTheFigureWithTheDisplayName', () => {
+    act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={80} name="콩이" />))
+    expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('콩이')
+    act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={80} name="  " />))
+    expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe(DEFAULT_CHARACTER_NAME)
+    expect(DEFAULT_CHARACTER_NAME).toBe('집순이')
+  })
+
+  it('usesTheSharedSizesAndTheShortScreenEmptyState', () => {
+    expect(CHARACTER_SIZE).toEqual({ header: 44, emptyState: 168, emptyStateCompact: 132, workCard: 44, drawerCard: 40, myCharacter: 200 })
+    const queries: string[] = []
+    let compact = false
+    vi.stubGlobal('matchMedia', (query: string) => {
+      queries.push(query)
+      return { matches: query.includes('max-height') && compact, addEventListener() {}, removeEventListener() {} }
+    })
+    const log: { size?: number } = {}
+    function Hero() { log.size = useEmptyStateCharacterSize(); return null }
+    act(() => root.render(<Hero />))
+    expect(log.size).toBe(168)
+    expect(queries).toContain(`(max-height: ${COMPACT_HEIGHT_MAX}px)`)
+    act(() => root.unmount())
+    root = createRoot(host)
+    compact = true
+    act(() => root.render(<Hero />))
+    expect(log.size).toBe(132)
+    vi.unstubAllGlobals()
   })
 
   it('storageFailureFallsBackToDefault', () => {

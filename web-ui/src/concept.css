@@ -84,7 +84,6 @@
 /* Short phones: a smaller 집순이 and tighter hero so the suggestions keep clear space above the composer. */
 @media (max-height: 700px) {
   .welcome--plain .welcome-hero { gap: 6px; padding-block: 4px; }
-  .welcome--plain .welcome-character .character { width: 92px; height: 92px; }
   .welcome--plain h1 { font-size: 20px; }
   .welcome--plain .room-suggestions { margin-top: var(--space-2); }
   .welcome--plain .suggestion-chip { min-height: 46px; padding-block: 10px; }
@@ -167,14 +166,14 @@
   box-shadow: var(--shadow-card);
 }
 .workspace--single .work-card {
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   gap: 12px;
   min-height: 64px;
   padding: 12px 14px 12px 12px;
 }
 .workspace--single .work-card:hover { background: var(--color-surface-sunken); }
-.workspace--single .work-icon { width: 40px; height: 40px; border-radius: 0; background: transparent; }
-.workspace--single .work-icon .character { display: block; width: 40px; height: 40px; }
+.workspace--single .work-icon { width: 44px; height: 44px; border-radius: 0; background: transparent; }
+.workspace--single .work-icon .character { display: block; width: 44px; height: 44px; }
 .workspace--single .work-title { font-size: 15px; font-weight: var(--fw-bold); line-height: 1.35; color: var(--color-ink); }
 /* One grey line under the title; only the phase word carries a color (진행 중 ink, 실패 and checks coral). */
 .workspace--single .work-meta {
@@ -205,7 +204,7 @@
 /* Keep the face and report in separate columns. */
 .workspace--single .execution-report {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   column-gap: 12px;
   margin-block: 12px 0;
   padding: 12px 14px 12px 12px;
@@ -213,8 +212,8 @@
   line-height: 1.5;
 }
 .execution-report-face { display: none; }
-.workspace--single .execution-report-face { display: block; grid-row: 1 / span 3; width: 40px; height: 40px; }
-.workspace--single .execution-report-face .character { display: block; width: 40px; height: 40px; }
+.workspace--single .execution-report-face { display: block; grid-row: 1 / span 3; width: 44px; height: 44px; }
+.workspace--single .execution-report-face .character { display: block; width: 44px; height: 44px; }
 .workspace--single .execution-report > :not(.execution-report-face) { grid-column: 2; min-width: 0; }
 .workspace--single .execution-report > strong { font-size: 15px; font-weight: var(--fw-bold); color: var(--color-ink); line-height: 1.35; }
 .workspace--single .execution-report ol { margin-top: 4px; padding-inline-start: 1.3em; color: var(--color-text-sub); }
@@ -223,7 +222,7 @@
 .workspace--single details.execution-report > summary { margin-inline-start: 52px; }
 .workspace--single .execution-report-content {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-columns: 44px minmax(0, 1fr);
   column-gap: 12px;
   align-items: start;
 }
