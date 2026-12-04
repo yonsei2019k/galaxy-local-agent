@@ -68,6 +68,30 @@ class BrowserStartup(unittest.TestCase):
         spawn.assert_not_called()
         self.assertIs(agent.process, process)
 
+    def test_published_port_gets_one_bounded_grace_period_without_relaunch(self):
+        for late_port in (8123, None):
+            with self.subTest(late_port=late_port), tempfile.TemporaryDirectory() as profile:
+                agent = b.BrowserAgent(profile=profile)
+                agent.process = process = Mock()
+                process.poll.return_value = None
+                (agent.profile / "DevToolsActivePort").write_text("8123\n/devtools/browser/fixture\n", encoding="ascii")
+                url = "ws://127.0.0.1:8123/devtools/page/fixture"
+                response = [{"type": "page", "webSocketDebuggerUrl": url}]
+                with (patch.object(agent, "_port", side_effect=[None, late_port]),
+                      patch.object(b.time, "monotonic", side_effect=[0, 21, 21, 21.1, 28]),
+                      patch.object(b.time, "sleep"), patch.object(b.subprocess, "Popen") as spawn,
+                      patch.object(b, "_Page") as page, patch.object(agent, "_devtools_json", return_value=response)):
+                    if late_port is not None:
+                        agent._ensure()
+                        page.assert_called_once_with(url)
+                    else:
+                        with self.assertRaises(b.BrowserError) as raised:
+                            agent._ensure()
+                        self.assertEqual("BROWSER_START_FAILED", raised.exception.code)
+                        page.assert_not_called()
+                spawn.assert_not_called()
+                self.assertIs(agent.process, process)
+
 
 class WorkSessions(unittest.TestCase):
     def test_unrelated_work_continues_while_another_profile_is_closing(self):

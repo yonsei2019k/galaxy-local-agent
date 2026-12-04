@@ -978,6 +978,15 @@ class BrowserAgent:
             pass
         return None
 
+    def _wait_for_port(self, seconds):
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            time.sleep(0.3)
+            port = self._port()
+            if port is not None:
+                return port
+        return None
+
     def _ensure(self):
         if self.page is not None:
             try: self.page.evaluate('1', timeout=5); return
@@ -995,9 +1004,10 @@ class BrowserAgent:
                                              '--disable-sync', '--mute-audio', 'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                              creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
         if port is None:
-            deadline = time.monotonic() + 20
-            while port is None and time.monotonic() < deadline:
-                time.sleep(0.3); port = self._port()
+            port = self._wait_for_port(20)
+            if port is None and self.process.poll() is None and (self.profile / 'DevToolsActivePort').is_file():
+                # Chromium can publish the port before the matching control endpoint is ready.
+                port = self._wait_for_port(6)
             if port is None: raise BrowserError('BROWSER_START_FAILED', 503)
         targets = self._devtools_json(port, "/json/list")
         pages = [t for t in targets if t.get('type') == 'page' and t.get('webSocketDebuggerUrl')]
