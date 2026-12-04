@@ -39,7 +39,7 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check playwright==1.65.2
           python -c "from pathlib import Path; from playwright.sync_api import sync_playwright; from browser_agent import CHROME_CANDIDATES; assert any(Path(p).is_file() for p in CHROME_CANDIDATES), 'Chrome or Edge is required'"
-          python -X utf8 -m unittest test_browser_agent test_owner_browser_login test_browser_session_vault
+          python -X utf8 -m unittest test_browser_agent test_owner_browser_login test_browser_session_vault test_worker_supervisor
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 75

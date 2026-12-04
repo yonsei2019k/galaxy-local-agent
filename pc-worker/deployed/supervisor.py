@@ -1,26 +1,86 @@
 """Keeps the ZipHap compute worker alive across crashes. Started at sign-in; never touches other processes."""
-import os,pathlib,subprocess,time
-HOME=pathlib.Path(r'D:\ZipHap\Compute');WORKER=HOME/'worker'
-# security.py derives HOME from LOCALAPPDATA/ZipHap/Compute.
-ENV=dict(os.environ,LOCALAPPDATA='D:\\')
-LOG=HOME/'supervisor.log'
-def note(text):
-    with LOG.open('a',encoding='utf-8') as f:f.write(time.strftime('%Y-%m-%d %H:%M:%S ')+text+'\n')
-def running():
-    pid=HOME/'worker.pid'
-    if not pid.exists():return False
-    out=subprocess.run(['tasklist','/FI',f'PID eq {pid.read_text().strip()}','/FI','IMAGENAME eq pythonw.exe','/NH'],capture_output=True,text=True,creationflags=0x08000000).stdout
-    return 'pythonw.exe' in out
-# Check both subscription CLIs without making a model request at sign-in.
-probe=WORKER/'provider_startup.py'
-if probe.is_file():
-    subprocess.Popen([str(HOME/'python/pythonw.exe'),'-E','-s',str(probe)],cwd=WORKER,env=ENV,
-                     creationflags=0x08000008,close_fds=True)
-delay=2
-while True:
-    if running():delay=2
-    else:
-        note('starting worker')
-        subprocess.Popen([str(HOME/'python/pythonw.exe'),'-E','-s',str(WORKER/'server.py')],cwd=WORKER,env=ENV,creationflags=0x08000008,close_fds=True)
-        time.sleep(delay);delay=min(delay*2,60)
-    time.sleep(10)
+import json
+import os
+from pathlib import Path
+import subprocess
+import time
+
+HOME = Path(r'D:\ZipHap\Compute')
+NO_WINDOW = 0x08000000
+
+
+def worker_command(home, script='server.py'):
+    return [str(home / 'python/pythonw.exe'), '-E', '-s', str(home / 'worker' / script)]
+
+
+def worker_process(pid):
+    script = (
+        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); "
+        f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId = {pid}' -ErrorAction Stop; "
+        "if ($null -eq $p) { 'null' } "
+        "else { $p | Select-Object Name,ExecutablePath,CommandLine | ConvertTo-Json -Compress }"
+    )
+    result = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script],
+                            capture_output=True, encoding='utf-8', timeout=5, check=True,
+                            creationflags=NO_WINDOW)
+    return json.loads(result.stdout)
+
+
+def running(home=HOME, lookup=worker_process):
+    """True for the worker, False if absent, None when the process could not be verified."""
+    try:
+        text = (home / 'worker.pid').read_text(encoding='ascii').strip()
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeError):
+        return None
+    if not text.isascii() or not text.isdecimal() or len(text) > 10 or not 0 < int(text) < 2**32:
+        return False
+    try:
+        process = lookup(int(text))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if process is None:
+        return False
+    if not isinstance(process, dict) or not isinstance(process.get('Name'), str):
+        return None
+    if process['Name'].casefold() != 'pythonw.exe':
+        return False
+    executable, command_line = process.get('ExecutablePath'), process.get('CommandLine')
+    if not isinstance(executable, str) or not executable or not isinstance(command_line, str) or not command_line:
+        return None
+    expected = worker_command(home)
+    return (os.path.normcase(executable) == os.path.normcase(expected[0])
+            and command_line.casefold() == subprocess.list2cmdline(expected).casefold())
+
+
+def main():
+    worker = HOME / 'worker'
+    # security.py derives HOME from LOCALAPPDATA/ZipHap/Compute.
+    env = dict(os.environ, LOCALAPPDATA=str(HOME.parent.parent))
+
+    def launch(script):
+        return subprocess.Popen(worker_command(HOME, script), cwd=worker, env=env,
+                                creationflags=NO_WINDOW | 8, close_fds=True)
+
+    # Check both subscription CLIs without making a model request at sign-in.
+    if (worker / 'provider_startup.py').is_file():
+        launch('provider_startup.py')
+    started = None
+    delay = 2
+    while True:
+        if started is None or started.poll() is not None:
+            state = running()
+            if state is True:
+                delay = 2
+            elif state is False:
+                with (HOME / 'supervisor.log').open('a', encoding='utf-8') as log:
+                    log.write(time.strftime('%Y-%m-%d %H:%M:%S ') + 'starting worker\n')
+                started = launch('server.py')
+                time.sleep(delay)
+                delay = min(delay * 2, 60)
+        time.sleep(10)
+
+
+if __name__ == '__main__':
+    main()
