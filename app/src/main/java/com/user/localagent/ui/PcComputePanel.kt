@@ -18,6 +18,7 @@ import com.user.localagent.compute.PcLocalNetwork
 import com.user.localagent.compute.PcPairingClient
 import com.user.localagent.compute.PcCandidate
 import com.user.localagent.compute.PcPairingChallenge
+import com.user.localagent.core.PcComputeContract
 import kotlinx.coroutines.*
 
 @Composable fun PcComputePanel(busy:Boolean,
@@ -133,15 +134,26 @@ import kotlinx.coroutines.*
     var challenge by remember{mutableStateOf<PcPairingChallenge?>(null)}
     var code by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf("같은 와이파이의 PC를 찾습니다.")}
-    fun scan(){scope.launch{
+    var showAddress by remember{mutableStateOf(false)}
+    var address by remember{mutableStateOf("")}
+    fun scan(target:String?=null){scope.launch{
         busy=true;challenge=null;candidates=emptyList()
-        try{candidates=client.discover();status=if(candidates.isEmpty())"PC를 찾지 못했습니다. PC 작업기가 켜져 있고 같은 공유기에 연결돼 있는지 확인해주세요."else"연결할 PC를 선택해주세요."}
+        status=if(target==null)"같은 와이파이의 PC를 찾습니다." else "입력한 주소에서 PC를 확인하고 있어요."
+        try{
+            candidates=client.discover(target)
+            status=when {
+                candidates.isNotEmpty()->"연결할 PC를 선택해주세요."
+                target==null->"자동으로 PC를 찾지 못했어요. 같은 와이파이를 확인하거나 PC 주소를 입력해 주세요."
+                else->"이 주소에서 PC 작업기가 응답하지 않았어요. PC가 켜져 있는지와 네트워크 연결을 확인해 주세요."
+            }
+            if(candidates.isNotEmpty())showAddress=false
+        }
         catch(cancel:CancellationException){throw cancel}catch(_:Exception){status="PC를 검색하지 못했습니다. 로컬 네트워크 권한과 PC 방화벽을 확인해주세요."}
         finally{busy=false}
     }}
     LaunchedEffect(Unit){scan()}
     AlertDialog(onDismissRequest=onDismiss,title={Text("내 PC 연결")},text={Column(Modifier.verticalScroll(rememberScrollState()).testTag("pc_pairing_dialog"),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        Text("같은 공유기의 PC를 찾은 뒤, 그 PC에 표시되는 일회용 코드를 입력합니다. 한 번 연결하면 다음부터 자동으로 확인합니다.")
+        Text("PC를 찾으면 PC 화면에 뜨는 일회용 코드를 입력해 주세요. 한 번 연결하면 다음부터 자동으로 확인합니다.")
         Text(status)
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(challenge==null)candidates.forEach{candidate->ZipOutlinedButton(enabled=!busy,onClick={scope.launch{
@@ -158,6 +170,17 @@ import kotlinx.coroutines.*
                 catch(cancel:CancellationException){throw cancel}catch(_:Exception){status="연결 코드를 확인하지 못했습니다. PC의 코드와 유효 시간을 확인해주세요."}
                 finally{busy=false}
             }},modifier=Modifier.fillMaxWidth().testTag("pc_pair_confirm")){Text("이 PC 연결")}
+        }
+        if(challenge==null && showAddress){
+            ZipOutlinedTextField(value=address,onValueChange={if(it.length<=15)address=it},
+                label={Text("PC 주소")},placeholder={Text("로컬 네트워크 또는 Tailscale IPv4")},
+                singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth().testTag("pc_pair_address"))
+            ZipOutlinedButton(enabled=!busy&&PcComputeContract.privateIpv4(address.trim()),
+                onClick={scan(address.trim())},modifier=Modifier.fillMaxWidth().testTag("pc_pair_find_by_address")){
+                Text("이 주소로 찾기")
+            }
+        }else if(challenge==null && candidates.isEmpty()){
+            TextButton(enabled=!busy,onClick={showAddress=true}){Text("PC 주소로 찾기")}
         }
         TextButton(enabled=!busy,onClick={scan()}){Text("PC 다시 찾기")}
         TextButton(enabled=!busy,onClick=onImport){Text("연결 파일 가져오기 · 고급")}

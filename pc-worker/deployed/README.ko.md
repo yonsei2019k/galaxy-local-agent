@@ -6,6 +6,8 @@
 
 초기 페어링에는 OpenSSL이 필요하다. 설치 폴더의 `bin/openssl.exe`, 기존 Git의 OpenSSL, 시스템 경로 순서로 찾는다. 별도로 준비한 실행 파일을 쓰려면 `ZIPHAP_OPENSSL`에 절대 경로를 지정한다. 초기 구성이 중단되면 다시 실행할 수 있다. 이미 페어링된 인증서 또는 키가 빠졌다면 기존 연결 자료를 덮어쓰지 않고 오류를 표시한다.
 
+Tailscale의 브로드캐스트 검색이 닿지 않으면 집순이에서 PC의 Tailscale IPv4 주소로 찾을 수 있다. 이 주소로 검색 응답도 오지 않으면 PC에서 `worker/security.py --overlay`를 실행해 연결 파일에 Tailscale 주소를 넣는다. 기존 인증서와 연결 토큰은 유지되며, 연결 파일은 예전 앱의 가져오기 기능도 읽을 수 있다.
+
 - 제외: 모델·런타임(`runtime*`, `llama-runtime`, `models`), 설정·토큰(`config.json`, `pairing.json`), 인증서·키, 기록 파일, `*.before-*` 백업.
 - 실행: `supervisor.py`가 로그인 시 시작되어 `server.py`를 `LOCALAPPDATA=D:\`로 띄우고 종료되면 다시 시작한다.
 - `patch_log_chat.py`: 2026-11-14 적용한 기록 보완(날짜, 2MB 교체, 이미지 진행 성공 기록 생략, 대화 성공·실패 기록) 패치. 이미 반영된 `server.py`에는 다시 적용되지 않는다.

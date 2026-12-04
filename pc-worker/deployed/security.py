@@ -1,4 +1,5 @@
 """Per-user private setup. No pairing token or network address is printed."""
+import argparse
 import base64
 import ctypes
 import hashlib
@@ -14,6 +15,7 @@ import tempfile
 import uuid
 from pathlib import Path
 from compute_paths import compute_home
+from overlay_endpoint import overlay_endpoint
 
 TOOLS=Path(__file__).resolve().parent
 HOME=compute_home()
@@ -74,7 +76,7 @@ def _certificate_fingerprint(cert, key):
     return hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert.read_text(encoding='ascii'))).hexdigest()
 
 
-def _setup_identity():
+def _setup_identity(prefer_overlay):
     cert = HOME / 'server-cert.pem'
     key = HOME / 'server-key.pem'
     config_file = HOME / 'config.json'
@@ -105,13 +107,19 @@ def _setup_identity():
                   'token_dpapi': base64.b64encode(dpapi(token.encode())).decode(),
                   'certificate_sha256': fingerprint}
         _write_json(config_file, config)
+    if prefer_overlay:
+        endpoint = overlay_endpoint(config['port']).get('overlayEndpoint')
+        if not endpoint:
+            raise RuntimeError('Tailscale is not connected on this PC')
+    else:
+        endpoint = f"https://{current_address()}:{config['port']}"
     pairing = {'version': 1, 'serverId': config['server_id'],
-               'endpoint': f"https://{current_address()}:{config['port']}", 'token': token,
+               'endpoint': endpoint, 'token': token,
                'certificateSha256': fingerprint, 'discoveryPort': config['discovery_port']}
     _write_json(HOME / 'pairing.json', pairing)
 
 
-def setup():
+def setup(prefer_overlay=False):
     import msvcrt
 
     with (HOME / 'setup.lock').open('a+b') as lock:
@@ -120,6 +128,11 @@ def setup():
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
         except OSError as error:
             raise RuntimeError('Pairing setup is already running') from error
-        _setup_identity()
+        _setup_identity(prefer_overlay)
     print('Private compute identity, certificate, DPAPI credential and pairing file ready.')
-if __name__=='__main__':setup()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Prepare the private PC pairing file')
+    parser.add_argument('--overlay', action='store_true', help='Use the installed Tailscale address in the pairing file')
+    setup(prefer_overlay=parser.parse_args().overlay)

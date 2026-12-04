@@ -14,36 +14,51 @@ import kotlinx.serialization.json.*
 data class PcCandidate(val connection:PcConnection){val title:String get()="ZipHap PC · "+connection.serverId.take(6)}
 data class PcPairingChallenge(val candidate:PcCandidate,val ticket:String,val serverNonce:String,val clientNonce:String)
 
+internal fun pairingCandidate(reply:String,host:String?,nonce:String,target:String?):PcCandidate? = runCatching {
+    require(PcComputeContract.privateIpv4(host) && (target==null || host==target))
+    val json=Json.parseToJsonElement(reply).jsonObject
+    require(json["service"]?.jsonPrimitive?.content=="ZipHapCompute"&&json["version"]?.jsonPrimitive?.int==1)
+    require(json["nonce"]?.jsonPrimitive?.content==nonce&&json["pairingAvailable"]?.jsonPrimitive?.boolean==true)
+    val id=json.getValue("serverId").jsonPrimitive.content
+    require(UUID.fromString(id).toString()==id)
+    val certificate=json.getValue("certificateSha256").jsonPrimitive.content
+    require(certificate.matches(Regex("[a-f0-9]{64}")))
+    val port=json.getValue("port").jsonPrimitive.int
+    require(port in 1024..65535)
+    val endpoint="https://$host:$port"
+    PcComputeContract.endpoint(endpoint)
+    PcCandidate(PcConnection(id,endpoint,"0".repeat(64),certificate))
+}.getOrNull()
+
 /** First enrollment uses a PC-displayed one-time secret, bound to the discovered TLS identity. */
 class PcPairingClient(context:Context) {
     private val context=context.applicationContext
     private val transport=PcTransport(this.context)
     private fun nonce()=ByteArray(32).also{SecureRandom().nextBytes(it)}.joinToString(""){"%02x".format(it.toInt()and 255)}
-    suspend fun discover():List<PcCandidate> = withContext(Dispatchers.IO){
+    suspend fun discover(address:String?=null):List<PcCandidate> = withContext(Dispatchers.IO){
         check(PcLocalNetwork.allowed(context)){"PC 검색에 로컬 네트워크 권한이 필요합니다."}
+        val target=address?.trim()
+        require(target==null||PcComputeContract.privateIpv4(target)){"PC의 로컬 네트워크나 Tailscale IPv4 주소를 입력해주세요."}
         val found=linkedMapOf<String,PcCandidate>();val requestNonce=nonce()
         val data=buildJsonObject{put("service","ZipHapCompute");put("nonce",requestNonce);put("pairing",true)}.toString().toByteArray(Charsets.UTF_8)
         DatagramSocket().use {socket->
-            socket.broadcast=true;socket.soTimeout=250
-            val targets=mutableSetOf("255.255.255.255")
-            runCatching{NetworkInterface.getNetworkInterfaces().toList().filter{it.isUp&&!it.isLoopback}.forEach{network->network.interfaceAddresses.mapNotNull{it.broadcast?.hostAddress}.forEach{targets+=it}}}
+            socket.broadcast=target==null;socket.soTimeout=250
+            val targets=mutableSetOf(target ?: "255.255.255.255")
+            if(target==null) runCatching {
+                NetworkInterface.getNetworkInterfaces().toList().filter{it.isUp&&!it.isLoopback}.forEach { network ->
+                    network.interfaceAddresses.mapNotNull{it.broadcast?.hostAddress}.forEach{targets+=it}
+                }
+            }
+            val maximumCandidates=if(target==null)8 else 1
             val deadline=System.nanoTime()+2_500_000_000L;var nextSend=0L
-            while(System.nanoTime()<deadline&&found.size<8){
+            while(System.nanoTime()<deadline&&found.size<maximumCandidates){
                 currentCoroutineContext().ensureActive()
                 if(System.nanoTime()>=nextSend){targets.take(8).forEach{address->runCatching{socket.send(DatagramPacket(data,data.size,InetAddress.getByName(address),18435))}};nextSend=System.nanoTime()+800_000_000L}
                 val packet=DatagramPacket(ByteArray(2048),2048)
                 try{socket.receive(packet)}catch(_:SocketTimeoutException){continue}
-                runCatching {
-                    val host=packet.address.hostAddress?:return@runCatching
-                    require(PcComputeContract.privateIpv4(host))
-                    val json=Json.parseToJsonElement(String(packet.data,0,packet.length,Charsets.UTF_8)).jsonObject
-                    require(json["service"]?.jsonPrimitive?.content=="ZipHapCompute"&&json["version"]?.jsonPrimitive?.int==1)
-                    require(json["nonce"]?.jsonPrimitive?.content==requestNonce&&json["pairingAvailable"]?.jsonPrimitive?.boolean==true)
-                    val id=json.getValue("serverId").jsonPrimitive.content;require(UUID.fromString(id).toString()==id)
-                    val certificate=json.getValue("certificateSha256").jsonPrimitive.content;require(certificate.matches(Regex("[a-f0-9]{64}")))
-                    val port=json.getValue("port").jsonPrimitive.int;require(port in 1024..65535)
-                    val endpoint="https://$host:$port";PcComputeContract.endpoint(endpoint)
-                    found[id]=PcCandidate(PcConnection(id,endpoint,"0".repeat(64),certificate))
+                val reply=String(packet.data,0,packet.length,Charsets.UTF_8)
+                pairingCandidate(reply,packet.address.hostAddress,requestNonce,target)?.let { candidate ->
+                    found[candidate.connection.serverId]=candidate
                 }
             }
         }
