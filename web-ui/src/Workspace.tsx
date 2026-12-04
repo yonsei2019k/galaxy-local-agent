@@ -285,7 +285,7 @@ const MAX_REQUEST_LENGTH = 12_000
 const MAX_STEER_LENGTH = 4_000
 
 export function Composer({ snapshot, enabled, draft, pending, connectionNote, sheetOpen, onSheetChange: setSheetOpen, onDraft, onSubmit, onAttach, onSelectModel, onStop, onRemoveAttachment,
-  onCancelPreparation, onOpenWaitingApproval, onVoice, onCancelVoice, onOpenTalk, onShowProgress }: {
+  onCancelPreparation, onOpenWaitingApproval, onVoice, onCancelVoice, onOpenTalk }: {
   snapshot: Snapshot | null
   enabled: boolean
   draft: string
@@ -305,7 +305,6 @@ export function Composer({ snapshot, enabled, draft, pending, connectionNote, sh
   onRemoveAttachment(id: string): void
   onCancelPreparation(): void
   onOpenWaitingApproval(): void
-  onShowProgress?(): void
 }) {
   const statusId = useId()
   const briefStatus = useBriefStatus(snapshot?.ready ? snapshot.status : '')
@@ -333,7 +332,6 @@ export function Composer({ snapshot, enabled, draft, pending, connectionNote, sh
       <div className="composer-width">
         <div className="composer-status-row">
           <div className="composer-status" id={statusId} role="status"><StickerText text={note} /></div>
-          {enabled && onShowProgress && <button type="button" className="live-work-details" onClick={onShowProgress}>진행 보기</button>}
         </div>
         {enabled && snapshot?.otherApprovalPending && <button type="button" className="text-button" onClick={onOpenWaitingApproval}>확인이 필요한 대화 열기</button>}
         <form className={`composer ${attachments.length || voiceBusy || snapshot?.canCancelPreparation ? '' : 'composer--compact'}`} aria-label="메시지 작성" onSubmit={event => {

@@ -154,7 +154,7 @@ fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,searchOpe
                 }
             }
         }
-        if(pageLoaded)item{ZipStatusChip("기록 ${total}개 · ${messages.size}개 표시")}
+        if(pageLoaded&&shown.size<total&&(query.isNotBlank()||segment!=ArchiveSegment.ALL))item{ZipStatusChip("${total}개 중 ${shown.size}개 표시")}
         if(busy)item{LinearProgressIndicator(Modifier.fillMaxWidth(),color=ZipHapTokens.Primary,trackColor=ZipHapTokens.Group)}
         if(loadFailed)item {
             ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_error,"대화 기록을 불러오지 못했어요.","") {

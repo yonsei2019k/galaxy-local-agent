@@ -3,7 +3,7 @@ import { Character } from '../character/Character'
 import { DEFAULT_CHARACTER } from '../character/characterData'
 import { CHARACTER_SIZE } from '../character/characterSizes'
 import { quickJobs } from '../QuickJobs'
-import { IconButton, LargeTitle, ListGroup, ListRow, Pill, StatusChip, TopBar, TopBarTitle } from '.'
+import { IconButton, LargeTitle, ListGroup, ListRow, Pill, TopBar, TopBarTitle } from '.'
 
 const noop = () => {}
 
@@ -33,7 +33,6 @@ function Archive() {
   return <Page back="대화로 돌아가기" action={<IconButton icon="search" label="보관함 검색" onClick={noop} />}>
     <LargeTitle>보관함</LargeTitle>
     <Segments labels={['전체', '파일', '사진', '대화']} />
-    <StatusChip label="기록 6개 · 6개 표시" />
     <ListGroup>
       <ListRow clay="pdf" title="이수증_3강.pdf" secondary="2026.12.04 21:10 · 집순이" onClick={noop} />
       <ListRow clay="sheet" title="엄마 생신 선물 후보" secondary="2026.12.02 18:42 · 집순이" onClick={noop} />

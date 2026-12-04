@@ -62,7 +62,7 @@ describe('live work in the conversation', () => {
     expect(report?.previousElementSibling?.classList.contains('message--user')).toBe(true)
     expect(report?.textContent).toContain(plan[0])
     expect(host.querySelector('.message--assistant')).toBeNull()
-    click('진행 보기')
+    edit('/진행'); click('다음에 보내기')
     expect(document.activeElement).toBe(report)
     expect(requests().some(request => request.action === 'send' || request.action === 'steer')).toBe(false)
 

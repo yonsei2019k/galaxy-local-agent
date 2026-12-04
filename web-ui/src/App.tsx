@@ -234,7 +234,6 @@ export default function App() {
           onListen={() => request({ action: 'listenVoiceTalk' })} onSend={() => request({ action: 'sendVoiceTalk' })}
           onClose={() => request({ action: 'closeVoiceTalk' })} />}
         {snapshot?.inlineLogin !== true && !snapshot?.voiceTalk && <Composer key={`composer:${conversationKey}`} snapshot={snapshot} enabled={enabled} draft={draft} pending={pending !== null} connectionNote={connectionNote}
-          onShowProgress={snapshot?.ready && snapshot.activeRunId ? () => { showRunProgress(snapshot.activeRunId) } : undefined}
           sheetOpen={!toolsBlocked && composerToolsScope === conversationKey} onSheetChange={open => setComposerToolsScope(open ? conversationKey : null)}
           onDraft={editDraft} onSubmit={action => {
             if (!snapshot?.ready || pending) return
