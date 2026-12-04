@@ -6,3 +6,17 @@ body { margin: 0; background: var(--color-page); }
 .zu-preview-row { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .zu-preview-note { margin: 0; color: var(--color-text-secondary); font-size: var(--type-body-size); }
 .zu-preview-inline { display: flex; padding: 0 var(--space-3) var(--space-2); }
+
+/* Web mirrors of the native screens (ScreenMirrors.tsx): same page, groups and spacing as the Compose code. */
+.zu-mirror { min-height: 100dvh; }
+.zu-mirror-body { display: flex; flex-direction: column; gap: var(--group-gap); padding: 0 var(--gutter) 48px; }
+.zu-mirror-body > .zu-largetitle { padding: 0; margin-bottom: calc(var(--group-gap) * -1 + var(--space-2)); }
+.zu-mirror-segments { display: flex; gap: var(--space-2); overflow-x: auto; scrollbar-width: none; margin-bottom: calc(var(--group-gap) * -1 + var(--space-3)); }
+.zu-mirror-segment { position: relative; flex: none; min-height: var(--pill-small-height); padding: 0 14px; border: 0; border-radius: var(--radius-pill); background: var(--color-group); color: var(--color-text-strong); font: inherit; font-size: var(--type-body-size); font-weight: var(--type-body-weight-strong); }
+.zu-mirror-segment[aria-pressed="true"] { background: var(--color-primary); color: var(--color-on-primary); }
+.zu-mirror-body > .zu-chip { align-self: flex-start; margin-bottom: calc(var(--group-gap) * -1 + var(--space-3)); }
+.zu-mirror-field { box-sizing: border-box; width: 100%; min-height: var(--touch-min); margin-bottom: calc(var(--group-gap) * -1 + var(--space-3)); padding: 0 var(--space-4); border: 0; border-radius: var(--radius-card); background: var(--color-group); color: var(--color-text-strong); font: inherit; font-size: var(--type-body-size); }
+.zu-mirror-field::placeholder { color: var(--color-text-secondary); }
+.zu-mirror-me { display: flex; flex-direction: column; align-items: center; gap: var(--space-3); }
+.zu-mirror-me h1 { margin: 0; color: var(--color-text-strong); font-size: var(--type-display-size); font-weight: var(--type-display-weight); line-height: var(--type-display-line); letter-spacing: var(--ls-display); }
+.zu-mirror-segment::after { content: ""; position: absolute; inset: calc((var(--pill-small-height) - var(--touch-min)) / 2) 0; }

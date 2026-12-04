@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ComponentPreview } from './ComponentPreview'
+import { ScreenMirror, mirrorScreens } from './ScreenMirrors'
 import { LargeTitle, ListGroup, ListRow, Pill, Sheet, StatusChip, TopBar, TopBarTitle } from '.'
 
 let host: HTMLDivElement
@@ -126,4 +127,17 @@ test('preview follows the icon rule: clay only leads rows, line icons only insid
     const trailing = row.querySelectorAll(':scope > .zu-chip, :scope > .zu-row-value, :scope > .zu-row-chevron')
     expect(trailing.length).toBeLessThanOrEqual(1)
   }
+})
+
+test('native screen mirrors use only the shared parts: clay leads rows, no line icon in a row but the chevron', () => {
+  for (const screen of mirrorScreens) {
+    render(<ScreenMirror screen={screen} />)
+    const clays = [...host.querySelectorAll('[data-clay]')]
+    expect(clays.length, screen).toBeGreaterThan(3)
+    for (const clay of clays) expect(clay.parentElement?.classList.contains('zu-row') && clay.parentElement.firstElementChild === clay, screen).toBe(true)
+    for (const icon of host.querySelectorAll('.zu-row [data-icon]')) expect(icon.closest('.zu-row-chevron'), screen).not.toBeNull()
+  }
+  render(<ScreenMirror screen="capabilities" />)
+  expect(host.textContent).toContain('자주 맡는 알바')
+  expect(host.textContent).not.toContain('해볼 일 / 앱과 서비스')
 })

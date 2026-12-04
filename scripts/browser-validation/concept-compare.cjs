@@ -11,11 +11,14 @@ const fixtures = require('./chat-fixtures.cjs');
 const arg = name => { const i = process.argv.indexOf(name); return i > 0 ? path.resolve(process.argv[i + 1]) : null; };
 const refs = arg('--refs');
 const out = arg('--out');
+// 디자인 2.0(2026-12-05): --concept <concept.html>이면 시안의 폰 5개(빈 대화·작업 중·서랍·설정·보관함)를 잘라
+// 이번 화면과 나란히 붙인다. 설정·보관함은 네이티브 화면이라 같은 공용 부품으로 그린 웹 거울(ui-preview.html?screen=)을 쓴다.
+const concept = arg('--concept');
 const before = arg('--before');
 const beforeIndex = process.argv.indexOf('--before-label');
 const beforeLabel = beforeIndex > 0 ? process.argv[beforeIndex + 1] : '이전(v0.2.17)';
 const after = path.resolve(__dirname, '../../web-ui/dist');
-if (!refs || !out) { console.error('usage: node concept-compare.cjs --refs DIR --out DIR [--before DIST]'); process.exit(2); }
+if ((!refs && !concept) || !out) { console.error('usage: node concept-compare.cjs (--refs DIR | --concept concept.html) --out DIR [--before DIST]'); process.exit(2); }
 fs.mkdirSync(out, { recursive: true });
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2', '.ttf': 'font/ttf' };
@@ -127,7 +130,65 @@ async function natural(browser, src) {
   return size;
 }
 
-(async () => {
+async function designTwo() {
+  const { pathToFileURL } = require('node:url');
+  const browser = await chromium.launch({ headless: true });
+  const afterServer = await serve(after);
+  const appUrl = `http://127.0.0.1:${afterServer.address().port}/`;
+  const webUi = path.resolve(__dirname, '../../web-ui');
+  const vite = await import(pathToFileURL(path.join(webUi, 'node_modules', 'vite', 'dist', 'node', 'index.js')).href);
+  const preview = await vite.createServer({ root: webUi, configFile: false, logLevel: 'error', server: { host: '127.0.0.1', port: 0 } });
+  await preview.listen();
+  const mirrorUrl = preview.resolvedUrls.local[0];
+  // The concept phones, in page order.
+  const page = await browser.newPage({ viewport: { width: 1400, height: 1000 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+  await page.goto(pathToFileURL(concept).href);
+  await page.evaluate(() => document.fonts.ready);
+  const phones = await page.locator('.phone').all();
+  const conceptShots = [];
+  for (const phone of phones) conceptShots.push(await phone.screenshot());
+  await page.close();
+  const settle = p => p.evaluate(async () => {
+    await document.fonts.ready;
+    for (const animation of document.getAnimations()) { try { animation.finish(); } catch { animation.pause(); } }
+    await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  });
+  async function mirror(screen) {
+    const p = await browser.newPage({ viewport: { width: 393, height: 852 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+    await p.goto(new URL(`ui-preview.html?screen=${screen}`, mirrorUrl).href);
+    await p.waitForSelector('[data-mirror]');
+    await settle(p);
+    const buffer = await p.screenshot();
+    await p.close();
+    return buffer;
+  }
+  const now = {
+    empty: (await shoot(browser, appUrl, 'empty', scenes.empty)).full,
+    running: (await shoot(browser, appUrl, 'running', scenes.running)).full,
+    drawer: (await shoot(browser, appUrl, 'drawer', scenes.empty, { drawer: true })).full,
+    settings: await mirror('settings'),
+    archive: await mirror('archive'),
+  };
+  const names = ['empty', 'running', 'drawer', 'settings', 'archive'];
+  const titles = { empty: '빈 대화', running: '작업 중', drawer: '서랍', settings: '설정 (네이티브 · 웹 거울)', archive: '보관함 (네이티브 · 웹 거울)' };
+  const W = 300;
+  for (const [i, name] of names.entries()) {
+    fs.writeFileSync(path.join(out, `phase3-now-${name}-393.png`), now[name]);
+    if (!conceptShots[i]) continue;
+    fs.writeFileSync(path.join(out, `concept-${name}.png`), conceptShots[i]);
+    await compose(browser, `phase3-${name}`, `${titles[name]}: 시안 · 이번 화면`, [
+      { label: '시안', src: data(conceptShots[i]), width: 260 },
+      { label: '이번 화면(393px)', src: data(now[name]), width: W },
+    ]);
+  }
+  await browser.close();
+  afterServer.close();
+  await preview.close();
+  console.log(`wrote compare-phase3-*.png to ${out}`);
+}
+
+if (concept) designTwo().catch(error => { console.error(error); process.exit(1); });
+else (async () => {
   const browser = await chromium.launch({ headless: true });
   const afterServer = await serve(after);
   const beforeServer = before ? await serve(before) : null;
