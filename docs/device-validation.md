@@ -1,5 +1,10 @@
 # Device validation
 
+## 2026-12-05 | Signed 2211, two real goal continuations
+
+With official Galaxy 0.2.109 (2211) and deployed Codex gateway 126cda56, headless instrumentation passed both a public page fallback and discovery of a project backup after a missing primary file. A fixture seeded the pre-dispatch failure. WorkManager registered one retry for the original parent. The real cloud successor retained the goal scope, found and read the alternative once, wrote verified observations and the expected answer to the same conversation, and reached goal_verified_complete. The cases took 123.594 s and 123.505 s including wait and cleanup. The temporary projects were removed, the prior QA package was restored, and the production APK bytes remained equal to the signed release. Real-account submissions, actual network loss, and reboot recovery remain separate qualification cases.
+
+
 ## 2026-12-05 | S26에서 멈춘 공개 조사 목표 이어가기
 
 - 설치된 정식 2203 APK 해시를 확인한 뒤, 기존 서명으로 만든 별도 시험 APK로 공개 조사 목표의 최초 연결 실패 상태를 모의로 만들었다. 화면을 열지 않고 Android WorkManager와 갱신된 운영 PC를 사용했다.
