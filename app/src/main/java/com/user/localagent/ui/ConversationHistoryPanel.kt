@@ -2,11 +2,10 @@ package com.user.localagent.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -16,6 +15,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -33,9 +33,15 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** Local stored chat browser. An explicit save first freezes its query and complete file locally. */
+/**
+ * 보관함 (design 2.0): large title, one row of segment pills, then the saved items as clay-icon rows with
+ * "날짜 · 출처". Search sits behind the top bar's search button ([searchOpen]); the 대화 검색 entry ([searchOnly])
+ * opens straight into it. Opening a row shows its text in a sheet with copyable text and 삭제. Export is a row
+ * at the end that opens a sheet. An explicit save first freezes its query and complete file locally.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,onStatus:(String)->Unit) {
+fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,searchOpen:Boolean=false,assistantName:String="집순이",onStatus:(String)->Unit) {
     val context=LocalContext.current
     val scope=rememberCoroutineScope()
     val diagnostics=remember(app){ConversationDiagnostics(app.repository)}
@@ -43,8 +49,8 @@ fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,onStatus:
     var queryDraft by rememberSaveable{mutableStateOf("")}
     val searchFocus=remember{FocusRequester()}
     val keyboard=LocalSoftwareKeyboardController.current
-    LaunchedEffect(searchOnly){
-        if(searchOnly){
+    LaunchedEffect(searchOnly,searchOpen){
+        if(searchOnly||searchOpen){
             delay(150)
             searchFocus.requestFocus()
             keyboard?.show()
@@ -62,7 +68,10 @@ fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,onStatus:
     val exports=remember(context){PendingFileExports.get(context)}
     val exportOwner="conversation-history"
     var exportToken by rememberSaveable{mutableStateOf(exports.activeToken(exportOwner))}
-    val formatter=remember{DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm:ss").withZone(ZoneId.of("Asia/Seoul"))}
+    val formatter=remember{DateTimeFormatter.ofPattern("yyyy.MM.dd HH:mm").withZone(ZoneId.of("Asia/Seoul"))}
+    var segment by rememberSaveable{mutableStateOf(ArchiveSegment.ALL)}
+    var openMessage by remember{mutableStateOf<MessageRecord?>(null)}
+    var exportOpen by rememberSaveable{mutableStateOf(false)}
 
     fun submitSearch() {
         if (busy) return
@@ -124,49 +133,47 @@ fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,onStatus:
         catch(_:Exception){loadFailed=true}
         finally{busy=false}
     }
-    LazyColumn(Modifier.fillMaxSize().imePadding(),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(bottom=24.dp)) {
-        item {ZipHapCard {Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-            if(!searchOnly)ZipHapSectionTitle("저장된 대화")
-            ZipOutlinedTextField(value=queryDraft,onValueChange={if(it.length<=500)queryDraft=it},label={Text("대화 내용 검색")},
-                modifier=Modifier.fillMaxWidth().focusRequester(searchFocus),singleLine=true,
-                leadingIcon={ZipIcon(com.user.localagent.runtime.R.drawable.zi_search,null,tint=ZipHapColors.TextSecondary,size=22.dp)},
-                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search), keyboardActions=KeyboardActions(onSearch={submitSearch()}))
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                ZipFilledButton(enabled=!busy,onClick=::submitSearch,modifier=Modifier.weight(1f)){Text("검색")}
-                ZipOutlinedButton(enabled=!busy,onClick={queryDraft="";query="";revision++},modifier=Modifier.weight(1f)){Text("전체")}
+    val shown=if(pageLoaded)messages.map{it to archiveItem(it.text)}.filter{it.second.kind in segment.kinds} else emptyList()
+    LazyColumn(Modifier.fillMaxSize().imePadding().testTag("archive-page"),verticalArrangement=Arrangement.spacedBy(ZipHapTokens.Space3),
+        contentPadding=PaddingValues(bottom=24.dp)) {
+        if(!searchOnly)item{ZipLargeTitle("보관함")}
+        if(searchOnly||searchOpen)item {Column(verticalArrangement=Arrangement.spacedBy(ZipHapTokens.Space2)){
+            ZipTextField(queryDraft,{if(it.length<=500)queryDraft=it},Modifier.focusRequester(searchFocus).testTag("archive-search"),
+                placeholder="대화 내용 검색",singleLine=true,
+                keyboardOptions=KeyboardOptions(imeAction=ImeAction.Search),keyboardActions=KeyboardActions(onSearch={submitSearch()}))
+            Row(horizontalArrangement=Arrangement.spacedBy(ZipHapTokens.Space2)){
+                ZipPill("검색",::submitSearch,Modifier.weight(1f),enabled=!busy,fullWidth=true)
+                ZipPill("전체",{queryDraft="";query="";revision++},Modifier.weight(1f),ZipPillKind.Secondary,enabled=!busy,fullWidth=true)
             }
-            if(pageLoaded)ZipHapStatusTag("기록 ${total}개 · ${messages.size}개 표시")
-        }}}
-        if(!searchOnly)item {SettingsDisclosure("대화 내보내기", "검색 범위의 기록을 파일로 저장해요.", com.user.localagent.runtime.R.drawable.zi_download, ZipTone.Neutral) {
-            Text("최대 10,000개·20MiB까지 선택한 위치에 저장해요. 일부만 저장되면 파일에 표시해요.",
-                style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
-            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                ZipFilterChip(selected=exportFormat==ConversationExportFormat.JSON,onClick={exportFormat=ConversationExportFormat.JSON},label={Text("JSON")})
-                ZipFilterChip(selected=exportFormat==ConversationExportFormat.TEXT,onClick={exportFormat=ConversationExportFormat.TEXT},label={Text("텍스트")})
-            }
-            ZipOutlinedButton(enabled=pageLoaded&&!busy&&exportToken==null,onClick={prepareExport()}){Text("대화 파일 저장")}
         }}
-        if(busy)item{LinearProgressIndicator(modifier=Modifier.fillMaxWidth())}
+        item {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("archive-segments"),
+                horizontalArrangement=Arrangement.spacedBy(ZipHapTokens.Space2)){
+                ArchiveSegment.entries.forEach{entry->
+                    ZipFilterChip(selected=segment==entry,onClick={segment=entry},label={Text(entry.label)})
+                }
+            }
+        }
+        if(pageLoaded)item{ZipStatusChip("기록 ${total}개 · ${messages.size}개 표시")}
+        if(busy)item{LinearProgressIndicator(Modifier.fillMaxWidth(),color=ZipHapTokens.Primary,trackColor=ZipHapTokens.Group)}
         if(loadFailed)item {
             ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_error,"대화 기록을 불러오지 못했어요.","") {
                 ZipSecondaryButton("다시 불러오기",{revision++},fullWidth=false)
             }
-        } else if(pageLoaded && messages.isEmpty())item {
-            Text(if(query.isEmpty()) "아직 저장된 대화가 없어요." else "이 단어를 포함한 대화가 없어요.")
         }
-        items(if(pageLoaded) messages else emptyList(),key={it.id}) {message->
-            var expanded by remember(message.id){mutableStateOf(false)}
-            ZipHapCard(Modifier.animateContentSize(tween(ZipHapTokens.MotionBaseMs, easing = ZipEaseOut))) {
-                Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
-                ZipHapStatusTag("${if(message.role=="user")"나" else "집순이"} · ${formatter.format(Instant.ofEpochMilli(message.createdAt))}")
-                SelectionContainer{Text(message.text,maxLines=if(expanded)Int.MAX_VALUE else 8,style=MaterialTheme.typography.bodyMedium)}
-                Row{
-                    TextButton(onClick={expanded=!expanded}){Text(if(expanded)"접기" else "전체 보기")}
-                    TextButton(enabled=!busy,onClick={deleteTarget=message}){Text("이 기록 삭제",color=ZipTone.Coral.content)}
+        // One grey group holds the loaded rows (at most 400 are kept in the window).
+        if(shown.isNotEmpty())item{
+            ZipListGroup(Modifier.testTag("archive-items")){
+                shown.forEach{(message,entry)->
+                    key(message.id){
+                        ZipListRow(entry.title,Modifier.testTag("archive-row"),clay=entry.kind.clay,
+                            secondary=archiveSecondary(formatter.format(Instant.ofEpochMilli(message.createdAt)),message.role=="user",assistantName),
+                            onClick={openMessage=message},onClickLabel="내용 보기")
+                    }
                 }
-            }}
+            }
         }
-        if(pageLoaded && cursor!=null)item{ZipOutlinedButton(enabled=!busy,onClick={if(!busy){val next=cursor;busy=true;scope.launch {
+        if(pageLoaded && cursor!=null)item{ZipPill("이전 기록 더 보기",{if(!busy){val next=cursor;busy=true;scope.launch {
             try {
                 val page=app.repository.messagePage(next,limit=50,query=query)
                 val visibleIds=messages.mapTo(mutableSetOf()){it.id}
@@ -178,16 +185,49 @@ fun ConversationHistoryPanel(app:AppContainer,searchOnly:Boolean=false,onStatus:
             catch(cancel:CancellationException){throw cancel}
             catch(_:Exception){onStatus("이전 기록을 불러오지 못했습니다.")}
             finally{busy=false}
-        }}},modifier=Modifier.fillMaxWidth()){Text("이전 기록 더 보기")}}
-        if(!busy&&messages.isEmpty())item{
-            ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_archive,if(query.isBlank())"저장된 대화가 없어요." else "검색 결과가 없어요.","")
+        }}},kind=ZipPillKind.Secondary,enabled=!busy,fullWidth=true)}
+        if(!busy&&!loadFailed&&shown.isEmpty())item{
+            ZipEmptyState(com.user.localagent.runtime.R.drawable.zi_ill_archive,
+                if(query.isNotBlank())"검색 결과가 없어요." else if(messages.isEmpty())"저장된 대화가 없어요." else "이 종류는 아직 없어요.","")
+        }
+        if(!searchOnly)item {
+            ZipListGroup(Modifier.padding(top=ZipHapTokens.Space3)){
+                ZipListRow("대화 파일로 저장",Modifier.testTag("archive-export"),clay=com.user.localagent.runtime.R.drawable.zi_clay_archive,
+                    secondary="검색 범위의 기록을 파일로 저장해요.",onClick={exportOpen=true})
+            }
         }
     }
-    deleteTarget?.let {target->AlertDialog(onDismissRequest={deleteTarget=null},title={Text("이 대화 기록을 삭제할까요?")},text={Text("이 메시지와 연결된 기억을 삭제하고 대화 요약을 초기화합니다. 내보낸 파일은 별도로 관리해야 합니다.")},confirmButton={TextButton(onClick={scope.launch {
-        busy=true
-        try{app.repository.deleteMessage(target.id);deleteTarget=null;revision++;onStatus("선택한 대화 기록을 삭제했습니다.")}
-        catch(cancel:CancellationException){throw cancel}
-        catch(_:Exception){onStatus("기록을 삭제하지 못했습니다.")}
-        finally{busy=false}
-    }}){Text("삭제")}},dismissButton={TextButton(onClick={deleteTarget=null}){Text("취소")}})}
+    openMessage?.let {message->
+        val entry=remember(message.id){archiveItem(message.text)}
+        ZipSheet(onDismissRequest={openMessage=null},title=entry.kind.label,actions={
+            ZipPill("이 기록 삭제",{openMessage=null;deleteTarget=message},Modifier.weight(1f),ZipPillKind.Secondary,enabled=!busy)
+            ZipPill("닫기",{openMessage=null},Modifier.weight(1f),ZipPillKind.Secondary)
+        }){
+            Text(archiveSecondary(formatter.format(Instant.ofEpochMilli(message.createdAt)),message.role=="user",assistantName),
+                style=ZipType.Small,color=ZipHapTokens.TextSecondary)
+            SelectionContainer{Text(message.text,style=ZipType.Body,color=ZipHapTokens.TextStrong)}
+        }
+    }
+    if(exportOpen)ZipSheet(onDismissRequest={exportOpen=false},title="대화 파일로 저장",actions={
+        ZipPill("닫기",{exportOpen=false},Modifier.weight(1f),ZipPillKind.Secondary)
+        ZipPill("대화 파일 저장",{prepareExport()},Modifier.weight(1f),enabled=pageLoaded&&!busy&&exportToken==null)
+    }){
+        Text("최대 10,000개·20MiB까지 선택한 위치에 저장해요. 일부만 저장되면 파일에 표시해요.",style=ZipType.Small,color=ZipHapTokens.TextSecondary)
+        Row(horizontalArrangement=Arrangement.spacedBy(ZipHapTokens.Space2)){
+            ZipFilterChip(selected=exportFormat==ConversationExportFormat.JSON,onClick={exportFormat=ConversationExportFormat.JSON},label={Text("JSON")})
+            ZipFilterChip(selected=exportFormat==ConversationExportFormat.TEXT,onClick={exportFormat=ConversationExportFormat.TEXT},label={Text("텍스트")})
+        }
+    }
+    deleteTarget?.let {target->ZipSheet(onDismissRequest={deleteTarget=null},title="이 대화 기록을 삭제할까요?",actions={
+        ZipPill("취소",{deleteTarget=null},Modifier.weight(1f),ZipPillKind.Secondary)
+        ZipPill("삭제",{scope.launch {
+            busy=true
+            try{app.repository.deleteMessage(target.id);deleteTarget=null;revision++;onStatus("선택한 대화 기록을 삭제했습니다.")}
+            catch(cancel:CancellationException){throw cancel}
+            catch(_:Exception){onStatus("기록을 삭제하지 못했습니다.")}
+            finally{busy=false}
+        }},Modifier.weight(1f),enabled=!busy,destructive=true)
+    }){
+        Text("이 메시지와 연결된 기억을 삭제하고 대화 요약을 초기화합니다. 내보낸 파일은 별도로 관리해야 합니다.",style=ZipType.Body)
+    }}
 }
