@@ -70,7 +70,7 @@ def main():
     delay = 2
     while True:
         if started is None or started.poll() is not None:
-            state = running()
+            state = running(HOME)
             if state is True:
                 delay = 2
             elif state is False:
