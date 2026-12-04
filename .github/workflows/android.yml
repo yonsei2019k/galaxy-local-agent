@@ -11,7 +11,7 @@ env:
   # Signed S26 canaries reserved 2150, 2152, 2154 and 2156. The next OTA starts at 2157.
   # Run 154 reserved 2214 for a locally signed Galaxy canary.
   RELEASE_VERSION_OFFSET: 2060
-  LAST_LOCAL_PILOT_CODE: 2214
+  LAST_LOCAL_PILOT_CODE: 2217
   RELEASE_TRAIN_START_CODE: 2102
   ZIPHAP_OUTLOOK_CLIENT_ID: ${{ vars.ZIPHAP_OUTLOOK_CLIENT_ID }}
   ZIPHAP_OUTLOOK_TENANT: ${{ vars.ZIPHAP_OUTLOOK_TENANT }}
@@ -39,7 +39,8 @@ jobs:
           set -euo pipefail
           python -m pip install --disable-pip-version-check playwright==1.65.2
           python -c "from pathlib import Path; from playwright.sync_api import sync_playwright; from browser_agent import CHROME_CANDIDATES; assert any(Path(p).is_file() for p in CHROME_CANDIDATES), 'Chrome or Edge is required'"
-          python -X utf8 -m unittest test_browser_agent test_owner_browser_login test_browser_session_vault test_worker_supervisor test_compute_paths test_pc_security_setup
+          python -X utf8 -m unittest test_browser_agent test_owner_browser_login test_browser_session_vault
+          python -X utf8 -m unittest test_worker_supervisor test_compute_paths test_pc_security_setup test_worker_install
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 75
