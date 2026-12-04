@@ -278,12 +278,11 @@ def load_icons(src):
     grid = meta.get("grid")
     stroke = meta.get("stroke")
     soft = meta.get("softOpacity")
-    tints = meta.get("tints", {})
     if grid != 24 or stroke != 1.8 or not isinstance(soft, (int, float)) or not 0 < soft < 1:
         raise ValueError("icons meta must set grid 24, stroke 1.8 and 0 < softOpacity < 1")
-    for t, hexv in tints.items():
-        if not NAME.fullmatch(t) or not isinstance(hexv, str) or not HEX.fullmatch(hexv):
-            raise ValueError(f"bad tint {t!r}")
+    # Design 2.0: line icons are one color (black / currentColor). Named tints made colored variants; they are gone.
+    if "tints" in meta:
+        raise ValueError("icons meta must not define tints: line icons use one color")
     lo, hi = meta.get("liveArea", [2, 22])
     off = meta.get("fillOffset", [0, 0])
     if (not isinstance(off, list) or len(off) != 2 or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in off)
@@ -298,19 +297,12 @@ def load_icons(src):
         line = spec.get("line")
         if not isinstance(line, list) or not line:
             raise ValueError(f"icon {name}: needs at least one line element")
-        soft_d, accents, line_d, dots_d = [], [], [], []
+        soft_d, line_d, dots_d = [], [], []
         for i, el in enumerate(spec.get("fill", [])):
             where = f"icon {name} fill[{i}]"
-            if not isinstance(el, dict) or set(el) - SHAPE_KEYS - {"tone"}:
-                raise ValueError(f"{where}: unknown keys")
-            d = translate(shape_to_d(el, where), *off)
-            tone = el.get("tone", "soft")
-            if tone == "soft":
-                soft_d.append(d)
-            elif tone in tints:
-                accents.append({"d": d, "color": tints[tone].upper()})
-            else:
-                raise ValueError(f"{where}: unknown tone {tone!r}")
+            if not isinstance(el, dict) or set(el) - SHAPE_KEYS:
+                raise ValueError(f"{where}: unknown keys (fills are soft currentColor; no tones)")
+            soft_d.append(translate(shape_to_d(el, where), *off))
         for i, el in enumerate(line):
             where = f"icon {name} line[{i}]"
             if not isinstance(el, dict) or set(el) - SHAPE_KEYS - {"dot"}:
@@ -319,13 +311,13 @@ def load_icons(src):
             (dots_d if "dot" in el else line_d).append(d)
         if not line_d:
             raise ValueError(f"icon {name}: needs at least one stroked line element")
-        for d in soft_d + [a["d"] for a in accents] + line_d + dots_d:
+        for d in soft_d + line_d + dots_d:
             for px, py in sample_path(d):
                 if not (lo - 1e-6 <= px <= hi + 1e-6 and lo - 1e-6 <= py <= hi + 1e-6):
                     raise ValueError(f"icon {name}: point ({px:.2f}, {py:.2f}) outside live area {lo}-{hi}")
         if "web" in spec and spec["web"] is not True:
             raise ValueError(f"icon {name}: web must be true when present")
-        icons[name] = {"soft": " ".join(soft_d), "accents": accents, "line": " ".join(line_d), "dots": " ".join(dots_d),
+        icons[name] = {"soft": " ".join(soft_d), "line": " ".join(line_d), "dots": " ".join(dots_d),
                        "web": spec.get("web") is True}
     if not icons:
         raise ValueError("no icons")
@@ -577,7 +569,7 @@ def _art_ts(const, arts):
 
 def gen_ts(meta, icons, ills, stickers, metal, clay):
     lines = [f"// {HEADER}", "",
-             "export interface IconLayers { soft: string; accents: readonly { d: string; color: string }[]; line: string; dots: string }",
+             "export interface IconLayers { soft: string; line: string; dots: string }",
              "export interface IllustrationShape { d: string; fill?: string; stroke?: string; sw?: number; opacity?: number }",
              "",
              f"export const ICON_STROKE = {fmt(meta['stroke'])}",
@@ -585,8 +577,7 @@ def gen_ts(meta, icons, ills, stickers, metal, clay):
              "",
              "export const ICONS = {"]
     for name, ic in icons.items():
-        acc = ", ".join("{ d: " + json.dumps(a["d"]) + ", color: " + json.dumps(a["color"]) + " }" for a in ic["accents"])
-        lines.append(f"  {name}: {{ soft: {json.dumps(ic['soft'])}, accents: [{acc}], line: {json.dumps(ic['line'])}, dots: {json.dumps(ic['dots'])} }},")
+        lines.append(f"  {name}: {{ soft: {json.dumps(ic['soft'])}, line: {json.dumps(ic['line'])}, dots: {json.dumps(ic['dots'])} }},")
     lines += ["} satisfies Record<string, IconLayers>", "", "export const ILLUSTRATIONS = {"]
     for name, shapes in ills.items():
         lines.append(f"  {name}: [")
@@ -629,9 +620,8 @@ def _vector(w, h, body):
 def gen_icon_xml(meta, ic):
     # Every layer is black so Compose Icon(tint = ...) / View tint (SrcIn) recolors all of them;
     # the soft layer keeps its fillAlpha because SrcIn preserves the destination alpha.
-    # Accent tones are fixed colors on the web only; on Android they become soft layers so tinting stays uniform.
     body = []
-    soft = " ".join([ic["soft"]] + [a["d"] for a in ic["accents"]]).strip()
+    soft = ic["soft"]
     if soft:
         body.append(f'    <path android:fillColor="@android:color/black" android:fillAlpha="{fmt(meta["softOpacity"])}" android:pathData="{soft}" />')
     body.append(f'    <path android:strokeColor="@android:color/black" android:strokeWidth="{fmt(meta["stroke"])}" '
@@ -684,8 +674,6 @@ def icon_svg(meta, ic, size):
     parts = [f'<svg viewBox="0 0 24 24" width="{size}" height="{size}" fill="none" aria-hidden="true">']
     if ic["soft"]:
         parts.append(f'<path d="{ic["soft"]}" fill="currentColor" fill-opacity="{fmt(meta["softOpacity"])}"/>')
-    for a in ic["accents"]:
-        parts.append(f'<path d="{a["d"]}" fill="{a["color"]}"/>')
     parts.append(f'<path d="{ic["line"]}" stroke="currentColor" stroke-width="{fmt(meta["stroke"])}" stroke-linecap="round" stroke-linejoin="round"/>')
     if ic["dots"]:
         parts.append(f'<path d="{ic["dots"]}" fill="currentColor"/>')
@@ -747,23 +735,20 @@ def gen_clay_sheet(clay):
 
 def gen_sheet(meta, icons, ills, stickers, clay=None):
     rows = []
-    variants = [("#FFFFFF", "#3B2F3A"), ("#F3F4F8", "#3B2F3A"), ("#FFFFFF", "#3355F0"), ("#F3F4F8", "#3355F0")]
+    # Design 2.0: line icons are black only, on white or the one light gray (#F4F4F7).
+    variants = [("#FFFFFF", "#111114"), ("#F4F4F7", "#111114")]
     for name, ic in icons.items():
         cells = "".join(
             f'<div class="v" style="background:{bg};color:{fg}">{icon_svg(meta, ic, 24)}{icon_svg(meta, ic, 20)}</div>'
             for bg, fg in variants)
-        rows.append(f'<div class="ic"><div class="big" style="color:#3B2F3A">{icon_svg(meta, ic, 48)}</div>'
+        rows.append(f'<div class="ic"><div class="big" style="color:#111114">{icon_svg(meta, ic, 48)}</div>'
                     f'<div class="vs">{cells}</div><div class="n">{html.escape(name)}</div></div>')
-    tiles = "".join(
-        f'<div class="tile" style="background:{bg}"><span style="color:{fg}">{icon_svg(meta, icons[n], 22)}</span></div>'
-        for n, (bg, fg) in zip(list(icons)[:15], [("#E6EBFF", "#2E4BE0"), ("#FFE9E2", "#C2401F"), ("#DDF7EE", "#0B7A5B"),
-                                                   ("#FFF3D6", "#8A5A00"), ("#F0E9FF", "#6D3FE0")] * 3))
     names = list(icons)
     half = (len(names) + 1) // 2
     zooms = "".join(
         f'<div class="zoom" id="zoom{k}">' + "".join(
-            f'<div class="z"><span style="color:#3B2F3A">{icon_svg(meta, icons[n], 64)}</span>'
-            f'<span style="color:#3355F0;background:#E6EBFF">{icon_svg(meta, icons[n], 64)}</span><b>{html.escape(n)}</b></div>'
+            f'<div class="z"><span style="color:#111114">{icon_svg(meta, icons[n], 64)}</span>'
+            f'<span style="color:#111114;background:#F4F4F7;border-radius:50%">{icon_svg(meta, icons[n], 64)}</span><b>{html.escape(n)}</b></div>'
             for n in part) + "</div>"
         for k, part in enumerate((names[:half], names[half:])))
     sticker_cells = "".join(
@@ -789,8 +774,6 @@ h2{{margin:8px 0 12px;font-size:15px}}
 .zoom{{display:grid;grid-template-columns:repeat(7,1fr);gap:8px;width:1100px;margin-top:16px}}
 .z{{background:#fff;border-radius:12px;padding:6px;display:flex;flex-wrap:wrap;gap:4px;justify-content:center}}
 .z span{{border-radius:10px;display:grid;place-items:center;padding:2px}} .z b{{width:100%;text-align:center;font-size:11px}}
-.tiles{{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px}}
-.tile{{width:40px;height:40px;border-radius:12px;display:grid;place-items:center}}
 .ills{{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}}
 figure{{margin:0;background:#fff;border-radius:20px;padding:12px;text-align:center}}
 figcaption{{margin-top:6px;font-weight:600}}
@@ -799,8 +782,7 @@ figcaption{{margin-top:6px;font-weight:600}}
 </style></head><body>
 <h2>Clay icons ({len(clay or {})}) — 64px · 24px and 20px, active / inactive / disabled, on white and #EFEFF3</h2>
 <div class="grid clay">{gen_clay_sheet(clay or {})}</div>
-<h2>Icons ({len(icons)}) — 48px ink · 24/20px on white &amp; #F3F4F8 in ink &amp; cobalt</h2>
-<div class="tiles">{tiles}</div>
+<h2>Icons ({len(icons)}) — black line icons for buttons: 48px · 24/20px on white &amp; #F4F4F7</h2>
 <div class="grid">{''.join(rows)}</div>
 {zooms}
 <h2 style="margin-top:24px">Illustrations ({len(ills)})</h2>

@@ -11,14 +11,7 @@
       1.2,
       1.2
     ],
-    "rules": "line = currentColor stroke 1.8 round caps/joins; fill = soft currentColor at softOpacity unless a tint is named; objects get a soft body, action glyphs (arrows, plus, close, check, chevrons, menu, refresh, steer, download, link, activity) stay line-only; container corner radius 2.5-3, small parts 1.5-2; shapes stay inside the 20px live area (2-22); soft fills never overlap",
-    "tints": {
-      "butter": "#FFE08A",
-      "strawberry": "#FFC9DA",
-      "peach": "#FFC6AE",
-      "sky": "#C4E2FF",
-      "matcha": "#D4EAB4"
-    }
+    "rules": "line = currentColor stroke 1.8 round caps/joins; one color only (black on Android, currentColor on the web; no tints); fill = soft currentColor at softOpacity; design 2.0 (2026-12-05): these line icons go only inside buttons, list rows lead with clay icons; objects get a soft body, action glyphs (arrows, plus, close, check, chevrons, menu, refresh, steer, download, link, activity) stay line-only; container corner radius 2.5-3, small parts 1.5-2; shapes stay inside the 20px live area (2-22); soft fills never overlap"
   },
   "icons": {
     "compass": {
@@ -965,8 +958,7 @@
     "sparkle": {
       "fill": [
         {
-          "d": "M10.5 6.5 C11.67 11.596 11.904 11.83 17 13 C11.904 14.17 11.67 14.404 10.5 19.5 C9.33 14.404 9.096 14.17 4 13 C9.096 11.83 9.33 11.596 10.5 6.5 Z",
-          "tone": "butter"
+          "d": "M10.5 6.5 C11.67 11.596 11.904 11.83 17 13 C11.904 14.17 11.67 14.404 10.5 19.5 C9.33 14.404 9.096 14.17 4 13 C9.096 11.83 9.33 11.596 10.5 6.5 Z"
         }
       ],
       "line": [
@@ -996,8 +988,7 @@
     "heart": {
       "fill": [
         {
-          "d": "M12 19.5 C12 19.5 3.8 14.8 3.8 9.2 C3.8 6.6 5.8 4.8 8.1 4.8 C9.8 4.8 11.2 5.8 12 7.2 C12.8 5.8 14.2 4.8 15.9 4.8 C18.2 4.8 20.2 6.6 20.2 9.2 C20.2 14.8 12 19.5 12 19.5 Z",
-          "tone": "strawberry"
+          "d": "M12 19.5 C12 19.5 3.8 14.8 3.8 9.2 C3.8 6.6 5.8 4.8 8.1 4.8 C9.8 4.8 11.2 5.8 12 7.2 C12.8 5.8 14.2 4.8 15.9 4.8 C18.2 4.8 20.2 6.6 20.2 9.2 C20.2 14.8 12 19.5 12 19.5 Z"
         }
       ],
       "line": [
