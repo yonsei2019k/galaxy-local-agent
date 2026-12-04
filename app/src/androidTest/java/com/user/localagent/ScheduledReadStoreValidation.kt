@@ -584,10 +584,19 @@ class ScheduledReadStoreValidation {
             assertEquals(binding, QueuedChatRequest.fromJson(row.contextJson).scheduledGmail)
             assertFalse(chat.finishScheduledGmail(occurrence, room.id, "private headline", "Reconnect Gmail") { false })
             assertEquals("paused", chat.run(occurrence)?.status)
-            assertEquals("Reconnect Gmail", chat.assistantForRun(occurrence)?.text)
+            assertEquals("Gmail 연결 확인 필요", chat.assistantForRun(occurrence)?.text)
 
             val following = due + 86_400_000
-            val next = checkNotNull(chat.promoteDailyScheduledRead(plan.id, following, following).occurrenceId)
+            assertEquals("paused", chat.run(plan.id)?.status)
+            assertEquals(ScheduledReadPolicy.GMAIL_SERIES_RECONNECT, chat.run(plan.id)?.errorCode)
+            assertNull(chat.promoteDailyScheduledRead(plan.id, following, following).occurrenceId)
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+            assertTrue(chat.listScheduledReads(owner.id, 10, 0).first.single().needsGmailReconnect)
+            assertEquals("cancelled", chat.cancelScheduledRead(owner.id, plan.id).registration.status)
+
+            val approvedAgain = chat.scheduleRead(owner.id, "Market brief", "Collect headlines", following,
+                ScheduledReadPolicy.GMAIL_TOOL, daily=DailyReadSchedule("07:40", "Asia/Seoul"), gmail=binding.copy(generation=4))
+            val next = checkNotNull(chat.promoteDailyScheduledRead(approvedAgain.id, following, following).occurrenceId)
             chat.startRun(next)
             assertTrue(chat.finishScheduledGmail(next, room.id, "Verified headline", "Reconnect Gmail") { true })
             assertEquals("completed", chat.run(next)?.status)

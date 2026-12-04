@@ -84,7 +84,13 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
                             add(buildJsonObject {
                                 put("scheduleId", entry.id)
                                 put("title", entry.title)
-                                put("scheduledAt", Instant.ofEpochMilli(entry.dueAt).atZone(zone).toOffsetDateTime().toString())
+                                if (entry.needsGmailReconnect) {
+                                    put("status", "paused")
+                                    put("reason", "Gmail 연결 확인 필요")
+                                } else {
+                                    put("status", "scheduled")
+                                    put("scheduledAt", Instant.ofEpochMilli(entry.dueAt).atZone(zone).toOffsetDateTime().toString())
+                                }
                                 entry.daily?.let { put("dailyTime", it.time); put("dailyZone", it.zoneId) }
                             })
                         }
@@ -92,7 +98,7 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
                     nextOffset?.let { put("nextOffset", it) }
                     put("systemRegistrationVerified", false)
                     put("runResultVerified", false)
-                }.toString(), VerificationState.VERIFIED, "이 대화에 저장된 대기 예약 확인")
+                }.toString(), VerificationState.VERIFIED, "이 대화에 저장된 예약 확인")
             }
             ScheduledReadToolCatalog.CANCEL -> {
                 val id = text("scheduleId")

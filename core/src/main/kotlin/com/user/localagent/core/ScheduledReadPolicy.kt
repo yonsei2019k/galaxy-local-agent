@@ -102,6 +102,7 @@ object ScheduledReadPolicy {
     const val WORKER_STOPPED = "scheduled_worker_stopped"
     const val CLOCK_TOOL = "get_current_datetime"
     const val GMAIL_TOOL = GmailHeadlineRead.NAME
+    const val GMAIL_SERIES_RECONNECT = "scheduled_gmail_series_connection_changed"
     const val REGISTRATION_PENDING_LABEL = "예약 저장됨 · 휴대폰 실행 등록 확인 중"
     val localReads = setOf(CLOCK_TOOL, "search_notes", "read_note", "list_reminders")
     val readTools = localReads + GMAIL_TOOL
@@ -169,7 +170,7 @@ object ScheduledReadToolCatalog {
         ToolDefinition(LIST, Risk.LOW, mapOf(
             "offset" to Argument("integer", false, description = "Use the previous page's nextOffset; defaults to 0."),
             "limit" to Argument("integer", false, description = "Return 1–20 saved registrations; defaults to 10."),
-        ), "List pending on-device reads saved in this conversation only, newest registrations first. " +
+        ), "List active and reconnect-paused read schedules saved in this conversation only, newest registrations first. " +
             "Use the observed ID to select a cancellation target. A saved registration does not verify Android queue registration or execution."),
     )
 
