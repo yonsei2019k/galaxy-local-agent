@@ -585,6 +585,17 @@ class ScheduledReadStoreValidation {
             assertFalse(chat.finishScheduledGmail(occurrence, room.id, "private headline", "Reconnect Gmail") { false })
             assertEquals("paused", chat.run(occurrence)?.status)
             assertEquals("Reconnect Gmail", chat.assistantForRun(occurrence)?.text)
+
+            val following = due + 86_400_000
+            val next = checkNotNull(chat.promoteDailyScheduledRead(plan.id, following, following).occurrenceId)
+            chat.startRun(next)
+            assertTrue(chat.finishScheduledGmail(next, room.id, "Verified headline", "Reconnect Gmail") { true })
+            assertEquals("completed", chat.run(next)?.status)
+            assertEquals("Verified headline", chat.assistantForRun(next)?.text)
+            assertTrue(runCatching {
+                chat.finishScheduledGmail(next, room.id, "Duplicate headline", "Reconnect Gmail") { true }
+            }.isFailure)
+            assertEquals("Verified headline", chat.assistantForRun(next)?.text)
         }
     }
 

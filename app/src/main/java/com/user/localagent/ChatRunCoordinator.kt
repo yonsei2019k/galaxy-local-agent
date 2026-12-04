@@ -60,6 +60,7 @@ import com.user.localagent.core.AgentWorkModePolicy
 import com.user.localagent.core.GoalDefinition
 import com.user.localagent.core.SkillToolCatalog
 import com.user.localagent.core.ScheduledReadPolicy
+import com.user.localagent.core.ScheduledGmailBinding
 import com.user.localagent.core.GoalCriterionStatus
 import com.user.localagent.core.GoalProofKind
 import com.user.localagent.core.GoalProgressToolCatalog
