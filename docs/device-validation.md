@@ -1,5 +1,9 @@
 # Device validation
 
+## 2026-12-05 | Galaxy 2214 restored goals and their jobs in a new app process
+
+Five headless device test phases passed on the locally signed 2214 trial. Two instrumentation processes reopened an isolated encrypted store and preserved both a confirmed public result and a settled 403 in the same goal's next segment. A separate fixture saved a future retry before WorkManager registration. The next app process restored one job, kept its ID upon rearming, and rejected a stale arm after cancellation. A reopened store also preserved the newer record against stale cancellation. The original QA package and the main APK hashes were checked after cleanup. Whole-device reboot and physical network interruption remain separate qualification cases.
+
 ## 2026-12-05 | Paired PC reconnection woke the waiting goal on Galaxy
 
 The Galaxy ran the locally signed 0.2.112 trial (2214) from CI-verified 247f1808, with installed APK bytes matching the candidate signed for the test. The test seeded a pre-registration outage and a five-minute goal backoff. The live paired PC health response produced a reconnection event. The app observer rescheduled the same pending goal once, without a direct scheduler invocation from the test. The real provider read the isolated file, and the original conversation received the matching confirmation. The goal reached goal_verified_complete in an instrumentation run of 155.114 seconds. The test project was removed and the prior QA package restored. Physical network interruption and phone reboot remain separate cases.
