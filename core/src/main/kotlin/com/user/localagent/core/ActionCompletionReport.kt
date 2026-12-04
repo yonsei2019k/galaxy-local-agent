@@ -334,10 +334,7 @@ object ActionCompletionReport {
             if (result.verification == VerificationState.PREPARED)
                 return if (status == ScheduledReadPolicy.SCHEDULED) "${ScheduledReadPolicy.REGISTRATION_PENDING_LABEL}\n예약 번호 $id" else null
             return when (status) {
-                ScheduledReadPolicy.SCHEDULED ->
-                    if (ScheduledReadToolCatalog.DAILY_ZONE in call.arguments)
-                        "매일 조회 예약 넣음 · 결과는 원래 대화에\n예약 번호 $id"
-                    else "조회 예약 넣음 · 결과는 원래 대화에\n예약 번호 $id"
+                ScheduledReadPolicy.SCHEDULED -> "조회 예약 넣음 · 결과는 원래 대화에\n예약 번호 $id"
                 "queued", "running", "waiting_approval", "completed", "cancelled", "failed", "interrupted", "paused" ->
                     "같은 예약 이미 있음 · 상태와 결과는 원래 대화에\n예약 번호 $id"
                 else -> null
