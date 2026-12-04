@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.TimeUnit
 
 private val deliveryMutex = Mutex()
+private val scheduleRestoreMutex = Mutex()
 /** Synchronous gate prevents a cancellation/edit from racing the actual notification post. */
 private object NotificationGate {
     val lock = Any()
@@ -129,20 +130,33 @@ class ReminderReceiver : BroadcastReceiver() {
         }
     }
 }
-class RestoreReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action in setOf(Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED, Intent.ACTION_MY_PACKAGE_REPLACED)) {
-            val work = OneTimeWorkRequestBuilder<RestoreWorker>()
-                .setInputData(workDataOf(RestoreWorker.REBASE_CLOCK to
-                    (intent.action == Intent.ACTION_TIME_CHANGED || intent.action == Intent.ACTION_TIMEZONE_CHANGED)))
-                .build()
-            WorkManager.getInstance(context).enqueueUniqueWork("restore-local-reminders", ExistingWorkPolicy.REPLACE, work)
+internal enum class ScheduleRestoreTrigger(val workName: String, val rebaseClock: Boolean) {
+    STARTUP("restore-local-schedules-startup", false),
+    CLOCK_CHANGED("restore-local-schedules-clock", true);
+
+    companion object {
+        fun fromAction(action: String?): ScheduleRestoreTrigger? = when (action) {
+            Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> STARTUP
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED -> CLOCK_CHANGED
+            else -> null
         }
     }
 }
+
+class RestoreReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val trigger = ScheduleRestoreTrigger.fromAction(intent.action) ?: return
+        val work = OneTimeWorkRequestBuilder<RestoreWorker>()
+            .setInputData(workDataOf(RestoreWorker.REBASE_CLOCK to trigger.rebaseClock))
+            .build()
+        // Coalesce equivalent broadcasts without replacing a queued clock rebase.
+        // Both names differ from the legacy shared name so an upgrade cannot replace that work.
+        WorkManager.getInstance(context).enqueueUniqueWork(trigger.workName, ExistingWorkPolicy.REPLACE, work)
+    }
+}
 class RestoreWorker(context: Context, parameters: WorkerParameters) : CoroutineWorker(context, parameters) {
-    override suspend fun doWork(): Result {
-        val app = (applicationContext as? LocalAgentApplication)?.container ?: return Result.failure()
+    override suspend fun doWork(): Result = scheduleRestoreMutex.withLock {
+        val app = (applicationContext as? LocalAgentApplication)?.container ?: return@withLock Result.failure()
         val dueOnly = inputData.getBoolean(DUE_ONLY, false)
         val rebaseClock = inputData.getBoolean(REBASE_CLOCK, false)
         val steps = listOf<suspend () -> Boolean>(
@@ -161,7 +175,7 @@ class RestoreWorker(context: Context, parameters: WorkerParameters) : CoroutineW
                 FailureLog.record(applicationContext, "schedule_reconciliation", error)
             }
         }
-        return if (success) Result.success() else if (runAttemptCount < 5) Result.retry() else Result.failure()
+        if (success) Result.success() else if (runAttemptCount < 5) Result.retry() else Result.failure()
     }
 
     companion object {

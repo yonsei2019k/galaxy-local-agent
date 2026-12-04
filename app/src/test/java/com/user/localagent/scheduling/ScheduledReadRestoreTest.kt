@@ -1,5 +1,6 @@
 package com.user.localagent.scheduling
 
+import android.content.Intent
 import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadScope
 import com.user.localagent.core.ScheduledReadPolicy
@@ -101,6 +102,25 @@ class ScheduledReadRestoreTest {
         attempts.clear()
         recovery.rearm("future", 5000L)
         assertEquals(listOf(Triple("future", 5000L, false)), attempts)
+    }
+
+    @Test fun updateAndClockChangeCoalesceIndependentlyAndPreserveLegacyWork() {
+        val legacyName = "restore-local-reminders"
+        val startupEvents = listOf(Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_BOOT_COMPLETED)
+        val clockEvents = listOf(Intent.ACTION_TIME_CHANGED, Intent.ACTION_TIMEZONE_CHANGED)
+
+        for (events in listOf(startupEvents + clockEvents, clockEvents + startupEvents)) {
+            val queued = mutableMapOf(legacyName to true)
+            for (action in events) {
+                val trigger = checkNotNull(ScheduleRestoreTrigger.fromAction(action))
+                queued[trigger.workName] = trigger.rebaseClock
+            }
+            assertEquals(3, queued.size)
+            assertEquals(true, queued.remove(legacyName))
+            assertEquals(listOf(false, true), queued.values.sorted())
+        }
+        assertEquals(null, ScheduleRestoreTrigger.fromAction(Intent.ACTION_SCREEN_ON))
+        assertEquals(null, ScheduleRestoreTrigger.fromAction(null))
     }
 
     @Test fun cancellationStopsWithoutStartingTheNextReservation() = runBlocking {
