@@ -43,6 +43,14 @@ class ScheduledReadCancellationReceiptTest {
         assertTrue(result.verificationSummary.contains("중지를 요청했습니다"))
     }
 
+    @Test fun aCancelledSeriesCanStillHaveAnOccurrenceStopping() = runBlocking {
+        val result = scheduledReadCancellationReceipt(call, schedule, "cancelled", true,
+            {}, { fail("unexpected cleanup failure") }, occurrenceStopping = true)
+        assertReceipt(result, "stop_requested", "confirmed")
+        val fields = Json.parseToJsonElement(result.content).jsonObject
+        assertEquals("true", fields.getValue("futureOccurrencesCancelled").jsonPrimitive.content)
+    }
+
     @Test fun completedWorkKeepsItsStatusAndSkipsCleanup() = runBlocking {
         val result = scheduledReadCancellationReceipt(call, schedule, "completed", false, { fail("should not cancel") }, {})
         assertReceipt(result, "completed", "not_requested")

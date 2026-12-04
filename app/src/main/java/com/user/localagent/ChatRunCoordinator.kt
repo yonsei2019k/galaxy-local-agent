@@ -903,19 +903,25 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     internal suspend fun cancelScheduledRead(callerRunId: String, id: String) = withContext(Dispatchers.Main.immediate) {
-        val row = queueMutation.withLock {
+        val stopped = queueMutation.withLock {
             val result = app.repository.chat.cancelScheduledRead(callerRunId, id)
-            if (result.status == "cancelled") queued.value = queued.value.filterNot { it.runId == id }
+            val cancelled = listOfNotNull(result.registration, result.occurrence).filter { it.status == "cancelled" }.map { it.id }.toSet()
+            if (cancelled.isNotEmpty()) queued.value = queued.value.filterNot { it.runId in cancelled }
             result
         }
-        if (row.status == "running" && row.errorCode == ScheduledReadPolicy.STOP_REQUESTED) stopScheduledRun(id,row.threadId)
-        row
+        for (row in listOfNotNull(stopped.registration, stopped.occurrence)) {
+            if (row.status in setOf("running", "waiting_approval") && row.errorCode == ScheduledReadPolicy.STOP_REQUESTED) {
+                if (row.id in admittingRuns || executionForRun(row.id) != null) stopScheduledRun(row.id,row.threadId)
+                else app.repository.chat.recoverOrphanedRun(row)
+            }
+        }
+        stopped
     }
 
     private fun stopScheduledRun(id: String, threadId: String) {
         executionForRun(id)?.takeIf { worker ->
             worker.activeRequest?.let { it.runId==id&&it.threadId==threadId }==true
-        }?.cancelOwnedExecution()
+        }?.cancelOwnedExecution(invalidateGoalContinuations=false)
     }
 
     internal fun drain(){

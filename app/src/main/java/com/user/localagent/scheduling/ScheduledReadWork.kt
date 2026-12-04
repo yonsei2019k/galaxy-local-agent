@@ -90,17 +90,22 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
             }
             ScheduledReadToolCatalog.CANCEL -> {
                 val id = text("scheduleId")
-                val record = recovery.cancel { app.scopedRuns.cancelScheduledRead(registrationRunId, id) }
+                val stopped = recovery.cancel { app.scopedRuns.cancelScheduledRead(registrationRunId, id) }
+                val record = stopped.registration
                 scheduledReadCancellationReceipt(
                     call, id, record.status, record.errorCode == ScheduledReadPolicy.STOP_REQUESTED,
                     cancelSystemWork = {
                         val manager = WorkManager.getInstance(context)
                         manager.cancelUniqueWork(id).await()
                         manager.cancelAllWorkByTag(dailyTag(id)).await()
+                        stopped.occurrence?.let { manager.cancelUniqueWork(it.id).await() }
                     },
                     onUnconfirmed = { error ->
                         FailureLog.record(context, "scheduled_read_cancel", error, "system_cleanup_unconfirmed")
                     },
+                    occurrenceStopping = stopped.occurrence?.let {
+                        it.errorCode == ScheduledReadPolicy.STOP_REQUESTED && it.status in setOf("running", "waiting_approval")
+                    } == true,
                 )
             }
             else -> error("지원하지 않는 읽기 예약 작업입니다.")
@@ -226,8 +231,9 @@ internal suspend fun scheduledReadCancellationReceipt(
     cancelSystemWork: suspend () -> Unit,
     onUnconfirmed: (Exception?) -> Unit,
     timeoutMillis: Long = 5_000L,
+    occurrenceStopping: Boolean = false,
 ): ToolResult {
-    val stopping = stopRequested && status in setOf("running", "waiting_approval")
+    val stopping = (stopRequested && status in setOf("running", "waiting_approval")) || occurrenceStopping
     val cleanup = if (status == "cancelled" || stopping) {
         val confirmed = try {
             val finished = withTimeoutOrNull(timeoutMillis) {
@@ -253,6 +259,7 @@ internal suspend fun scheduledReadCancellationReceipt(
         call.id, true, buildJsonObject {
             put("scheduleId", id)
             put("status", if (stopping) "stop_requested" else status)
+            if (occurrenceStopping && status == "cancelled") put("futureOccurrencesCancelled", true)
             put("runResultVerified", false)
             put("systemCleanup", cleanup)
         }.toString(), VerificationState.VERIFIED, summary,

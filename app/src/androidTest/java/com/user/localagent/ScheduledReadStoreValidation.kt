@@ -158,7 +158,7 @@ class ScheduledReadStoreValidation {
             assertEquals("Original request",QueuedChatRequest.fromJson(queued.contextJson).text)
             chat.startRun(queued.id)
             assertEquals(listOf(scheduled.id to 0L),chat.pendingScheduledReadWakeups())
-            assertEquals(ScheduledReadPolicy.STOP_REQUESTED,chat.cancelScheduledRead(original.id,queued.id).errorCode)
+            assertEquals(ScheduledReadPolicy.STOP_REQUESTED,chat.cancelScheduledRead(original.id,queued.id).registration.errorCode)
             assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
             assertTrue(runCatching { chat.verifyScheduledRead(queued.id,owner.id) }.isFailure)
             chat.recoverInterruptedRuns()
@@ -371,7 +371,7 @@ class ScheduledReadStoreValidation {
             val due=System.currentTimeMillis()+60_000
             val revoked=chat.scheduleRead(original.id,"Revoked","Read notes",due,"search_notes")
             val cancelled=chat.scheduleRead(original.id,"Cancelled","Read time",due,"get_current_datetime")
-            assertEquals("cancelled",chat.cancelScheduledRead(original.id,cancelled.id).status)
+            assertEquals("cancelled",chat.cancelScheduledRead(original.id,cancelled.id).registration.status)
             chat.updateProject(project.id,settings=ProjectSettings(disabledTools=setOf("search_notes")))
             assertEquals("scheduled_scope_changed",chat.promoteScheduledRead(revoked.id,due)?.errorCode)
             assertEquals("cancelled",chat.promoteScheduledRead(cancelled.id,due)?.status)
@@ -395,7 +395,7 @@ class ScheduledReadStoreValidation {
             chat.checkpointScheduledAnswer(scheduled.id,request.copy(continuation=savedText).toJson())
             chat.appendChunk(scheduled.id, message.id, segment.id, 0, "Recorded before stop")
 
-            val stopping = chat.cancelScheduledRead(owner.id, scheduled.id)
+            val stopping = chat.cancelScheduledRead(owner.id, scheduled.id).registration
             assertEquals("running", stopping.status)
             assertEquals(ScheduledReadPolicy.STOP_REQUESTED, stopping.errorCode)
             assertTrue(runCatching {
@@ -425,7 +425,7 @@ class ScheduledReadStoreValidation {
             chat.checkpointScheduledAnswer(other,initial.copy(continuation=savedText.copy(messageId=otherMessage.id)).toJson())
             chat.updateRun(other,"paused")
             chat.queueResumeRun(other)
-            assertEquals("cancelled",chat.cancelScheduledRead(owner.id,other).status)
+            assertEquals("cancelled",chat.cancelScheduledRead(owner.id,other).registration.status)
             assertTrue(chat.queuedRuns().none {it.id==other})
         }
     }
@@ -484,11 +484,34 @@ class ScheduledReadStoreValidation {
             chat.startRun(occurrence)
             chat.verifyScheduledRead(occurrence, room.id)
 
-            chat.cancelScheduledRead(owner.id, series.id)
+            val stopped = chat.cancelScheduledRead(owner.id, series.id)
+            assertEquals("cancelled", stopped.registration.status)
+            assertEquals(occurrence, stopped.occurrence?.id)
+            assertEquals(ScheduledReadPolicy.STOP_REQUESTED, stopped.occurrence?.errorCode)
             assertNull(chat.promoteDailyScheduledRead(series.id, following, following).occurrenceId)
             assertTrue(chat.pendingScheduledReadWakeups().none { it.first == series.id })
             assertTrue(runCatching { chat.verifyScheduledRead(occurrence, room.id) }.exceptionOrNull() is CancellationException)
             assertTrue(runCatching { chat.writeRunAnswer(occurrence, "late answer") }.exceptionOrNull() is CancellationException)
+        }
+    }
+
+    @Test fun cancellingADailyReadAlsoCancelsItsQueuedOccurrence() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val room = chat.createThread(null, "QA queued recurrence")
+            val caller = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+            val due = Instant.parse("2035-08-01T07:40:00Z").toEpochMilli()
+            val series = chat.scheduleRead(caller.id, "Daily clock", "Read device time",
+                due, ScheduledReadPolicy.CLOCK_TOOL, true, DailyReadSchedule("07:40", "UTC"))
+            val occurrence = checkNotNull(chat.promoteDailyScheduledRead(series.id, due, due).occurrenceId)
+            val first = chat.cancelScheduledRead(caller.id, series.id)
+            val repeat = chat.cancelScheduledRead(caller.id, series.id)
+            assertEquals(first, repeat)
+            assertEquals("cancelled", first.registration.status)
+            assertEquals(occurrence, first.occurrence?.id)
+            assertEquals("cancelled", first.occurrence?.status)
+            assertTrue(chat.queuedRuns().isEmpty())
+            assertTrue(chat.pendingScheduledReadWakeups().isEmpty())
+            assertNull(chat.assistantForRun(occurrence))
         }
     }
 

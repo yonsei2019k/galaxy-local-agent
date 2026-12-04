@@ -81,6 +81,7 @@ data class ProjectDeleteResult(val threadsDeleted:Int,val messagesDeleted:Int,va
 data class ChatMessagePage(val messages:List<MessageRecord>,val nextPosition:Long?)
 internal data class ScheduledReadRegistration(val id: String, val title: String, val dueAt: Long, val daily: DailyReadSchedule?)
 internal data class DailyReadDispatch(val occurrenceId: String? = null, val nextDueAt: Long? = null, val early: Boolean = false)
+internal data class ScheduledReadStop(val registration: ChatRunRecord, val occurrence: ChatRunRecord? = null)
 
 class ChatConverters {
     @TypeConverter fun settings(value:ProjectSettings):String=Json.encodeToString(value)
@@ -758,16 +759,31 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         dao.observeRun(id).first { row -> row == null || row.status !in setOf("queued", "running", "waiting_approval") }
     }
 
-    internal suspend fun cancelScheduledRead(callerRunId: String, id: String): ChatRunRecord = database.withTransaction {
+    internal suspend fun cancelScheduledRead(callerRunId: String, id: String): ScheduledReadStop = database.withTransaction {
         require(ScheduledReadPolicy.isId(id))
         val caller = validRun(callerRunId)
         check(caller.status == "running" && !ScheduledReadPolicy.isId(callerRunId))
         val row = dao.run(id)?.takeIf {
             it.threadId == caller.threadId && it.branchId == caller.branchId && it.projectId == caller.projectId
         } ?: error("이 대화에서 취소할 수 있는 예약을 찾지 못했습니다.")
+        val registration = stopScheduledReadRow(row)
+        val occurrence = if (registration.status == "cancelled") lastDailyOccurrence(row) else null
+        ScheduledReadStop(registration, occurrence?.let { stopScheduledReadRow(it) })
+    }
+
+    private suspend fun lastDailyOccurrence(series: ChatRunRecord): ChatRunRecord? {
+        val plan = runCatching { Json.decodeFromString<ScheduledReadRequest>(series.contextJson) }.getOrNull()
+        val due = plan?.lastDailyOccurrenceAt ?: return null
+        val child = dao.run(ScheduledReadPolicy.occurrenceId(series.id, due)) ?: return null
+        return child.takeIf { it.threadId == series.threadId && it.branchId == series.branchId &&
+            it.projectId == series.projectId && it.threadRevision == series.threadRevision &&
+            it.projectRevision == series.projectRevision }
+    }
+
+    private suspend fun stopScheduledReadRow(row: ChatRunRecord): ChatRunRecord {
         val cancellation=if(ChatQueueStore.isResumeQueued(row))ScheduledReadCancellation.CANCEL_BEFORE_START
             else ScheduledReadPolicy.cancellation(row.status)
-        when (cancellation) {
+        return when (cancellation) {
             ScheduledReadCancellation.CANCEL_BEFORE_START -> row.copy(status="cancelled", errorCode=ScheduledReadPolicy.STOP_REQUESTED,
                 contextJson=ChatQueueStore.withoutResumeFlag(row.contextJson),
                 updatedAt=now(), finishedAt=now()).also { dao.run(it); queueStore.discardEmptyCancelledAssistant(it.id) }
