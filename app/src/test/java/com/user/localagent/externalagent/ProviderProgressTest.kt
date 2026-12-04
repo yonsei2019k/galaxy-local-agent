@@ -18,4 +18,10 @@ class ProviderProgressTest {
             "sequence" to JsonPrimitive(-1),"elapsedMs" to JsonPrimitive(3_600_001),"calls" to JsonPrimitive("1"),"thought" to JsonPrimitive("private")))
             assertNull(ProviderProgress.parse(JsonObject(value()+mapOf(key to bad))))
     }
+    @Test fun preparingAnAnswerDoesNotClaimPlanningOrVerification(){
+        assertEquals("답변 준비 중",ProviderProgress(1,"starting",0,0).label)
+        assertEquals("답변 준비 중",ProviderProgress(2,"planning",10,0).label)
+        assertEquals("답변 작성 중",ProviderProgress(3,"verifying",20,0).label)
+        assertEquals("확인한 내용 정리 중",ProviderProgress(4,"verifying",30,1).label)
+    }
 }

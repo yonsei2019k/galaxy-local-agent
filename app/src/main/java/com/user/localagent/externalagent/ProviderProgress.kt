@@ -5,12 +5,11 @@ import kotlinx.serialization.json.*
 /** Display-only bounded metadata. Never an effect receipt or a model reasoning transcript. */
 data class ProviderProgress(val sequence:Long,val stage:String,val elapsedMs:Long,val calls:Int,val toolName:String?=null) {
     val label:String get()=when(stage){
-        "starting"->"클라우드 실행 준비 중"
-        "planning"->"클라우드가 다음 작업을 계획 중"
+        "starting","planning"->"답변 준비 중"
         "rate_limited"->"요청이 몰려 AI 서비스 응답을 기다리는 중"
         "tool_running"->"도구 실행 중"
         "tool_returned"->"도구 응답 확인 중"
-        "verifying"->"실행 결과 검증 중"
+        "verifying"->if(calls==0)"답변 작성 중" else "확인한 내용 정리 중"
         else->"답변 작성 중"
     }
     companion object {

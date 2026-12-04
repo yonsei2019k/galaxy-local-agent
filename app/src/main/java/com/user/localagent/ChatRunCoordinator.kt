@@ -2827,17 +2827,18 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             return failure
         }
         suspend fun awaitProvider():JsonObject = withTimeoutOrNull(cloudDeadlineMs) {
-            var lastStage:String?=null
+            var lastProgressLabel:String?=null
             while(true){
                 check(authority().permits(capture)){"클라우드 도구 권한이나 실행 대상이 변경되었습니다."}
                 val value=client.providerStatus()
                 lastProviderState=value.getValue("state").jsonPrimitive.content
                 if(CloudStartupStage.responseObserved(value,client.latestProviderProgress))startupStage=null
                 client.latestProviderProgress?.let{progress->
-                    status.value=progress.label
-                    if(progress.stage!=lastStage){
-                        lastStage=progress.stage
-                        workTraceSession?.stage(com.user.localagent.data.WorkTraceCode.INFERENCE_STARTED,progress.label)
+                    val label=progress.label
+                    status.value=label
+                    if(label!=lastProgressLabel){
+                        lastProgressLabel=label
+                        workTraceSession?.stage(com.user.localagent.data.WorkTraceCode.INFERENCE_STARTED,label)
                     }
                 }
                 if(lastProviderState=="FINISHED")return@withTimeoutOrNull value
