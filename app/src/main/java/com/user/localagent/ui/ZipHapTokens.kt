@@ -75,6 +75,7 @@ object ZipHapTokens {
     val TypeBodySize = 15.sp
     const val TypeBodyWeight = 400
     val TypeBodyLine = 22.sp
+    const val TypeBodyWeightStrong = 600
     val TypeSmallSize = 12.sp
     const val TypeSmallWeight = 400
     val TypeSmallLine = 16.sp
