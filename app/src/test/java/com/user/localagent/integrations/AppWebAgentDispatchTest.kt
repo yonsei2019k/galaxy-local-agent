@@ -28,6 +28,25 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppWebAgentDispatchTest {
+    @Test fun blockedKorailLookupKeepsAReadOnlyOfficialAlternative()=runBlocking {
+        val route="https://www.korail.com/ticket/search/general"
+        val operations=mutableListOf<String>()
+        val browser=BrowserAgentTools(PcBrowserToolCatalog,"fixture",{true}){operation,_->
+            operations+=operation
+            if(operation=="open") JsonObject(snapshot(false)+("url" to JsonPrimitive(route)))
+            else buildJsonObject {put("error","KORAIL_LOOKUP_BLOCKED")}
+        }
+        assertTrue(browser.execute(open(route).copy(name=PcBrowserToolCatalog.OPEN)).success)
+        val result=browser.execute(click(PcBrowserToolCatalog.ACTION))
+        assertFalse(result.success)
+        assertTrue(result.effectNotApplied)
+        assertEquals(VerificationState.FAILED,result.verification)
+        val body=Json.parseToJsonElement(result.content).jsonObject
+        assertEquals("https://www.korail.com/ticket/reserve/train-timeTable",body.getValue("officialTimetableUrl").jsonPrimitive.content)
+        assertTrue(body.getValue("hint").jsonPrimitive.content.contains("좌석·운임·예매 상태"))
+        assertEquals(listOf("open","act"),operations)
+    }
+
     @Test fun verifiedPcDestinationsEarnDistinctMilestonesWithoutProvingCompletion()=runBlocking {
         val base="https://www.kairb.org"
         var page=buildJsonObject {}
