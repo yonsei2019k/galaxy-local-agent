@@ -584,8 +584,8 @@ class ScheduledReadStoreValidation {
         try {
             val room = chat.createThread(project.id, "QA Gmail network")
             val owner = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
-            val first = Instant.now().plusSeconds(3_600).atOffset(ZoneOffset.UTC)
-            val due = first.toInstant().toEpochMilli()
+            val due = Instant.now().plusSeconds(3_600).toEpochMilli()
+            val first = Instant.ofEpochMilli(due).atOffset(ZoneOffset.UTC)
             val binding = ScheduledGmailBinding("newer_than:1d subject:fixture", "a".repeat(64), 1)
             val plan = chat.scheduleRead(owner.id, "Gmail network fixture", "Collect headlines", due,
                 ScheduledReadPolicy.GMAIL_TOOL,
@@ -644,7 +644,8 @@ class ScheduledReadStoreValidation {
                 ScheduledReadPolicy.GMAIL_TOOL, daily=DailyReadSchedule("07:40", "Asia/Seoul"), gmail=binding.copy(generation=4))
             val next = checkNotNull(chat.promoteDailyScheduledRead(approvedAgain.id, following, following).occurrenceId)
             val started = chat.startRun(next)
-            assertNull(chat.assistantForRun(next))
+            val reservedAnswer = checkNotNull(chat.assistantForRun(next))
+            assertEquals("", chat.fullMessageText(reservedAnswer.id))
             val recovered = checkNotNull(chat.recoverOrphanedRun(started))
             assertEquals("queued", recovered.status)
             assertEquals(started.userMessageId, recovered.userMessageId)
@@ -654,6 +655,7 @@ class ScheduledReadStoreValidation {
             chat.startRun(next)
             assertTrue(chat.finishScheduledGmail(next, room.id, "Verified headline", "Reconnect Gmail") { true })
             assertEquals("completed", chat.run(next)?.status)
+            assertEquals(reservedAnswer.id, chat.assistantForRun(next)?.id)
             assertEquals("Verified headline", chat.assistantForRun(next)?.text)
             assertTrue(runCatching {
                 chat.finishScheduledGmail(next, room.id, "Duplicate headline", "Reconnect Gmail") { true }
