@@ -155,9 +155,6 @@ object ModelDecisionContract {
                     if (canonicalPrivacy) fail("mixed_private_public", "Plan the local private phase separately from external public search; preserve the remaining goal in constraints.")
                     if (query.isBlank()) fail("missing_public_query", "A tool task using public search requires publicQuery.")
                     canonicalQuery = query
-                } else if (deprecatedPrivacy != true &&
-                    SemanticRequestPlanning.allowsPublicSearchFallback(tools, canonicalSource, canonicalPrivacy, availableTools)) {
-                    canonicalQuery = query
                 }
             }
             SemanticAction.CLARIFY -> {

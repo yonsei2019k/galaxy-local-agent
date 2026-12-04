@@ -70,43 +70,6 @@ class ModelDecisionContractTest {
         }
     }
 
-    @Test fun publicLinkCanKeepAnOptionalSearchWithoutRequiringItForCompletion() {
-        val offered = setOf("read_webpage", "search_web")
-        val query = "숲마루 B형 숙소"
-        val raw = decision("TOOL_TASK", "requiredTools" to array("read_webpage"), "publicQuery" to JsonPrimitive(query))
-        val plan = ModelDecisionContract.parse(raw.toString(), offered)
-        assertEquals(query, plan.publicQuery)
-        assertEquals(offered, SemanticRequestPlanning.allowedTools(plan, offered))
-        assertEquals(plan, SemanticRequestPlanning.parse(SemanticRequestPlanning.contextJson(plan), offered))
-        assertEquals(setOf("read_webpage"), SemanticRequestPlanning.allowedTools(plan, setOf("read_webpage")))
-
-        val goal = SemanticRequestPlanning.toTaskGoal(plan)
-        assertEquals(setOf("read_webpage"), goal.requiredTools)
-        val read = HarnessStep("read_webpage", buildJsonObject { put("url", "https://example.test/listing") },
-            StepEvidence("read_webpage", VerificationState.VERIFIED, "Source verified"))
-        val missing = HarnessStep("read_webpage", buildJsonObject { put("url", "https://example.test/old") },
-            StepEvidence("read_webpage", VerificationState.FAILED, "Source removed"))
-        val search = HarnessStep("search_web", buildJsonObject { put("query", query) },
-            StepEvidence("search_web", VerificationState.VERIFIED, "Alternative found"))
-        assertTrue(TaskHarness.decide(goal, listOf(read), requestedFinish = true) is HarnessDecision.Finish)
-        assertTrue(TaskHarness.decide(goal, listOf(missing, search), requestedFinish = true) is HarnessDecision.Stop)
-        assertTrue(TaskHarness.decide(goal, listOf(missing, search, read), requestedFinish = true) is HarnessDecision.Finish)
-    }
-
-    @Test fun publicSearchFallbackIsAbsentWithoutAQueryPrivatelyOrWhenSearchIsUnavailable() {
-        val direct = decision("TOOL_TASK", "requiredTools" to array("read_webpage"))
-        val directTools = setOf("read_webpage")
-        assertEquals(directTools, SemanticRequestPlanning.allowedTools(parse(direct)))
-        val query = "public topic"
-        val privatePlan = parse(decision("TOOL_TASK", "requiredTools" to array("read_webpage", "search_notes"),
-            "publicQuery" to JsonPrimitive(query)))
-        assertEquals("", privatePlan.publicQuery)
-        assertFalse("search_web" in SemanticRequestPlanning.allowedTools(privatePlan))
-        val unavailable = ModelDecisionContract.parse(JsonObject(direct + ("publicQuery" to JsonPrimitive(query))).toString(), directTools)
-        assertEquals("", unavailable.publicQuery)
-        assertEquals(directTools, SemanticRequestPlanning.allowedTools(unavailable, directTools))
-    }
-
     @Test fun nonExecutingActionsStillRejectActualToolAuthority() {
         val error = failure(decision("ANSWER", "requiredTools" to array("search_web")).toString())
         assertEquals("unexpected_tools", error.code)
