@@ -131,3 +131,5 @@ python pc-worker/eval/hermes_tool_recovery.py <pinned-hermes-source> --python <p
 ```text
 python pc-worker/eval/hermes_cloud_comparison.py --hermes-source <pinned-source> --hermes-python <venv-python> --provider-config <authorized-profile> --model gpt-6.2-sol
 ```
+
+집합 운영 클라우드 공급자에 모의 장기 업무 세 건도 수행했다. 교육 확인서 조회 시간 초과 후 회복, 여행 견적 단계에서 결과 응답을 잃은 뒤 실제 효과를 한 번만 남기고 재조회, 본인 인증이 필요한 결재 문서는 조회 한 번 후 사용자 입력 대기까지 각각 확인했다. 두 건의 완료와 한 건의 올바른 대기를 따로 기록했다.
