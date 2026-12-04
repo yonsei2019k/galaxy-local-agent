@@ -15,3 +15,22 @@ class PcReconnectPolicyTest {
         assertTrue(PcReconnectPolicy.retryDelays(true,-5L).isEmpty())
     }
 }
+
+class PcReachabilityTest {
+    @Test fun reconnectSignalsAreDistinctEvenWhenThePhoneSeesOnlyTheLatestStatus() {
+        val reachability = PcReachability()
+        assertEquals(0L, reachability.connectionEvents.value)
+        reachability.connected(100, 7)
+        val beforeOutage = reachability.lastSuccess()
+        reachability.connected(200, 7)
+        assertEquals(1L, reachability.connectionEvents.value)
+        reachability.disconnectedSince(beforeOutage)
+        assertTrue(reachability.reachable.value)
+
+        reachability.disconnectedSince(reachability.lastSuccess())
+        assertFalse(reachability.reachable.value)
+        reachability.connected(300, 7)
+        assertTrue(reachability.reachable.value)
+        assertEquals(2L, reachability.connectionEvents.value)
+    }
+}

@@ -32,11 +32,9 @@ class PcTransport(context:Context) {
     private val settings=PcComputeSettings.get(context)
     @Volatile private var lastDiscovery=0L
     companion object {
-        private val reachable = kotlinx.coroutines.flow.MutableStateFlow(false)
-        internal val pairedReachable: kotlinx.coroutines.flow.StateFlow<Boolean> get() = reachable
-        /** Shared by every transport instance: when, and on which network, this phone last saw the paired PC answer. */
-        @Volatile var lastReachableAt=0L
-        @Volatile var lastReachableNetwork:Long?=null
+        private val reachability = com.user.localagent.core.PcReachability()
+        internal val pairedReachable get() = reachability.reachable
+        internal val pairedConnectionEvents get() = reachability.connectionEvents
     }
     /** Health body of the last successful check by this instance; read right after [available]. */
     @Volatile var lastHealth:JsonObject?=null
@@ -108,29 +106,33 @@ class PcTransport(context:Context) {
      * (the supervisor brings it back within ~15 s), so wait and retry instead of failing the request.
      */
     suspend fun available(computeOwner:String?=null,waitForRestart:Boolean=false):PcConnection?{
-        probe(computeOwner)?.let{reachable.value=true;return it}
-        if (computeOwner == null) reachable.value=false
+        val previous = reachability.lastSuccess()
+        probe(computeOwner)?.let { return it }
+        if (computeOwner == null) reachability.disconnectedSince(previous)
         // A different network (left home Wi-Fi, switched to mobile data) is not a worker restart: fail fast.
         val delays=if(waitForRestart)recentReconnectDelays() else emptyList()
         delays.forEachIndexed {index,wait->
             settings.report("PC 응답 대기 · 작업기 재시작 중일 수 있어 다시 확인합니다 (${index+1}/${delays.size})")
             delay(wait)
-            probe(computeOwner)?.let{reachable.value=true;return it}
+            probe(computeOwner)?.let { return it }
         }
         if(delays.isNotEmpty())settings.report("PC가 ${delays.sum()/1000}초 동안 응답하지 않았습니다 · PC 전원과 네트워크를 확인해주세요")
         return null
     }
     private fun recentReconnectDelays():List<Long> {
-        val sameNetwork=lastReachableNetwork!=null&&lastReachableNetwork==networkHandle()
-        return com.user.localagent.core.PcReconnectPolicy.retryDelays(sameNetwork,System.currentTimeMillis()-lastReachableAt)
+        val previous = reachability.lastSuccess() ?: return emptyList()
+        val sameNetwork = previous.network != null && previous.network == networkHandle()
+        return com.user.localagent.core.PcReconnectPolicy.retryDelays(sameNetwork, System.currentTimeMillis() - previous.timeMillis)
     }
 
     internal suspend fun checkRegistrationRoute(computeOwner:String):PcConnection? {
-        suspend fun check()=probe(computeOwner,classifyOffline=true)?.also { reachable.value=true }
+        val previous = reachability.lastSuccess()
+        suspend fun check() = probe(computeOwner, classifyOffline = true)
         try {
             return check()
         } catch(offline:PcRegistrationOffline) {
-            val network=lastReachableNetwork
+            reachability.disconnectedSince(previous)
+            val network = reachability.lastSuccess()?.network
             for(wait in recentReconnectDelays()){
                 settings.report("PC 연결이 끊겨 실행을 보내기 전에 다시 확인하고 있어요.")
                 delay(wait)
@@ -160,8 +162,10 @@ class PcTransport(context:Context) {
             return try {
                 val result=json(candidate,"/v1/health",timeout=4000,computeOwner=computeOwner)
                 val verified=settings.acceptHealthRoute(candidate,revision,result,computeOwner!=null)
-                if(verified!=null){lastReachableAt=System.currentTimeMillis();lastReachableNetwork=networkHandle();lastHealth=result}
-                else onlyConnectionFailures=false
+                if (verified != null) {
+                    lastHealth = result
+                    reachability.connected(System.currentTimeMillis(), networkHandle())
+                } else onlyConnectionFailures = false
                 verified
             }catch(cancel:CancellationException){throw cancel}catch(error:Exception){
                 if(!registrationConnectionFailure(error))onlyConnectionFailures=false

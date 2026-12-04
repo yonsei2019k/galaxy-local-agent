@@ -43,8 +43,8 @@ open class LocalAgentApplication : Application() {
             catch (error: Exception) { FailureLog.record(this@LocalAgentApplication,"goal_background_recovery",error) }
         }
         maintenance.launch {
-            com.user.localagent.compute.PcTransport.pairedReachable.collect { reachable ->
-                if (reachable) try { container.goalWaits.onPcAvailable() }
+            com.user.localagent.compute.PcTransport.pairedConnectionEvents.collect { arrival ->
+                if (arrival > 0L) try { container.goalWaits.onPcAvailable() }
                 catch (cancel: CancellationException) { throw cancel }
                 catch (error: Exception) { FailureLog.record(this@LocalAgentApplication,"goal_wait_pc_reconnected",error) }
             }
