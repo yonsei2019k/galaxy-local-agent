@@ -102,44 +102,65 @@ class ZipComponentsTest {
     }
 
     @Test
-    fun statusChipTonesAreReadableAndVisibleOnCardsAndPages() {
+    fun statusChipTonesAreReadableAndVisibleOnPagesAndGroups() {
         ZipStatusTone.entries.forEach { tone ->
             assertContrast(4.5, tone.content, tone.background, "status ${tone.name}")
-            // Status remains distinguishable on both panel and canvas.
-            assertNotEquals("status ${tone.name} on card", ZipHapColors.Surface, tone.background)
-            assertNotEquals("status ${tone.name} on page", ZipHapColors.Background, tone.background)
+            assertNotEquals("status ${tone.name} on the page", ZipHapTokens.Page, tone.background)
+            assertNotEquals("status ${tone.name} on a group", ZipHapTokens.Group, tone.background)
         }
-        assertEquals(ZipHapTokens.MintSoft, ZipStatusTone.Positive.background)
-        assertEquals(ZipHapTokens.SunSoft, ZipStatusTone.Attention.background)
-        assertEquals(ZipHapTokens.SunText, ZipStatusTone.Attention.content)
+        assertEquals(listOf("Ok", "Attention", "Neutral"), ZipStatusTone.entries.map { it.name })
+        assertEquals(ZipHapTokens.StatusOkSoft, ZipStatusTone.Ok.background)
+        assertEquals(ZipHapTokens.StatusOk, ZipStatusTone.Ok.content)
+        assertEquals(ZipHapTokens.StatusAttentionSoft, ZipStatusTone.Attention.background)
+        assertEquals(ZipHapTokens.StatusAttention, ZipStatusTone.Attention.content)
+        assertEquals(ZipHapTokens.StatusNeutralSoft, ZipStatusTone.Neutral.background)
+        assertEquals(24f, ZipHapTokens.ChipHeight.value, 0f)
     }
 
     @Test
-    fun pillButtonsDrawSmallButKeepTheTouchTarget() {
-        assertEquals(32f, ZipPillStyle.VisualHeight.value, 0f)
+    fun pillsArePrimaryBlackOrSecondaryGreyAndKeepTheTouchTarget() {
+        assertEquals(48f, ZipPillStyle.RegularHeight.value, 0f)
+        assertEquals(36f, ZipPillStyle.SmallHeight.value, 0f)
         assertTrue(ZipPillStyle.TouchTarget.value >= 48f)
-        assertTrue(ZipPillStyle.TouchTarget >= ZipPillStyle.VisualHeight)
-        assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnPage, "pill label on the page pill")
-        assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnCard, "pill label on the card pill")
-        assertNotEquals(ZipHapColors.Surface, ZipPillStyle.OnCard)
-        assertNotEquals(ZipHapColors.Background, ZipPillStyle.OnPage)
+        assertTrue(ZipPillStyle.TouchTarget >= ZipPillStyle.RegularHeight)
+        assertEquals(ZipHapTokens.Primary, zipPillColors(ZipPillKind.Primary, onGroup = false).first)
+        assertEquals(ZipHapTokens.Group, zipPillColors(ZipPillKind.Secondary, onGroup = false).first)
+        assertEquals(ZipHapTokens.GroupPressed, zipPillColors(ZipPillKind.Secondary, onGroup = true).first)
+        assertContrast(4.5, ZipPillStyle.OnPrimary, ZipPillStyle.Primary, "primary pill label")
+        assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnPage, "secondary pill label on the page")
+        assertContrast(4.5, ZipPillStyle.Content, ZipPillStyle.OnGroup, "secondary pill label in a group")
+        assertNotEquals(ZipHapTokens.Group, ZipPillStyle.OnGroup)
+        assertNotEquals(ZipHapTokens.Page, ZipPillStyle.OnPage)
     }
 
     @Test
-    fun compactRowsStayBetween56And64WithA36Icon() {
-        assertTrue(ZipRowStyle.MinHeight.value in 56f..64f)
-        assertTrue(ZipRowStyle.MinHeight.value >= 48f)
-        assertEquals(36f, ZipRowStyle.IconSize.value, 0f)
-        assertEquals(16f, ZipRowStyle.TitleSize.value, 0f)
-        assertEquals(600, ZipRowStyle.TitleWeight)
-        assertEquals(4f, ZipRowStyle.RowGap.value, 0f)
+    fun listRowsUseAClayIcon28AndSpacingInsteadOfLines() {
+        assertTrue(ZipListRowStyle.MinHeight.value in 56f..64f)
+        assertTrue(ZipListRowStyle.MinHeight.value >= 48f)
+        assertEquals(28f, ZipListRowStyle.IconSize.value, 0f)
+        assertEquals(15f, ZipListRowStyle.TitleSize.value, 0f)
+        assertEquals(600, ZipListRowStyle.TitleWeight)
+        assertEquals(4f, ZipListRowStyle.RowGap.value, 0f)
+        assertEquals(24f, ZipListRowStyle.GroupGap.value, 0f)
         assertEquals(20f, ZipHapTokens.RadiusCard.value, 0f)
+        assertContrast(4.5, ZipHapTokens.TextStrong, ZipHapTokens.Group, "row title in a group")
+        assertContrast(4.5, ZipHapTokens.TextSecondary, ZipHapTokens.Group, "row secondary text in a group")
+    }
+
+    @Test
+    fun typeScaleHasFourSizes() {
+        assertEquals(listOf(28f, 17f, 15f, 12f), listOf(ZipType.Display, ZipType.Title, ZipType.Body, ZipType.Small).map { it.fontSize.value })
+        assertEquals(listOf(900, 700, 400, 400), listOf(ZipType.Display, ZipType.Title, ZipType.Body, ZipType.Small).map { it.fontWeight!!.weight })
+        assertEquals(600, ZipType.BodyStrong.fontWeight!!.weight)
+        assertEquals(600, ZipType.SmallStrong.fontWeight!!.weight)
+        assertEquals(56f, ZipHapTokens.TopBarHeight.value, 0f)
+        assertTrue(ZipHapTokens.IconButton <= ZipHapTokens.TouchMin)
     }
 
     @Test
     fun siteLoginPillIsAnInkPillOnWhiteWithReadableText() {
         // Concept match S7: the strip under the chat is a small ink pill on the white chat background.
-        assertEquals(ZipHapTokens.Ink, ZipInkPillStyle.Container)
+        assertEquals(ZipHapTokens.Primary, ZipInkPillStyle.Container)
         assertEquals(ZipHapTokens.Surface, ZipInkPillStyle.Background)
         assertContrast(4.5, ZipInkPillStyle.Content, ZipInkPillStyle.Container, "pill label")
         assertContrast(4.5, ZipInkPillStyle.DisabledContent, ZipInkPillStyle.DisabledContainer, "disabled pill label")

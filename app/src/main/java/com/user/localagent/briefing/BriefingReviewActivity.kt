@@ -21,7 +21,7 @@ import com.user.localagent.ui.ZipFilledButton
 import com.user.localagent.ui.ZipHapColors
 import com.user.localagent.ui.ZipHapTokens
 import com.user.localagent.ui.ZipIcon
-import com.user.localagent.ui.ZipScreenTitle
+import com.user.localagent.ui.ZipLargeTitle
 import com.user.localagent.ui.ZipEmptyState
 
 /** Private activity reached by an immutable notification PendingIntent; no exported action receiver. */
@@ -31,7 +31,7 @@ class BriefingReviewActivity:ComponentActivity() {
         enableEdgeToEdge(lightBars,lightBars)
         val app=(application as LocalAgentApplication).container
         setContent {com.user.localagent.ui.ZipHapTheme {Surface(color=ZipHapColors.Background) {Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-            ZipScreenTitle("일정·업무 확인",Modifier.padding(top=8.dp))
+            ZipLargeTitle("일정·업무 확인",Modifier.padding(top=8.dp))
             BriefingAgendaPanel(app)
         }}}}
     }

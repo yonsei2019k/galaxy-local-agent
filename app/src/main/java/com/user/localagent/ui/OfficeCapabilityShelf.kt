@@ -109,8 +109,8 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
                         ZipIconTile(com.user.localagent.runtime.R.drawable.zi_calendar,tone=ZipTone.Sun)
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
                             ZipHapSectionTitle("휴대폰 캘린더")
-                            if (calendarReadGranted) ZipStatusChip("일정 읽기 허용됨", ZipStatusTone.Positive)
-                            if(!calendarReadGranted)ZipPillButton("일정 읽기 허용",onCalendarRead,container=ZipPillStyle.OnCard)
+                            if (calendarReadGranted) ZipStatusChip("일정 읽기 허용됨", ZipStatusTone.Ok)
+                            if(!calendarReadGranted)ZipPill("일정 읽기 허용",onCalendarRead,kind=ZipPillKind.Secondary,size=ZipPillSize.Small,onGroup=true)
                         }
                         }
                     }
@@ -140,9 +140,9 @@ private fun capabilityIcon(id:String):Pair<Int,ZipTone> = when(id){
                         ZipIconTile(com.user.localagent.runtime.R.drawable.zi_native,tone=ZipTone.Neutral)
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(6.dp)){
                             ZipHapSectionTitle(item.label)
-                            if(verified)ZipStatusChip("휴대폰에서 이용 가능", ZipStatusTone.Positive)
+                            if(verified)ZipStatusChip("휴대폰에서 이용 가능", ZipStatusTone.Ok)
                             else ZipStatusChip("휴대폰 앱 확인 필요", ZipStatusTone.Attention)
-                            ZipPillButton("채팅에서 요청하기",{draftPreserved=!onDraft("${item.label} 앱에서 할 일을 도와줘.")},container=ZipPillStyle.OnCard)
+                            ZipPill("채팅에서 요청하기",{draftPreserved=!onDraft("${item.label} 앱에서 할 일을 도와줘.")},kind=ZipPillKind.Secondary,size=ZipPillSize.Small,onGroup=true)
                         }
                         }
                     }

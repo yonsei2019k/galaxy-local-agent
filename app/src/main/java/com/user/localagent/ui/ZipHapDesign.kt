@@ -144,7 +144,7 @@ object ZipFonts {
         variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
     )
 
-    val ui: FontFamily = FontFamily(suit(400), suit(500), suit(600), suit(700), suit(800))
+    val ui: FontFamily = FontFamily(suit(400), suit(500), suit(600), suit(700), suit(800), suit(900))
     val display: FontFamily = FontFamily(Font(R.font.jua_regular))
 }
 
@@ -162,6 +162,28 @@ private fun zipDisplay(size: Float, lineHeight: Float) =
     zipStyle(size, ZipHapTokens.FwHeavy, lineHeight, tight = false).copy(letterSpacing = ZipHapTokens.LsDisplay.em)
 
 private fun headingLine(size: Float) = size * ZipHapTokens.LhTight
+
+/**
+ * Design 2.0 type scale (2026-12-05): the only four sizes the shared components use. Values come from the `type`
+ * tokens, the same as the web `--type-*` variables: display 28/900, title 17/700, body 15/400 (strong 600 for row
+ * titles), small 12/400 (strong 600 for chips and labels).
+ */
+object ZipType {
+    val Display: TextStyle = zipStyle(
+        ZipHapTokens.TypeDisplaySize.value, ZipHapTokens.TypeDisplayWeight, ZipHapTokens.TypeDisplayLine.value, tight = false,
+    ).copy(letterSpacing = ZipHapTokens.LsDisplay.em)
+    val Title: TextStyle = zipStyle(
+        ZipHapTokens.TypeTitleSize.value, ZipHapTokens.TypeTitleWeight, ZipHapTokens.TypeTitleLine.value, tight = true,
+    )
+    val Body: TextStyle = zipStyle(
+        ZipHapTokens.TypeBodySize.value, ZipHapTokens.TypeBodyWeight, ZipHapTokens.TypeBodyLine.value, tight = false,
+    )
+    val BodyStrong: TextStyle = Body.copy(fontWeight = FontWeight(ZipHapTokens.TypeBodyWeightStrong))
+    val Small: TextStyle = zipStyle(
+        ZipHapTokens.TypeSmallSize.value, ZipHapTokens.TypeSmallWeight, ZipHapTokens.TypeSmallLine.value, tight = false,
+    )
+    val SmallStrong: TextStyle = Small.copy(fontWeight = FontWeight(ZipHapTokens.TypeSmallWeightStrong))
+}
 
 /**
  * Token type scale: hero 28, screen title 24/700 (headlineSmall), title 20/700 (titleLarge), subtitle 17/700

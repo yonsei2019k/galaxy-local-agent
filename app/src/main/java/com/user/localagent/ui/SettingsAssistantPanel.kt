@@ -72,9 +72,9 @@ internal fun SettingsAssistantPanel(
                     } else {
                         ZipHapCard { Text(reply.text, style = MaterialTheme.typography.bodyMedium) }
                     }
-                    reply.link?.let { link -> ZipPillButton(link.label, { open(link) }, Modifier.padding(top = 4.dp)) }
+                    reply.link?.let { link -> ZipPill(link.label, { open(link) }, Modifier.padding(top = 4.dp), ZipPillKind.Secondary, ZipPillSize.Small) }
                     reply.chatDraft?.let { request ->
-                        ZipPillButton("일반 대화로 옮기기", {
+                        ZipPill("일반 대화로 옮기기", {
                             if(!moveToChat(request)){
                                 val detail="일반 대화가 준비되지 않았거나 이미 작성 중인 내용이 있어요. 요청은 여기에 남겨뒀어요."
                                 if(messages.last().second.text!=detail){
@@ -82,7 +82,7 @@ internal fun SettingsAssistantPanel(
                                     messages.add(false to SettingsReply(detail))
                                 }
                             }
-                        }, Modifier.padding(top = 4.dp), enabled = !working)
+                        }, Modifier.padding(top = 4.dp), ZipPillKind.Secondary, ZipPillSize.Small, enabled = !working)
                     }
                 }
             }

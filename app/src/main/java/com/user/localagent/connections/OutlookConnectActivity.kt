@@ -29,7 +29,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
 import com.user.localagent.ui.ZipHapTheme
 import com.user.localagent.ui.ZipHapColors
-import com.user.localagent.ui.ZipScreenTitle
+import com.user.localagent.ui.ZipLargeTitle
 
 class OutlookConnectActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,7 +40,7 @@ class OutlookConnectActivity : ComponentActivity() {
         setContent {
             ZipHapTheme { Column(Modifier.fillMaxSize().background(ZipHapColors.Background).safeDrawingPadding()
                 .verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                ZipScreenTitle(service.label)
+                ZipLargeTitle(service.label)
                 OutlookConnectCard(ConnectionHub.get(this@OutlookConnectActivity),service){setResult(RESULT_OK);finish()}
                 TextButton(onClick={finish()}){Text("닫기")}
             } }

@@ -1,3 +1,13 @@
+## 2026-12-05 | 디자인 2.0 1단계: 토큰, 공용 부품 6종, 아이콘 규칙 (브랜치 claude/design-v2-simplify)
+
+- 계획: `.local/sdd/2026-12-05-design-v2/2026-12-05-design-2.0-simplify-plan.md` 6장 1단계만 했다. 메뉴 구조와 화면별 적용, 집순이 광택은 하지 않았다. 기능·권한·승인 판정은 바꾸지 않았다.
+- 토큰(`design/tokens.json`): 글자 4단계 `type`(28/900, 17/700, 15/400·강조 600, 12/400·강조 600), 줄 사이 4·묶음 사이 24, 흰 바탕 `page`와 연회색 `group`, 검은 `primary`, 상태 `status-ok/attention/neutral`, 점토 아이콘 28·알약 48/36·칩 24·시트 손잡이 치수를 더했다. 기존 이름은 유지하고 2.0에서 빠질 토큰은 `deprecated`에 이유를 적어 생성 결과에 주석으로 남긴다.
+- 공용 부품: 웹 `web-ui/src/ui/`(TopBar, LargeTitle, ListGroup/ListRow, StatusChip, Pill, Sheet)와 Compose `ZipComponents.kt`(ZipTopBar, ZipLargeTitle, ZipListGroup/ZipListRow, ZipStatusChip, ZipPill, ZipSheet)가 같은 이름과 치수를 쓴다. Compose는 기존 이름을 바꿔 재사용했다: `ZipScreenTitle`→`ZipLargeTitle`, `ZipRowStyle`→`ZipListRowStyle`, `ZipPillButton`→`ZipPill`, `ZipStatusTone.Positive`→`Ok`. `ZipTopBar`는 왼쪽(메뉴/뒤로)·가운데·오른쪽 하나 API로 바뀌었고 호출 두 곳(MainActivity 패널 머리, 연결 화면)을 옮겼다. `ZipPrimaryButton`/`ZipSecondaryButton`/`ZipInkPillButton`은 이름을 유지한 채 `ZipPill`을 그린다(높이 52→48). `ZipSheet`는 위 모서리 20, 제목 17/700으로 바뀌었다.
+- 공유 부품을 바꿔 생기는 화면 변화: 목록 줄 아이콘 36→28, 줄 제목 16→15, 큰 제목 22/800→28/900, 상태 칩 색, 알약 버튼 높이·색. 화면 구조는 그대로다.
+- 아이콘: 점토 아이콘 11종 추가(file, pdf, memo, searchHistory, bell, privacy, update, connections, newChat, running, conversation). 선 아이콘의 색조(tints, sparkle·heart의 tone)를 없앴고 생성기가 거부한다. `ZipIconTile`은 주석으로 폐기 표시만 했다. `scripts/design-icon-rule-report.py` 집계 32건(Kotlin 타일 9, 옛 ZipMenuIcon 4, 선 아이콘 줄 16, 웹 3)을 3단계에서 0으로 줄인다.
+- 미리보기: `web-ui/ui-preview.html`(배포 묶음 제외), `scripts/browser-validation/ui-components.cjs` → `.local/sdd/2026-12-05-design-v2/shots/phase1/`.
+- 검증: 생성기 `--check` 2종, web vitest 236건·build, scripts/tests 164건(기존 `test_context_anchor_query` 9건 오류는 기준 커밋 29688d6c에서도 같음), Gradle `:core:test :android-runtime:testDebugUnitTest :android-runtime:lintRelease :app:lintRelease` 성공(core 1219건, android-runtime 1488건, 실패 0; app 소스의 ZipComponentsTest 14건 포함). APK 조립, 기기 설치, 실기 확인은 하지 않았다. 아직 설치된 APK에는 이 변경이 없다.
+
 ## 2026-12-04 | 승인한 Gmail 검색을 정해진 시각에 반복
 
 - 예약 전에 Gmail 계정 표시, 정확한 검색 조건, 첫 실행과 반복 시각을 보여준다. 승인한 계정과 연결 세대는 암호화된 예약에 묶여 있다. 재인증이나 계정 교체가 필요해지면 읽은 제목을 반환하기 전에 상태를 다시 확인한다.

@@ -80,7 +80,7 @@ internal fun SettingsDisclosure(
                 icon?.let { ZipMenuIcon(it, tone) }
                 Text(title, Modifier.weight(1f).semantics { heading() }, style = zipRowTitleStyle(),
                     color = ZipHapColors.TextPrimary)
-                ZipPillButton("접기", { expanded = false }, container = ZipPillStyle.OnCard,
+                ZipPill("접기", { expanded = false }, kind = ZipPillKind.Secondary, size = ZipPillSize.Small, onGroup = true,
                     contentDescription = "$title 접기")
             }
             Column(

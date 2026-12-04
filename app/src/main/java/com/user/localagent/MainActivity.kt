@@ -1174,10 +1174,12 @@ class MainActivity : ComponentActivity() {
                     tab == CONTACTS_TAB && contactsFromDiscover -> "둘러보기로 돌아가기"
                     else -> "대화로 돌아가기"
                 }
-                ZipTopBar(::returnToParent, backLabel,
-                    modifier = Modifier.padding(vertical = ZipHapTokens.Space2), title = title) {
-                    if(tab==4 && !manualSettings) ZipPillButton("수동 설정",{showManual(SettingsLink.MANUAL)})
-                }
+                ZipTopBar(ZipTopBarLeading.Back, ::returnToParent, backLabel,
+                    modifier = Modifier.padding(vertical = ZipHapTokens.Space2),
+                    center = if (title.isNotEmpty()) { { ZipTopBarTitle(title) } } else null,
+                    action = if(tab==4 && !manualSettings) {
+                        { ZipPill("수동 설정",{showManual(SettingsLink.MANUAL)},kind=ZipPillKind.Secondary,size=ZipPillSize.Small) }
+                    } else null)
                 val panelStatus=if(tab==7)imageStudioStatus else state
                 if(panelStatus.isNotBlank() && (tab!=4 || manualSettings))Text(panelStatus,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(bottom=12.dp))
                 when(tab){1->VoiceSettingsScreen();3->Box(Modifier.weight(1f)){

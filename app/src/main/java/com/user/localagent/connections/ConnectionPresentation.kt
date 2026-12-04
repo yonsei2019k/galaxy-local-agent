@@ -99,7 +99,7 @@ internal fun rememberConnectionStates(context:Context,revision:Int=0):Map<Connec
 
 /** Tone of a connection status: linked is green, "확인 필요" soft amber, the rest neutral grey. */
 internal fun connectionStatusTone(badge:ConnectionBadge):ZipStatusTone = when(badge) {
-    ConnectionBadge.CONNECTED,ConnectionBadge.SAVED -> ZipStatusTone.Positive
+    ConnectionBadge.CONNECTED,ConnectionBadge.SAVED -> ZipStatusTone.Ok
     ConnectionBadge.CHECK,ConnectionBadge.RECONNECT -> ZipStatusTone.Attention
     ConnectionBadge.DISCONNECTED,ConnectionBadge.PERMISSION -> ZipStatusTone.Neutral
 }
@@ -108,7 +108,7 @@ internal fun ConnectionBadge.status():ZipStatus = ZipStatus(label,connectionStat
 
 /** Android permission rows (캘린더, 연락처, 다른 앱 화면 접근). */
 internal fun permissionStatus(allowed:Boolean):ZipStatus =
-    if(allowed)ZipStatus("허용됨",ZipStatusTone.Positive) else ZipStatus("허용 필요",ZipStatusTone.Neutral)
+    if(allowed)ZipStatus("허용됨",ZipStatusTone.Ok) else ZipStatus("허용 필요",ZipStatusTone.Neutral)
 
 /** Account groups shown as one card that opens in place. */
 internal val collapsedServiceGroups = setOf("Google","Microsoft")
@@ -123,7 +123,7 @@ internal fun serviceGroupStatus(services:List<ConnectedService>,states:Map<Conne
     val linked=badges.count { it.linked }
     return when {
         ConnectionBadge.RECONNECT in badges -> ConnectionBadge.RECONNECT.status()
-        linked>0 -> ZipStatus("${linked}개 연결됨",ZipStatusTone.Positive)
+        linked>0 -> ZipStatus("${linked}개 연결됨",ZipStatusTone.Ok)
         badges.any { it==ConnectionBadge.CHECK } -> ConnectionBadge.CHECK.status()
         else -> ConnectionBadge.DISCONNECTED.status()
     }
@@ -132,7 +132,7 @@ internal fun serviceGroupStatus(services:List<ConnectedService>,states:Map<Conne
 /** Top summary of the connections home: only the linked count, so no large "확인 필요" number. */
 internal fun connectionHomeSummary(states:Map<ConnectedService,ServiceConnectionState>):ZipStatus {
     val linked=states.values.count { it.badge.linked }
-    return ZipStatus("연결됨 $linked",if(linked>0)ZipStatusTone.Positive else ZipStatusTone.Neutral)
+    return ZipStatus("연결됨 $linked",if(linked>0)ZipStatusTone.Ok else ZipStatusTone.Neutral)
 }
 
 @Composable
