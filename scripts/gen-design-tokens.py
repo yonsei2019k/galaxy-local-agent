@@ -4,6 +4,12 @@
 Usage: python scripts/gen-design-tokens.py [--check]
 --check exits 1 when the committed outputs differ from what the source would generate.
 Unknown top-level groups are an error.
+
+Design 2.0 (2026-12-05):
+- `type` is the four-size scale (display, title, body, small): size and line in px/sp, weight 100-900 and an optional
+  weight-strong. It is emitted as --type-<name>-size/-weight/-line and ZipHapTokens.Type<Name>Size/Weight/Line.
+- `deprecated` maps "<group>.<name>" to a reason. Such tokens are still generated (other code uses them) with a
+  "deprecated" comment, so a later clean-up can remove them once nothing refers to them.
 """
 import json
 import math
@@ -31,7 +37,9 @@ INT_GROUPS = {
     "radius": ("radius-", "px", "dp"),
     "control": ("", "px", "dp"),
 }
-KNOWN = {"color", "shadow", "font", "fw", "lh", "ls", "motion", "ease"} | set(INT_GROUPS)
+KNOWN = {"color", "shadow", "font", "type", "fw", "lh", "ls", "motion", "ease", "deprecated"} | set(INT_GROUPS)
+TYPE_KEYS = {"size", "weight", "line"}
+TYPE_OPTIONAL = {"weight-strong"}
 
 
 def pascal(*parts):
@@ -47,10 +55,30 @@ def num(value):
     return format(value, "g")
 
 
+def deprecations(tokens):
+    """Validate the deprecated map and return {(group, name): reason}."""
+    found = {}
+    for key, reason in tokens.get("deprecated", {}).items():
+        group, _, name = key.partition(".") if isinstance(key, str) else ("", "", "")
+        if group not in KNOWN - {"deprecated"} or name not in tokens.get(group, {}):
+            raise ValueError(f"deprecated entry {key!r} names no token")
+        if not isinstance(reason, str) or not reason.strip() or "*/" in reason or any(c in reason for c in "\r\n"):
+            raise ValueError(f"deprecated entry {key!r} needs a one-line reason")
+        found[(group, name)] = reason.strip()
+    return found
+
+
 def generate(tokens):
     unknown = sorted(set(tokens) - KNOWN)
     if unknown:
         raise ValueError(f"unknown token group: {', '.join(unknown)}")
+    dep = deprecations(tokens)
+
+    def css_note(group, name):
+        return f" /* deprecated: {dep[(group, name)]} */" if (group, name) in dep else ""
+
+    def kt_note(group, name):
+        return f" // deprecated: {dep[(group, name)]}" if (group, name) in dep else ""
     css = [f"/* {HEADER} */", ":root {"]
     kt = [
         f"// {HEADER}",
@@ -71,8 +99,8 @@ def generate(tokens):
         if not isinstance(value, str) or not HEX.match(value):
             raise ValueError(f"color {name!r} must be #RRGGBB, got {value!r}")
         hexv = value.upper()
-        css.append(f"  --color-{name}: {hexv};")
-        kt.append(f"    val {pascal(name)} = Color(0xFF{hexv[1:]})")
+        css.append(f"  --color-{name}: {hexv};" + css_note("color", name))
+        kt.append(f"    val {pascal(name)} = Color(0xFF{hexv[1:]})" + kt_note("color", name))
     for name, layers in tokens.get("shadow", {}).items():
         check_name(name)
         if not isinstance(layers, list) or not layers:
@@ -97,20 +125,41 @@ def generate(tokens):
             raise ValueError(f"invalid font stack: {name!r}")
         css.append(f"  --font-{name}: {value};")
         kt.append(f"    const val {pascal('font', name)} = \"{value}\"")
+    for name, spec in tokens.get("type", {}).items():
+        check_name(name)
+        if not isinstance(spec, dict) or not TYPE_KEYS <= set(spec) or set(spec) - TYPE_KEYS - TYPE_OPTIONAL:
+            raise ValueError(f"type {name!r} needs size, weight and line (optional weight-strong)")
+        for key in ("size", "line"):
+            if type(spec[key]) is not int or not 8 <= spec[key] <= 64:
+                raise ValueError(f"type {name!r} {key} must be an integer 8-64, got {spec[key]!r}")
+        if spec["line"] < spec["size"]:
+            raise ValueError(f"type {name!r} line must not be smaller than size")
+        for key in ("weight", "weight-strong"):
+            if key in spec and (type(spec[key]) is not int or not 100 <= spec[key] <= 900 or spec[key] % 100):
+                raise ValueError(f"type {name!r} {key} must be 100-900 in steps of 100, got {spec[key]!r}")
+        css.append(f"  --type-{name}-size: {spec['size']}px;")
+        css.append(f"  --type-{name}-weight: {spec['weight']};")
+        css.append(f"  --type-{name}-line: {spec['line']}px;")
+        kt.append(f"    val {pascal('type', name, 'size')} = {spec['size']}.sp")
+        kt.append(f"    const val {pascal('type', name, 'weight')} = {spec['weight']}")
+        kt.append(f"    val {pascal('type', name, 'line')} = {spec['line']}.sp")
+        if "weight-strong" in spec:
+            css.append(f"  --type-{name}-weight-strong: {spec['weight-strong']};")
+            kt.append(f"    const val {pascal('type', name, 'weight-strong')} = {spec['weight-strong']}")
     for group, (prefix, unit_css, unit_kt) in INT_GROUPS.items():
         for name, value in tokens.get(group, {}).items():
             check_name(name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{group} {name!r} must be a non-negative integer, got {value!r}")
-            css.append(f"  --{prefix}{name}: {value}{unit_css};")
+            css.append(f"  --{prefix}{name}: {value}{unit_css};" + css_note(group, name))
             ident = pascal(prefix, name) if prefix else pascal(name)
-            kt.append(f"    val {ident} = {value}.{unit_kt}")
+            kt.append(f"    val {ident} = {value}.{unit_kt}" + kt_note(group, name))
     for name, value in tokens.get("fw", {}).items():
         check_name(name)
         if type(value) is not int or not 100 <= value <= 900:
             raise ValueError(f"fw {name!r} must be an integer 100-900, got {value!r}")
-        css.append(f"  --fw-{name}: {value};")
-        kt.append(f"    const val {pascal('fw', name)} = {value}")
+        css.append(f"  --fw-{name}: {value};" + css_note("fw", name))
+        kt.append(f"    const val {pascal('fw', name)} = {value}" + kt_note("fw", name))
     for group, unit in (("lh", ""), ("ls", "em")):
         for name, value in tokens.get(group, {}).items():
             check_name(name)

@@ -37,4 +37,18 @@
     <color name="zip_token_night_card">#22212A</color>
     <color name="zip_token_night_text">#F5F4F8</color>
     <color name="zip_token_night_muted">#B4B1BF</color>
+    <color name="zip_token_page">#FFFFFF</color>
+    <color name="zip_token_group">#F4F4F7</color>
+    <color name="zip_token_group_pressed">#EBEBEF</color>
+    <color name="zip_token_primary">#111114</color>
+    <color name="zip_token_primary_pressed">#2A2A30</color>
+    <color name="zip_token_on_primary">#FFFFFF</color>
+    <color name="zip_token_text_strong">#111114</color>
+    <color name="zip_token_text_secondary">#6A6874</color>
+    <color name="zip_token_status_ok">#177A46</color>
+    <color name="zip_token_status_ok_soft">#E3F6EB</color>
+    <color name="zip_token_status_attention">#8A5300</color>
+    <color name="zip_token_status_attention_soft">#FFF1D6</color>
+    <color name="zip_token_status_neutral">#55535E</color>
+    <color name="zip_token_status_neutral_soft">#EBEBEF</color>
 </resources>
