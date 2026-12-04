@@ -387,6 +387,11 @@ class OwnerLogin(unittest.TestCase):
             agent.dispose()
 
     def test_image_link_follows_its_same_origin_popup(self):
+        for timeout_on in (1, 2):
+            with self.subTest(timeout_on=timeout_on):
+                self._exercise_same_origin_popup(timeout_on)
+
+    def _exercise_same_origin_popup(self, timeout_on):
         from concurrent.futures import ThreadPoolExecutor
         from unittest.mock import patch
 
@@ -411,12 +416,12 @@ class OwnerLogin(unittest.TestCase):
                         nonlocal target_reads
                         if method == 'Target.getTargets':
                             target_reads += 1
-                            if target_reads == 2:
+                            if target_reads == timeout_on:
                                 raise browser.BrowserError('DEVTOOLS_TIMEOUT', 504)
                         return original_call(method, *args, **kwargs)
 
-                    # Fail the first observation after dispatch, while the live socket
-                    # still works and the test browser's HTTP check is unavailable.
+                    # Fail either side of the click while the socket still works
+                    # and the test browser's HTTP check is unavailable.
                     with patch.object(agent, '_port', return_value=None), patch.object(agent.page, 'call', page_call), \
                             patch.object(agent, '_click', wraps=agent._click) as click:
                         result = agent.act({'snapshotId':opened['snapshotId'],'ref':control['ref'],'action':'click'})

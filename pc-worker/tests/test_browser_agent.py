@@ -243,6 +243,31 @@ class Policy(unittest.TestCase):
         self.assertIsNone(agent.pending)
         agent._read.assert_not_called()
 
+    def test_missing_tab_observation_prevents_dispatch_for_public_and_approved_clicks(self):
+        from unittest.mock import Mock
+
+        for needs_approval in (False, True):
+            with self.subTest(needs_approval=needs_approval):
+                agent = b.BrowserAgent(profile='unused')
+                agent._ensure = Mock()
+                agent.process = object()
+                agent.page = Mock()
+                agent.page.call.side_effect = b.BrowserError('DEVTOOLS_TIMEOUT', 504)
+                agent._click = Mock()
+                agent.snapshot = {'id': 'old'}
+                agent.pending = {'id': 'approval', 'snapshot': 'old', 'ref': 'e1'} if needs_approval else None
+                request = {'action': 'click', 'snapshotId': 'old', 'ref': 'e1'}
+                if needs_approval:
+                    request['approvalId'] = 'approval'
+
+                with self.assertRaisesRegex(b.BrowserError, 'SNAPSHOT_STALE'):
+                    agent.act(request)
+
+                self.assertEqual(agent.page.call.call_count, 2)
+                self.assertIsNone(agent.snapshot)
+                self.assertIsNone(agent.pending)
+                agent._click.assert_not_called()
+
     def test_public_korail_lookup_block_is_not_a_transaction_receipt(self):
         known = 'https://www.korail.com/ticket/search/general'
         agent = b.BrowserAgent(profile='unused')

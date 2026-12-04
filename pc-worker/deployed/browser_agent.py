@@ -995,19 +995,25 @@ class BrowserAgent:
             time.sleep(0.4)
         time.sleep(0.4)
 
+    def _page_targets(self):
+        for _ in range(2):
+            try:
+                targets = self.page.call('Target.getTargets', timeout=3)['targetInfos']
+            except (BrowserError, OSError, ValueError, KeyError, TypeError):
+                continue
+            if isinstance(targets, list) and all(isinstance(tab, dict) and isinstance(tab.get('targetId'), str)
+                                                 for tab in targets):
+                return targets
+        return None
+
     def _follow_opened_page(self, before, source_url):
         opener = self.page
         source = urllib.parse.urlsplit(source_url)
         if source.scheme != 'https':
             return
-        for _ in range(2):
-            try:
-                targets = opener.call('Target.getTargets', timeout=3)['targetInfos']
-                break
-            except (BrowserError, OSError, ValueError, KeyError):
-                # Retry only the observation. The action may already have opened a tab.
-                continue
-        else:
+        # Retry only this observation. The action may already have opened a tab.
+        targets = self._page_targets()
+        if targets is None:
             return 'POPUP_CONNECTION_LOST'
         opened = [t for t in targets if t['targetId'] not in before and t.get('type') == 'page' and
                   t.get('openerId') == opener.target_id]
@@ -1379,7 +1385,14 @@ class BrowserAgent:
             value_verified = False
             current = self.snapshot
             if current is None or current['id'] != request['snapshotId']: raise BrowserError('SNAPSHOT_STALE', 409)
-            # The page must still be the one the caller read.
+            if action == 'click' and self.process is not None:
+                targets = self._page_targets()
+                if targets is None:
+                    self.snapshot = None
+                    self.pending = None
+                    raise BrowserError('SNAPSHOT_STALE', 409)
+                prior_tabs = {tab['targetId'] for tab in targets}
+            # Recheck the observed page after any retry, before dispatch.
             fresh = self.page.evaluate(SNAPSHOT_JS, timeout=20)
             if not isinstance(fresh, dict) or signature(fresh.get('url', ''), fresh.get('elements', []), approval_context(fresh)) != current['id']:
                 self.snapshot = None; self.pending = None
@@ -1415,11 +1428,6 @@ class BrowserAgent:
                     if not pending or not hmac.compare_digest(str(token), pending['id']) or pending['snapshot'] != current['id'] or pending['ref'] != element['ref']:
                         raise BrowserError('APPROVAL_MISMATCH', 403)
                     self.pending = None
-                if self.process is not None:
-                    try:
-                        prior_tabs = {tab['targetId'] for tab in self.page.call('Target.getTargets', timeout=3)['targetInfos']}
-                    except (BrowserError, OSError, ValueError, KeyError):
-                        pass
                 if element['needsApproval']:
                     # Consume both the challenge and the stale DOM observation before dispatch.
                     self.snapshot = None
