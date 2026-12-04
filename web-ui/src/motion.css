@@ -101,15 +101,15 @@
 .character-burst i:nth-child(4) { background: var(--color-mint); }
 .character-burst i:nth-child(5) { background: var(--color-lilac); }
 .skeleton { display: grid; gap: 10px; width: min(100%, 22rem); }
-.skeleton > span { position: relative; display: block; overflow: hidden; height: 14px; border-radius: var(--radius-pill); background: var(--color-surface-sunken); }
+.skeleton > span { position: relative; display: block; overflow: hidden; height: 14px; border-radius: var(--radius-pill); background: var(--color-group); }
 .skeleton > span::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .75), transparent); transform: translateX(-100%); }
-.skeleton .skeleton-bubble { justify-self: end; width: 46%; height: 40px; margin-bottom: 6px; border-radius: var(--radius-card) var(--radius-card) 6px var(--radius-card); background: var(--color-soft-strong); }
+.skeleton .skeleton-bubble { justify-self: end; width: 46%; height: 40px; margin-bottom: 6px; border-radius: var(--radius-card) var(--radius-card) 6px var(--radius-card); background: var(--color-group-pressed); }
 .skeleton .skeleton-line { width: 82%; }
 .skeleton .skeleton-line--wide { width: 100%; }
 .skeleton .skeleton-line--short { width: 54%; }
-.voice-avatar { position: relative; isolation: isolate; display: inline-grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--color-soft); }
-.voice-avatar::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--color-soft-strong); opacity: 0; z-index: -1; }
-.voice-avatar[data-stage="listening"] { background: var(--color-soft-strong); }
+.voice-avatar { position: relative; isolation: isolate; display: inline-grid; place-items: center; flex: none; width: 48px; height: 48px; border-radius: 50%; background: var(--color-group); }
+.voice-avatar::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--color-group-pressed); opacity: 0; z-index: -1; }
+.voice-avatar[data-stage="listening"] { background: var(--color-group-pressed); }
 
 @media (prefers-reduced-motion: no-preference) {
   .character-button[data-mood="answered"] > .character { animation: mood-bounce 700ms var(--ease-spring); }

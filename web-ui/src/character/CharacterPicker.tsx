@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { hideSheet, showSheet } from '../ui/sheetFocus'
 import './character.css'
 import '../sheet.css'
 import { Character } from './Character'
@@ -34,19 +35,14 @@ export function CharacterPicker({ open, value, onChange, onClose }: {
   useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
-    if (open && !element.open) {
-      if (typeof element.showModal === 'function') element.showModal()
-      else element.setAttribute('open', '')
-    }
-    if (!open && element.open) {
-      if (typeof element.close === 'function') element.close()
-      else element.removeAttribute('open')
-    }
+    if (open) showSheet(element)
+    else hideSheet(element)
   }, [open])
 
   return <dialog ref={dialog} className="sheet sheet--motion character-sheet" aria-label={`${saved} 모습·이름 바꾸기`}
     onClose={close} onClick={event => { if (event.target === event.currentTarget) close() }}>
     {open && <div className="sheet-body">
+      <span className="zu-sheet-start" tabIndex={-1} />
       <form className="character-name" aria-label="이름" onSubmit={event => { event.preventDefault(); saveName() }}>
         <label htmlFor={nameId}>이름</label>
         <div className="character-name-row">

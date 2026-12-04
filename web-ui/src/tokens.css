@@ -51,6 +51,7 @@
   --color-status-attention-soft: #FFF1D6;
   --color-status-neutral: #55535E;
   --color-status-neutral-soft: #EBEBEF;
+  --color-focus-ring: #8C8A99;
   --shadow-card: 0 1px 3px rgba(36,33,29,0.04), 0 4px 14px rgba(36,33,29,0.035);
   --shadow-sheet: 0 -8px 32px rgba(23,27,51,0.12);
   --shadow-float: 0 4px 14px rgba(23,27,51,0.16), 0 1px 3px rgba(23,27,51,0.08);

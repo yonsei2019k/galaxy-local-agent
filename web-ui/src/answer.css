@@ -17,16 +17,16 @@
 .rich-answer ul, .rich-answer ol { padding-inline-start: 1.4em; }
 .rich-answer a { color: var(--color-cobalt-text); text-decoration: underline; text-underline-offset: .18em; }
 .rich-answer code { font-family: ui-monospace, monospace; font-size: .9em; }
-.rich-answer :not(pre) > code { padding: .1em .35em; border-radius: 6px; background: var(--color-surface-sunken); }
+.rich-answer :not(pre) > code { padding: .1em .35em; border-radius: 6px; background: var(--color-group); }
 .rich-answer pre, .answer-table { max-width: 100%; overflow-x: auto; overscroll-behavior-inline: contain; }
 .rich-answer pre { background: var(--color-surface); border-radius: var(--radius-chip); padding: .75rem .85rem; white-space: pre; box-shadow: var(--shadow-card); }
 .answer-table { border-radius: var(--radius-control); background: var(--color-surface); box-shadow: var(--shadow-card); }
 .answer-table table { border-collapse: collapse; min-width: 100%; }
 .answer-table th, .answer-table td { padding: .5rem .75rem; text-align: start; min-width: 7ch; }
 .answer-table tr + tr > * { border-top: 1px solid var(--color-divider); }
-.answer-table th { background: var(--color-surface-sunken); color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-bold); }
+.answer-table th { background: var(--color-group); color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-bold); }
 .rich-answer img { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--radius-control); }
-.answer-image-error { display: block; padding: .6rem .8rem; border-radius: var(--radius-chip); background: var(--color-surface-sunken); color: var(--color-text-sub); }
+.answer-image-error { display: block; padding: .6rem .8rem; border-radius: var(--radius-chip); background: var(--color-group); color: var(--color-text-sub); }
 .answer-chart { padding: .85rem 1rem; border-radius: var(--radius-control); background: var(--color-surface); box-shadow: var(--shadow-card); }
 .answer-chart figcaption { font-weight: var(--fw-bold); }
 .answer-chart ul { list-style: none; padding: 0; margin: .5rem 0 0; }
@@ -97,4 +97,4 @@
   width: 20px; height: 20px; border: 2px solid var(--color-mint); outline: 1px solid white;
   border-radius: 50%; padding: 0; background: #e2fff044; cursor: pointer;
 }
-.camp-map-pin[aria-pressed="true"], .camp-map-pin:focus-visible { background: var(--color-mint-soft); outline: 3px solid var(--color-cobalt); z-index: 1; }
+.camp-map-pin[aria-pressed="true"], .camp-map-pin:focus-visible { background: var(--color-mint-soft); outline: 3px solid var(--color-focus-ring); z-index: 1; }

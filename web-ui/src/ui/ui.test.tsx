@@ -101,6 +101,19 @@ test('sheet opens with a handle, a title and rows, and the handle closes it', ()
   expect(host.querySelector('dialog.zu-sheet')?.hasAttribute('open')).toBe(false)
 })
 
+test('sheet starts focus on its title (or a quiet marker), never on the handle', () => {
+  render(<Sheet open title="집순이" onClose={() => {}}><ListRow clay="newChat" title="새 대화" onClick={() => {}} /></Sheet>)
+  const titled = host.querySelector('dialog.zu-sheet')!
+  expect(document.activeElement).toBe(titled.querySelector('.zu-sheet-title'))
+  expect(document.activeElement?.classList.contains('zu-sheet-handle')).toBe(false)
+  render(null)
+  render(<Sheet open label="메뉴" onClose={() => {}}><ListRow title="새 대화" onClick={() => {}} /></Sheet>)
+  const plain = host.querySelector('dialog.zu-sheet')!
+  expect(document.activeElement).toBe(plain.querySelector('.zu-sheet-start'))
+  // The handle stays a real, named button for keyboard and screen reader users.
+  expect(plain.querySelector('.zu-sheet-handle')?.getAttribute('aria-label')).toBe('닫기')
+})
+
 test('preview follows the icon rule: clay only leads rows, line icons only inside buttons', () => {
   render(<ComponentPreview sheetOpen />)
   const clays = [...host.querySelectorAll('[data-clay]')]

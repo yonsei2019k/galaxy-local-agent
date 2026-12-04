@@ -73,7 +73,7 @@ describe('live work in the conversation', () => {
       tasks: [{ ...task, phase: 'completed', liveReport: { plan, updates: [missing, recovered] } }] }
     snapshot(finished)
     expect(host.querySelector('#work-run-a')?.nextElementSibling?.textContent).toContain('세 가지를 확인했어요.')
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
     expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(plan[0])
     expect([...host.querySelectorAll('dialog [aria-label="시간순 작업 기록"] li')].map(row => row.textContent)).toEqual([
@@ -84,7 +84,7 @@ describe('live work in the conversation', () => {
     expect(host.querySelector('#work-run-a')).toBeNull()
     snapshot(finished)
     expect(host.querySelector('#work-run-a')?.textContent).not.toContain('페이지를 찾지 못했어요')
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog[open]')?.textContent).toContain('페이지를 찾지 못했어요')
   })
 
@@ -110,7 +110,7 @@ describe('live work in the conversation', () => {
     expect(host.querySelector('#work-plain')).toBeNull()
     expect(host.querySelectorAll('.messages .message--assistant')).toHaveLength(2)
     expect(card.querySelector('time')?.getAttribute('datetime')).toBe(new Date(1_800_000_035_000).toISOString())
-    click('상세 기록')
+    click('자세히')
     click('앞선 작업 기록 보기')
     expect(requests().at(-1)).toMatchObject({ action: 'loadEarlierWork', payload: { runId: task.id } })
     snapshot({ ...snapshotPage, tasks: [{ ...progress, historyHasEarlier: false, evidence: [
@@ -144,7 +144,7 @@ describe('live work in the conversation', () => {
       act(() => links[index].click())
       expect(requests().at(-1)).toMatchObject({ action: 'readFullMessage', payload: { messageId: id } })
     }
-    click('상세 기록')
+    click('자세히')
     const result = host.querySelector('[aria-label="작업 결과"]')!
     expect(result.textContent).toContain('기록 앞부분…')
     expect(result.textContent).not.toContain('답변 전체 보기')
@@ -179,7 +179,7 @@ describe('live work in the conversation', () => {
     const report = () => host.querySelector('#work-run-a')!
     expect(report().querySelector('li')?.textContent).toContain('확인 중')
     expect(report().querySelector('.live-work-plan')).toBeNull()
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(withReport.liveReport.plan[0])
     act(() => host.querySelector<HTMLButtonElement>('dialog .sheet-close')!.click())
     expect(report().querySelector('[role="progressbar"]')?.getAttribute('aria-valuetext')).toBe('2개 중 0개')
@@ -205,7 +205,7 @@ describe('live work in the conversation', () => {
     expect(report.textContent).toContain(waiting.detail)
     expect(report.textContent).not.toContain(site.status)
     expect(host.querySelector('.conversation-wrap > [role="status"]')?.textContent).not.toContain(site.status)
-    click('상세 기록')
+    click('자세히')
     expect(button('지금 이어가기')).toBeDefined()
     expect(requests().some(request => request.action === 'resumeGoalWait')).toBe(false)
   })
@@ -216,7 +216,7 @@ describe('live work in the conversation', () => {
     const waiting = { ...task, phase: 'waiting_login', detail: '', liveReport: { plan, updates: [recovered] } }
     snapshot({ ...base, messages: [user], websiteCard: site, tasks: [waiting] })
     expect(host.querySelector('#work-run-a')?.textContent).toContain('로그인 대기')
-    click('상세 기록')
+    click('자세히')
     expect(host.querySelector('dialog[open][aria-label="테스트 작업 상세"]')).not.toBeNull()
     expect(host.querySelector('[data-native-website-slot]')).not.toBeNull()
   })
@@ -475,12 +475,15 @@ describe('native conversation', () => {
     const drawer = host.querySelector('.desktop-sidebar [data-testid="drawer"]')!
     // Order: search, 새 대화, recent conversations, 할 수 있는 일, 보관함, 앱과 서비스 연결, 설정, then the 나의 집순이 card.
     const order = [...drawer.querySelectorAll('button')].map(item => item.getAttribute('aria-label') || item.textContent?.trim())
-      .filter(label => label !== '대화 A 대화 메뉴' && !label?.includes('알바') && !['안 쓴 구매후기 챙기기', '오늘 출석 체크 챙기기', '안 쓰는 사이트 탈퇴 정리'].includes(label!))
+      .filter(label => label !== '대화 A 대화 메뉴')
     expect(order).toEqual(['대화 검색', '새 대화', '대화 A', '할 수 있는 일', '보관함', '앱과 서비스 연결', '설정', '나의 집순이'])
     expect(drawer.querySelector('[data-testid="drawer-me-card"]')).toBe(drawer.lastElementChild)
     expect(drawer.querySelector('[data-testid="drawer-me-card"] svg.character')?.getAttribute('width')).toBe(String(CHARACTER_SIZE.drawerCard))
     // Removed entries stay removed; each keeps its function elsewhere (see the tests below).
     expect(drawer.textContent).not.toContain('기본 채팅')
+    // Phase 3: the quick jobs moved to 할 수 있는 일 (native OfficeCapabilityShelf), so the drawer has no job list.
+    expect(drawer.querySelector('.quick-jobs')).toBeNull()
+    expect(drawer.textContent).not.toContain('자주 맡는 알바')
     expect(drawer.textContent).not.toContain('연락처')
     expect([...drawer.querySelectorAll('button')].some(item => item.textContent?.trim() === '이 대화')).toBe(false)
     // The recent list shows the open conversation only, never a room switcher.
@@ -496,7 +499,7 @@ describe('native conversation', () => {
     expect(document.activeElement).toBe(input())
     expect(host.querySelector('.topbar--center .topbar-who .character')).not.toBeNull()
     click('더하기 메뉴')
-    expect(host.querySelector('.composer-sheet .sheet-action')).not.toBeNull()
+    expect(host.querySelector('.composer-sheet .zu-row')).not.toBeNull()
     click('닫기')
     snapshot({ ...running(), singleConversation: true })
     expect(host.querySelector('.header-work')?.textContent).toContain('테스트 작업')
@@ -701,7 +704,7 @@ describe('native conversation', () => {
     expect(characters[0].getAttribute('role')).toBe('img')
     expect(characters[0].getAttribute('width')).toBe(String(CHARACTER_SIZE.emptyState))
     expect(host.querySelector('.welcome h1')?.textContent).toBe('무엇을 해 둘까요?')
-    expect(hero.querySelector('p')).toBeNull()
+    expect(hero.querySelector('p')?.textContent).toBe('말만 하면 끝까지 챙길게요')
     expect(input().placeholder).toBe('메시지 보내기')
     // Header (design 2.0): menu and the 44px 집순이 over the conversation name; its menu holds 이 대화.
     expect(host.querySelector('.topbar--center .topbar-who .character-button svg.character')?.getAttribute('width')).toBe(String(CHARACTER_SIZE.header))
@@ -1619,14 +1622,14 @@ describe('native conversation', () => {
       mount()
       snapshot({ ...base, voiceDraftEpoch: 0 })
       click('더하기 메뉴')
-      expect(host.querySelector('.composer-sheet .sheet-body')).not.toBeNull()
+      expect(host.querySelector('.composer-sheet .zu-sheet-body')).not.toBeNull()
       click('음성으로 입력')
       expect(requests().at(-1)).toMatchObject({ action: 'startVoicePrompt' })
-      expect(host.querySelector('.composer-sheet .sheet-body')).toBeNull()
+      expect(host.querySelector('.composer-sheet .zu-sheet-body')).toBeNull()
       snapshot({ ...base, voiceDraftEpoch: 0, voicePrompt: 'listening' })
       snapshot({ ...base, voiceDraftEpoch: 1 })
       expect(host.querySelector('[aria-label="더하기 메뉴"]')).not.toBeNull()
-      expect(host.querySelector('.composer-sheet .sheet-body')).toBeNull()
+      expect(host.querySelector('.composer-sheet .zu-sheet-body')).toBeNull()
     })
 
     it('composerSheetExplainsAnEmptyModelList', () => {

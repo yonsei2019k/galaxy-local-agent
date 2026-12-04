@@ -15,7 +15,7 @@ import { HeaderProgress, HeaderWorkLine, hasWork, workSummary } from './work/Hea
 import { ListRow, Pill, Sheet } from './ui'
 import { characterName } from './character/characterData'
 import { StickerText, withoutEmoji } from './icons/Sticker'
-import { QuickJobs } from './QuickJobs'
+import { hideSheet, showSheet } from './ui/sheetFocus'
 
 // Each destination has its own clay icon and color (S8, owner direction 2026-11-28); the label carries the meaning.
 const shortcuts: { panel: Panel; label: string; clay: ClayName }[] = [
@@ -27,7 +27,7 @@ const shortcuts: { panel: Panel; label: string; clay: ClayName }[] = [
 
 /**
  * Design 2.0 drawer (single conversation, plan section 1): search, 새 대화, recent conversations, then one group of
- * destinations and the 나의 집순이 card at the bottom. The bottom tabs are gone; 연락처 moved under 앱과 서비스 연결 >
+ * destinations and the 나의 집순이 card at the bottom. The quick jobs moved to 할 수 있는 일 (phase 3). The bottom tabs are gone; 연락처 moved under 앱과 서비스 연결 >
  * 내 휴대폰, 이 대화 moved to each recent row's ⋯ and the character menu, 기본 채팅 to 새 대화 and the recent list.
  */
 export const drawerDestinations: { panel: Panel; label: string; clay: ClayName }[] = [
@@ -37,7 +37,7 @@ export const drawerDestinations: { panel: Panel; label: string; clay: ClayName }
   { panel: 'appSettings', label: '설정', clay: 'settings' },
 ]
 
-export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpenOffice, onNavigate, onClose, onChooseJob, jobsDisabled, onManage, onNewChat }: {
+export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpenOffice, onNavigate, onClose, onManage, onNewChat }: {
   snapshot: Snapshot | null
   enabled: boolean
   collaborationOpen: boolean
@@ -45,8 +45,6 @@ export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpen
   onOpenOffice(): void
   onNavigate(panel: Panel): void
   onClose?(): void
-  onChooseJob?(text: string): void
-  jobsDisabled?: boolean
   /** Opens the conversation actions (rename, delete, export...) for the thread with this id. */
   onManage?(id: string): void
   onNewChat?(): void
@@ -57,7 +55,7 @@ export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpen
   const single = snapshot?.singleConversation === true
   // One conversation app: the recent list holds the open conversation only (no room switcher).
   if (single) return <Drawer snapshot={snapshot} enabled={enabled} threads={(snapshot?.threads ?? []).filter(thread => thread.selected)} onSelect={onSelect} onNavigate={onNavigate}
-    onClose={onClose} onChooseJob={onChooseJob} jobsDisabled={jobsDisabled} onManage={onManage} onNewChat={onNewChat} />
+    onClose={onClose} onManage={onManage} onNewChat={onNewChat} />
   return (
     <div className="sidebar-content">
       <div className="sidebar-brand">
@@ -100,15 +98,13 @@ export function Sidebar({ snapshot, enabled, collaborationOpen, onSelect, onOpen
   )
 }
 
-function Drawer({ snapshot, enabled, threads, onSelect, onNavigate, onClose, onChooseJob, jobsDisabled, onManage, onNewChat }: {
+function Drawer({ snapshot, enabled, threads, onSelect, onNavigate, onClose, onManage, onNewChat }: {
   snapshot: Snapshot | null
   enabled: boolean
   threads: Snapshot['threads']
   onSelect(id: string): void
   onNavigate(panel: Panel): void
   onClose?(): void
-  onChooseJob?(text: string): void
-  jobsDisabled?: boolean
   onManage?(id: string): void
   onNewChat?(): void
 }) {
@@ -146,7 +142,6 @@ function Drawer({ snapshot, enabled, threads, onSelect, onNavigate, onClose, onC
             <ListRow key={panel} clay={clay} title={label} trailing="none" disabled={!enabled} onClick={() => onNavigate(panel)} />)}
         </ul>
       </nav>
-      {onChooseJob && <QuickJobs disabled={jobsDisabled === true} onChoose={onChooseJob} />}
       <button type="button" className="drawer-me-card" data-testid="drawer-me-card" aria-label={`나의 ${name}`} disabled={!enabled}
         onClick={() => onNavigate('settings')}>
         <Character choice={character} size={CHARACTER_SIZE.drawerCard} decorative />
@@ -164,13 +159,13 @@ export function MobileSidebar({ open, onClose, children }: { open: boolean; onCl
   useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
-    if (open && !element.open) element.showModal()
-    if (!open && element.open) element.close()
+    if (open) showSheet(element)
+    else hideSheet(element)
   }, [open])
 
   return <dialog ref={dialog} className="mobile-sidebar" aria-label="대화 및 앱 메뉴"
     onClose={onClose} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
-    {open && children}
+    {open && <><span className="zu-sheet-start" tabIndex={-1} />{children}</>}
   </dialog>
 }
 

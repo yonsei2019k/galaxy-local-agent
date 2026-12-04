@@ -61,6 +61,7 @@ object ZipHapTokens {
     val StatusAttentionSoft = Color(0xFFFFF1D6)
     val StatusNeutral = Color(0xFF55535E)
     val StatusNeutralSoft = Color(0xFFEBEBEF)
+    val FocusRing = Color(0xFF8C8A99)
     val ShadowCard = listOf(ZipShadow(1.dp, 3.dp, Color(0x0A24211D)), ZipShadow(4.dp, 14.dp, Color(0x0924211D)))
     val ShadowSheet = listOf(ZipShadow(-8.dp, 32.dp, Color(0x1F171B33)))
     val ShadowFloat = listOf(ZipShadow(4.dp, 14.dp, Color(0x29171B33)), ZipShadow(1.dp, 3.dp, Color(0x14171B33)))

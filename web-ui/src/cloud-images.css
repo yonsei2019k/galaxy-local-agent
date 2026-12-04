@@ -8,7 +8,7 @@
   height: 100%;
   margin: 0 auto;
   color: var(--color-text);
-  background: var(--color-bg);
+  background: var(--color-page);
   font-family: var(--font-ui);
 }
 .cloud-images-scroll {
@@ -34,7 +34,7 @@
   padding: 12px 14px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-surface-sunken);
+  background: var(--color-group);
   color: var(--ink);
   font: inherit;
   font-size: var(--fs-body);
@@ -44,8 +44,8 @@
 }
 .cloud-images-textarea::placeholder { color: var(--color-text-faint); }
 .cloud-images-textarea:disabled { background: var(--disabled); color: var(--disabled-ink); }
-.cloud-images-textarea:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--color-cobalt); }
-.cloud-images button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.cloud-images-textarea:focus-visible { outline: 0; box-shadow: 0 0 0 3px var(--color-focus-ring); }
+.cloud-images button:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }
 
 .cloud-images-secondary {
   display: inline-flex;
@@ -57,7 +57,7 @@
   padding: 0 16px;
   border: 0;
   border-radius: var(--radius-control);
-  background: var(--color-surface-sunken);
+  background: var(--color-group);
   color: var(--ink);
   font-size: var(--fs-small);
   font-weight: var(--fw-bold);
@@ -68,7 +68,7 @@
 .cloud-images-secondary:disabled { background: var(--disabled); color: var(--disabled-ink); }
 
 .cloud-images-refs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.cloud-images-ref { width: 72px; height: 72px; overflow: hidden; border: 0; border-radius: var(--radius-tile); background: var(--color-surface-sunken); }
+.cloud-images-ref { width: 72px; height: 72px; overflow: hidden; border: 0; border-radius: var(--radius-tile); background: var(--color-group); }
 .cloud-images-ref img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 .cloud-images-notice {
@@ -125,7 +125,7 @@
 }
 
 .cloud-images-result { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin: 0; }
-.cloud-images-result img { display: block; max-width: 100%; height: auto; border: 0; border-radius: var(--radius-card); background: var(--color-surface-sunken); box-shadow: var(--shadow-card); }
+.cloud-images-result img { display: block; max-width: 100%; height: auto; border: 0; border-radius: var(--radius-card); background: var(--color-group); box-shadow: var(--shadow-card); }
 .cloud-images-result figcaption { color: var(--color-text-sub); font-size: var(--fs-caption); }
 
 .cloud-images-actions {

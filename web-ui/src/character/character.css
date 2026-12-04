@@ -1,16 +1,16 @@
 .character { display: inline-block; flex: none; vertical-align: middle; overflow: visible; }
 .character-button { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; border: 0; border-radius: var(--radius-pill); background: transparent; cursor: pointer; }
-.character-button:hover { background: var(--color-surface-sunken); }
-.character-button:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+.character-button:hover { background: var(--color-group); }
+.character-button:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }
 
-.character-preview { display: grid; place-items: center; padding: var(--space-3) 0; border: 1px solid var(--color-divider); border-radius: var(--radius-card); background: radial-gradient(ellipse at 40% 24%, var(--color-surface) 5%, var(--color-bg) 60%, var(--color-surface-sunken) 100%); cursor: pointer; }
-.character-preview:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+.character-preview { display: grid; place-items: center; padding: var(--space-3) 0; border: 0; border-radius: var(--radius-card); background: var(--color-group); cursor: pointer; }
+.character-preview:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }
 .choice-row { display: flex; gap: var(--space-2); }
 .choice-row--wrap { flex-wrap: wrap; }
 /* Filled chips; the chosen one turns into an ink pill with white bold text. */
-.choice { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: 44px; min-height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-chip); background: var(--color-surface-sunken); color: var(--color-text); font: inherit; font-size: var(--fs-body); font-weight: var(--fw-medium); cursor: pointer; }
-.choice[aria-pressed="true"] { background: var(--color-ink); color: var(--color-on-ink); font-weight: var(--fw-bold); }
-.choice:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+.choice { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); min-width: 44px; min-height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-pill); background: var(--color-group); color: var(--color-text-strong); font: inherit; font-size: var(--type-body-size); font-weight: var(--type-body-weight-strong); cursor: pointer; }
+.choice[aria-pressed="true"] { background: var(--color-primary); color: var(--color-on-primary); }
+.choice:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }
 /* The swatch ring shows the palette's own dark shade (inline borderColor): it is color data, not a divider. */
 .swatch { width: 18px; height: 18px; border: 2px solid; border-radius: var(--radius-pill); }
 
@@ -73,11 +73,11 @@
 
 /* Name field at the top of the picker (design 2.0 phase 2). */
 .character-name { display: flex; flex-direction: column; gap: var(--space-1); }
-.character-name label { color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-bold); }
+.character-name label { padding: 0 var(--space-3); color: var(--color-text-secondary); font-size: var(--type-small-size); font-weight: var(--type-small-weight-strong); }
 .character-name-row { display: flex; gap: var(--space-2); }
-.character-name input { flex: 1; min-width: 0; min-height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-chip); background: var(--color-surface-sunken); color: var(--color-text); font: inherit; font-size: var(--fs-body); }
-.character-name input:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+.character-name input { flex: 1; min-width: 0; min-height: 44px; padding: 0 var(--space-4); border: 0; border-radius: var(--radius-pill); background: var(--color-group); color: var(--color-text-strong); font: inherit; font-size: var(--type-body-size); }
+.character-name input:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }
 .character-name input[aria-invalid="true"] { outline: 2px solid var(--color-coral-text); }
-.character-name-hint { margin: 0; color: var(--color-text-sub); font-size: var(--fs-small); }
+.character-name-hint { margin: 0; padding: 0 var(--space-3); color: var(--color-text-secondary); font-size: var(--type-small-size); }
 .character-name-hint--error { color: var(--color-coral-text); }
 .character-name-preview { margin-top: var(--space-2); color: var(--color-text); font-size: var(--fs-body); font-weight: var(--fw-bold); }

@@ -68,7 +68,7 @@ it('uses one shared sheet motion and lets the character preview wiggle on demand
     <ComposerSheet open={false} enabled snapshot={null} onAttach={noop} onSelectModel={noop} onClose={noop} />
     <WorkSheet task={null} enabled onStopGoalWait={noop} onClose={noop} />
   </>))
-  expect(host.querySelectorAll('dialog.sheet--motion')).toHaveLength(3)
+  expect(host.querySelectorAll('dialog.sheet--motion, dialog.zu-sheet')).toHaveLength(3)
   act(() => host.querySelector<HTMLButtonElement>('[aria-label="집순이 귀 흔들기"]')?.click())
   expect(host.querySelector('.character-ears--wiggle')).not.toBeNull()
 })

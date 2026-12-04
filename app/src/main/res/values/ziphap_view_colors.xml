@@ -51,4 +51,5 @@
     <color name="zip_token_status_attention_soft">#FFF1D6</color>
     <color name="zip_token_status_neutral">#55535E</color>
     <color name="zip_token_status_neutral_soft">#EBEBEF</color>
+    <color name="zip_token_focus_ring">#8C8A99</color>
 </resources>

@@ -72,10 +72,15 @@ button.zu-row:hover, button.zu-row:active { background: var(--color-group-presse
 /* Only the black line of icons inside buttons; the soft fill is not part of the 2.0 button look. */
 .zu-iconbutton .icon-soft, .zu-pill .icon-soft { display: none; }
 
-.zu-iconbutton:focus-visible, .zu-row:focus-visible, .zu-pill:focus-visible, .zu-sheet-handle:focus-visible { outline: 2px solid var(--color-text-strong); outline-offset: 2px; }
+.zu-iconbutton:focus-visible, .zu-row:focus-visible, .zu-pill:focus-visible, .zu-sheet-handle:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }
 
 @media (prefers-reduced-motion: no-preference) {
   .zu-sheet[open] { animation: zu-sheet-in var(--motion-base) var(--ease-out); }
   .zu-row, .zu-pill, .zu-iconbutton > span { transition: background-color var(--motion-fast) var(--ease-out); }
 }
 @keyframes zu-sheet-in { from { transform: translateY(24px); opacity: .6; } to { transform: none; opacity: 1; } }
+
+/* Where a sheet starts focus (its title, or an empty marker without one): no ring, it is not a control. */
+.zu-sheet-title:focus, .zu-sheet-start:focus { outline: none; }
+/* One soft ring for keyboard focus everywhere; a tap or a programmatic focus shows nothing. */
+.zu-sheet :focus:not(:focus-visible) { outline: none; }

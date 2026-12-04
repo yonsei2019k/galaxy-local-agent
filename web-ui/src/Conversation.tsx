@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { MotionField } from './MotionField'
-import { Icon, type IconName } from './Icon'
+import { Icon } from './Icon'
 import { StickerText, withStickers } from './icons/Sticker'
 import { RichAnswer } from './RichAnswer'
 import { ReceiptCard, RunStatusCard } from './RunCards'
@@ -48,10 +48,10 @@ export { taskPhase }
  * Empty-state suggestions (owner direction 2026-11-27): a tap sends the fixed sentence as an ordinary request. The chip
  * carries only text; the model interprets it like any typed message and any permission follows the normal flow.
  */
-const roomSuggestions: { text: string; icon: IconName }[] = [
-  { text: '내일 오전 일정 정리해 줘', icon: 'calendar' },
-  { text: '이번 주말 서울 날씨 찾아 줘', icon: 'globe' },
-  { text: '오늘 할 일 같이 정리해 줘', icon: 'check' },
+const roomSuggestions: string[] = [
+  '내일 오전 일정 정리해 줘',
+  '이번 주말 서울 날씨 찾아 줘',
+  '오늘 할 일 같이 정리해 줘',
 ]
 
 function Welcome({ staff, guide, compact, situation, calendarGranted, hasDraft, onSendExample, onNavigate, onDismiss, onCalendar, onChangeCharacter }: {
@@ -82,12 +82,14 @@ function Welcome({ staff, guide, compact, situation, calendarGranted, hasDraft, 
         <MotionField className="welcome-character"><Character choice={character} situation={situation} size={heroSize} name={name} /></MotionField>
         <h1>{staff ? `${staff}에게 말 걸기` : guide ? `안녕하세요, ${withCopula(name)}!` : '무엇을 해 둘까요?'}</h1>
         {staff && <p>이 직원이 맡은 일을 확인하거나 간단한 일을 직접 부탁해 보세요.</p>}
+        {plain && <p className="welcome-subtitle">말만 하면 끝까지 챙길게요</p>}
         {plain && onChangeCharacter && <button type="button" className="text-button welcome-character-change" onClick={onChangeCharacter}>모습·이름 바꾸기</button>}
       </div>}
       {compact && <h1>{staff ? `${staff}에게 말 걸기` : `${name}${endsWithConsonant(name) ? '과' : '와'} 해볼 일`}</h1>}
-      {!compact && suggestions.length > 0 && <div className="room-suggestions suggestion-list" role="group" aria-label="해볼 일 예시">
-        {suggestions.map(({ text, icon }) => <button type="button" key={text} className="suggestion-chip" disabled={hasDraft}
-          onClick={() => onSendExample?.(text)}><Icon name={icon} /><span>{text}</span></button>)}
+      {/* Concept empty screen: one row of light grey pills (no border, no icon) that scrolls sideways. */}
+      {!compact && suggestions.length > 0 && <div className="room-suggestions suggestion-pills" role="group" aria-label="해볼 일 예시">
+        {suggestions.map(text => <button type="button" key={text} className="suggestion-pill" disabled={hasDraft}
+          onClick={() => onSendExample?.(text)}>{text}</button>)}
       </div>}
       {guide && <>
         <p>바쁜 일을 하나씩 같이 챙겨요. 내일 일정을 정리하거나, 중요한 메일을 찾거나, 여행 숙소 가격을 비교해 드릴 수 있어요.</p>

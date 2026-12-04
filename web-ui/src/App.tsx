@@ -167,8 +167,6 @@ export default function App() {
     onSelect: id => sidebarRequest({ action: 'selectThread', payload: { id } }),
     onOpenOffice: () => sidebarRequest({ action: 'openOffice' }),
     onNavigate: panel => sidebarRequest({ action: 'navigate', payload: { panel } }),
-    onChooseJob: sendExample,
-    jobsDisabled: exampleBlocked,
     onManage: manageThread,
     onNewChat: startNewChat,
   }

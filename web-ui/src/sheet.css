@@ -1,11 +1,11 @@
-/* Shared bottom sheet: used by the character picker, the work detail and the composer menu.
-   A white surface rising from the bottom: radius 28 on top, a drag handle, the sheet shadow, filled controls.
-   The composer menu rows (.sheet-action, .model-choice) live in composer-sheet.css. */
-.sheet { position: fixed; inset: auto 0 0 0; width: 100%; max-width: 40rem; max-height: 90dvh; margin: 0 auto; padding: 0; border: 0; border-radius: var(--radius-sheet) var(--radius-sheet) 0 0; background: var(--color-surface); color: var(--color-text); font-family: var(--font-ui); box-shadow: var(--shadow-sheet); overflow-y: auto; overscroll-behavior: contain; }
-.sheet::backdrop { background: rgba(28, 27, 30, .40); }
-.sheet-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3) max(var(--gutter), env(safe-area-inset-right)) calc(var(--space-5) + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left)); }
-.sheet-body::before { content: ""; flex: none; align-self: center; width: 40px; height: 4px; margin-bottom: var(--space-1); border-radius: var(--radius-pill); background: var(--color-line); }
-.sheet h2 { margin: 0 0 var(--space-2); color: var(--color-text-sub); font-size: var(--fs-small); font-weight: var(--fw-bold); letter-spacing: var(--ls-tight); }
-.sheet-close { min-height: var(--control-height); border: 0; border-radius: var(--radius-control); background: var(--color-surface-sunken); color: var(--color-text); font: inherit; font-size: var(--fs-body); font-weight: var(--fw-bold); cursor: pointer; }
-.sheet-close:hover { background: var(--color-soft-strong); }
-.sheet-close:focus-visible { outline: 2px solid var(--color-cobalt); outline-offset: 2px; }
+/* Bottom sheets that hold more than a list (character picker, work detail, composer menu). Same look as the shared
+   Sheet in ui/ui.css: white page, top radius 20, the 36x4 handle, the type scale and a secondary pill to close. */
+.sheet { position: fixed; inset: auto 0 0 0; width: 100%; max-width: 40rem; max-height: 90dvh; margin: 0 auto; padding: 0; border: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; background: var(--color-page); color: var(--color-text-strong); font-family: var(--font-ui); box-shadow: var(--shadow-sheet); overflow-y: auto; overscroll-behavior: contain; }
+.sheet::backdrop { background: rgba(17, 17, 20, .32); }
+.sheet-body { display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-3) max(var(--gutter), env(safe-area-inset-right)) calc(var(--space-6) + env(safe-area-inset-bottom)) max(var(--gutter), env(safe-area-inset-left)); }
+.sheet-body::before { content: ""; flex: none; align-self: center; width: var(--sheet-handle-width); height: var(--sheet-handle-height); margin: var(--space-1) 0; border-radius: var(--radius-pill); background: var(--color-group-pressed); }
+.sheet h2 { margin: 0 0 var(--space-2); padding: 0 var(--space-3); color: var(--color-text-secondary); font-size: var(--type-small-size); font-weight: var(--type-small-weight-strong); line-height: var(--type-small-line); }
+.sheet-close { min-height: var(--pill-height); padding: 0 20px; border: 0; border-radius: var(--radius-pill); background: var(--color-group); color: var(--color-text-strong); font: inherit; font-size: var(--type-body-size); font-weight: var(--type-body-weight-strong); cursor: pointer; }
+.sheet-close:hover { background: var(--color-group-pressed); }
+.sheet-close:focus-visible { outline: 3px solid var(--color-focus-ring); outline-offset: 2px; }
+.sheet .zu-sheet-start:focus, .sheet :focus:not(:focus-visible) { outline: none; }
