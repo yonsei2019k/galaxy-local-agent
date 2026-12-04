@@ -90,3 +90,19 @@ Nous Research Hermes Agent의 기준 커밋은 `d2cf716470ce3aad6bb469594a9850ec
 출처는 [실행 루프 코드](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/agent/conversation_loop.py), [세션 저장 방식](https://hermes-agent.nousresearch.com/docs/user-guide/sessions), [예약 복구 설명](https://hermes-agent.nousresearch.com/docs/developer-guide/cron-internals), [전달 대기열 코드](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/cron/delivery_queue.py)에 있다.
 
 기존 `pc-worker/eval/scenario_eval.py`의 고정 자료와 모의 도구를 양쪽 실행기에 제공한다. 실행기별 결과를 같은 답안과 조건으로 채점하고, 성공률, 폴백 성공, 실제 효과 중복, 승인 범위 일탈, 허위 완료, 불필요한 질문·지연을 항목별로 남긴다. 실제 폰과 연결 계정은 별도 측정한다. 먼저 Gmail 예약 재시작으로 기준을 적용했다. Hermes와 집합의 실제 동일 조건 수치는 아직 수집하지 않았다.
+
+### 실제 Hermes 예약 전달 기준 측정
+
+`pc-worker/eval/hermes_delivery_recovery.py`는 고정한 Hermes의 대기열과 실행 기록 파일을 확인하고, 임시 프로필에서 새 프로세스로 재시작한다. 전달 어댑터는 로컬 파일에 효과 한 줄을 기록한다. Python 3.12와 `ruamel.yaml==0.19.1`, `croniter==7.0.0`, `python-dateutil==4.0.0`, `psutil==7.2.2`, `tzdata==2026.6`을 사용했다. 공식 커밋의 압축을 Git 제외 경로에 풀고 해당 가상환경 Python에서 실행한다.
+
+```text
+python -I pc-worker/eval/hermes_delivery_recovery.py <pinned-hermes-source>
+```
+
+| 프로세스 종료 시점 | Hermes 재시작 결과 | 모의 전달 횟수 |
+| --- | --- | --- |
+| 대기열 저장 직후 | 대기 중이던 결과를 전달 완료 | 1 |
+| 전달 직후, 성공 상태 저장 전 | 결과 미확인, 재전달 0회 | 1 |
+| 전달 성공 상태 저장 뒤 | 기존 완료 상태 유지 | 1 |
+
+세 경우의 검사를 모두 통과했다. 작업 실행기·폰 예약·모델 대안 선택 비교 수치는 별도로 기록한다. 다른 서비스에 실제로 발신하지 않았다. [기준 전달 대기열](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/cron/delivery_queue.py)
