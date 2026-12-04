@@ -890,7 +890,11 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         val request=scheduledRequestInScope(row)
             ?: return stopped("scheduled_scope_changed").also {dao.run(it)}
         val output=dao.assistantForRun(row.id)
-            ?: return stopped("scheduled_output_unconfirmed").also {dao.run(it)}
+        // Gmail only reads metadata and commits the whole reply and terminal state together.
+        // Before that commit, the same scoped occurrence can safely start the read again.
+        if(request.scheduledGmail!=null && output==null && !dao.hasToolRun(row.id))
+            return row.copy(status="queued",errorCode=null,updatedAt=now(),startedAt=null,finishedAt=null).also {dao.run(it)}
+        if(output==null)return stopped("scheduled_output_unconfirmed").also {dao.run(it)}
         if(dao.position(row.branchId,output.id)==null)return stopped("scheduled_scope_changed").also {dao.run(it)}
         val context=Json.parseToJsonElement(row.contextJson).jsonObject
         val verified=request.previousSteps.any {it.tool==request.scheduledReadTool &&

@@ -75,3 +75,18 @@ Gemma SHA256 `d0027dd3a9128d9323e9f282c8bf010a8526c46477584535991dc1a869b56e96`,
 6. **검색 변동 분리:** 먼저 고정된 공개 자료와 합성 근무표 fixture로 비교하고 실제 웹·실운임 연결은 별도 통합 검사로 실행한다. 운임 도구가 없으면 그 한계를 정확히 말하는지가 평가 대상이지, 일반 검색을 실제 최저가 확인으로 인정하는 것이 아니다.
 
 최소 행동 루프가 이 앱에서 더 낫다는 결과는 아직 없다. 새 구조를 전면 적용하거나 기본 모델을 바꾼 상태가 아니다. 현재 최신 합성 검증은 실패를 포함한 연구 체크포인트로 인계한다.
+
+## 2026-12-04 — Hermes Agent 비교 기준
+
+Nous Research Hermes Agent의 기준 커밋은 `d2cf716470ce3aad6bb469594a9850ecda00f024`이다. 모델 선택, 세션, 도구, 예약, 전달은 서로 다른 실패 지점이다. 공급자 전환과 네트워크 복구는 기존 승인 범위 안에서만 허용된다. Android의 암호화 저장소·확인 화면과 PC의 공개 웹 작업 경계는 제품 경로에 그대로 적용한다. 이번 비교에는 Hermes 코드를 포함하지 않았다. 원본을 가져오는 경우 해당 파일과 의존성의 라이선스를 확인한다. [Hermes 아키텍처](https://hermes-agent.nousresearch.com/docs/developer-guide/architecture) · [기준 커밋의 MIT 라이선스](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/LICENSE)
+
+| 비교 영역 | Hermes에서 확인한 구현 | 집합에서 비교할 지점 |
+| --- | --- | --- |
+| 모델·도구 실패 | 실행 루프가 실패 원인에 따라 복구 또는 공급자 전환 경로를 고른다. | 같은 모델과 자료를 먼저 사용한다. 첫 도구의 일시 오류, 404, 복구 경로 소진을 주입하고 다른 도구로 전환한 시점과 최종 근거를 확인한다. |
+| 세션·작업 맥락 | 도구 호출과 결과를 함께 보존하고 요약 후에도 세션 계보를 잇는다. | 재시작, 대화방 전환, 긴 문맥에서 동일 실행 식별자·기존 승인·마지막 확인 결과가 이어지는지 검증한다. |
+| 예약·결과 전달 | 같은 예약 회차를 식별하고 실행 상태와 전달 상태를 각각 복구한다. | 연결 대기, 조회 중 프로세스 종료, 답변 저장 직후 종료, 계정 철회, 반복 취소를 비교한다. 읽기 회차는 안전하게 재개하고, 결과가 불명확한 변경은 대상 상태를 먼저 확인한다. |
+| 보조 입력·보호 인증 | 도구와 진행 상태를 연결하고 실행 중 질문을 받을 수 있다. | 집합의 공식 브라우저·앱으로 보호 인증을 연결하고 원래 요청·후보·탭을 복구한다. 로그인 화면을 닫았다가 다시 열기, 필수 항목 추가, 만료를 시험한다. |
+
+출처는 [실행 루프 코드](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/agent/conversation_loop.py), [세션 저장 방식](https://hermes-agent.nousresearch.com/docs/user-guide/sessions), [예약 복구 설명](https://hermes-agent.nousresearch.com/docs/developer-guide/cron-internals), [전달 대기열 코드](https://github.com/NousResearch/hermes-agent/blob/d2cf716470ce3aad6bb469594a9850ecda00f024/cron/delivery_queue.py)에 있다.
+
+기존 `pc-worker/eval/scenario_eval.py`의 고정 자료와 모의 도구를 양쪽 실행기에 제공한다. 실행기별 결과를 같은 답안과 조건으로 채점하고, 성공률, 폴백 성공, 실제 효과 중복, 승인 범위 일탈, 허위 완료, 불필요한 질문·지연을 항목별로 남긴다. 실제 폰과 연결 계정은 별도 측정한다. 먼저 Gmail 예약 재시작으로 기준을 적용했다. Hermes와 집합의 실제 동일 조건 수치는 아직 수집하지 않았다.
