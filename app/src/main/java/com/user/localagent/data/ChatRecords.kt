@@ -723,10 +723,15 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             }
             if (at < expectedDueAt) return@withTransaction DailyReadDispatch(early=true)
             val nextDueAt = daily.nextAfter(at)
-            val child = series.copy(id=occurrenceId, createdAt=at, updatedAt=at)
-            enqueueScheduledOccurrence(child, plan, seriesId)
-            dao.run(series.copy(contextJson=Json.encodeToString(plan.copy(atEpochMillis=nextDueAt)), updatedAt=now()))
-            DailyReadDispatch(occurrenceId, nextDueAt)
+            val unfinished = plan.lastDailyOccurrenceAt?.let { dao.run(ScheduledReadPolicy.occurrenceId(seriesId, it)) }
+                ?.takeIf { it.status in setOf("queued", "running", "waiting_approval") }
+            val child = unfinished ?: enqueueScheduledOccurrence(
+                series.copy(id=occurrenceId, createdAt=at, updatedAt=at), plan, seriesId,
+            )
+            val next = plan.copy(atEpochMillis=nextDueAt,
+                lastDailyOccurrenceAt=if (unfinished == null) expectedDueAt else plan.lastDailyOccurrenceAt)
+            dao.run(series.copy(contextJson=Json.encodeToString(next), updatedAt=now()))
+            DailyReadDispatch(child.id, nextDueAt)
         }
 
     private suspend fun enqueueScheduledOccurrence(row: ChatRunRecord, plan: ScheduledReadRequest,

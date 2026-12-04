@@ -42,9 +42,11 @@ data class ScheduledReadRequest(
     val title: String, val prompt: String, val atEpochMillis: Long, val tool: String, val scope: ScheduledReadScope,
     val clockReceiptOnly: Boolean = false,
     val daily: DailyReadSchedule? = null,
+    val lastDailyOccurrenceAt: Long? = null,
 ) {
     init {
         require(!clockReceiptOnly || tool == ScheduledReadPolicy.CLOCK_TOOL)
+        require(lastDailyOccurrenceAt == null || (daily != null && lastDailyOccurrenceAt < atEpochMillis))
     }
 
     fun idFor(registrationRunId: String): String {
