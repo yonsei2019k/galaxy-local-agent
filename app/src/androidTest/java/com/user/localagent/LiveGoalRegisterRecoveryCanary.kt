@@ -38,13 +38,18 @@ class LiveGoalRegisterRecoveryCanary {
         verifyRecovery(firstFileMissing=false,publicPage=true)
 
     @Test fun pairedPcConfirmationAdvancesTheBackoffAndResumesTheOriginalGoal() =
-        verifyRecovery(firstFileMissing=false, wakeOnVerifiedPc=true)
+        verifyRecovery(firstFileMissing=false, reconnectWake=ReconnectWake.SCHEDULER)
+
+    @Test fun verifiedPcSignalWakesTheWaitingGoalThroughTheAppObserver() =
+        verifyRecovery(firstFileMissing=false, reconnectWake=ReconnectWake.APP_OBSERVER)
+
+    private enum class ReconnectWake { SCHEDULER, APP_OBSERVER }
 
     private fun verifyRecovery(
         firstFileMissing:Boolean,
         discoverBackup:Boolean=false,
         publicPage:Boolean=false,
-        wakeOnVerifiedPc:Boolean=false,
+        reconnectWake:ReconnectWake?=null,
     ) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
@@ -57,6 +62,11 @@ class LiveGoalRegisterRecoveryCanary {
         val coordinator=app.scopedRuns
         val chat=app.repository.chat
         check(!coordinator.hasActiveRuns.value && !coordinator.busy.value && chat.queuedRuns().isEmpty() && !app.imageStudio.state.value.running)
+        if (reconnectWake == ReconnectWake.APP_OBSERVER) {
+            check(app.goalWaits.store.all().none { GoalWaitPolicy.dueAt(it) != null }) {
+                "The connection signal test requires an idle goal scheduler"
+            }
+        }
         val model=ExternalAgentSettings.MODEL_ID
         val authority=ExternalAgentSettings.get(context,model).capture()
         check(authority.enabled && authority.allowsPersonalData && PcComputeSettings.get(context).snapshot()!=null)
@@ -127,7 +137,7 @@ class LiveGoalRegisterRecoveryCanary {
                 suspend fun jobs(wait: GoalWaitRecord)=withContext(Dispatchers.IO) {
                     work.getWorkInfosForUniqueWork("goal-wait-"+wait.id).get(10,TimeUnit.SECONDS)
                 }
-                val wait = if (wakeOnVerifiedPc) {
+                val wait = if (reconnectWake != null) {
                     val backoff = initial.copy(
                         id = UUID.randomUUID().toString(),
                         pcRetries = 1,
@@ -139,24 +149,51 @@ class LiveGoalRegisterRecoveryCanary {
                     check(app.goalWaits.arm(backoff))
                     val future = checkNotNull(GoalWaitPolicy.dueAt(backoff))
                     check(future - System.currentTimeMillis() > 60_000)
-                    checkNotNull(PcTransport(context).available())
-                    // Exercise the production scheduler independently of the asynchronous signal collector.
-                    app.goalWaits.onPcAvailable()
-                    val accelerated = checkNotNull(app.goalWaits.store.get(goal.id))
+                    if (reconnectWake == ReconnectWake.APP_OBSERVER) {
+                        val field = PcTransport::class.java.getDeclaredField("reachability")
+                        field.isAccessible = true
+                        val reachability = field.get(null) as PcReachability
+                        val previousEvent = reachability.connectionEvents.value
+                        // Seed only the lost health observation in memory. The next health request uses the paired PC.
+                        reachability.disconnectedSince(reachability.lastSuccess())
+                        checkNotNull(PcTransport(context).available())
+                        check(reachability.connectionEvents.value > previousEvent)
+                    } else {
+                        checkNotNull(PcTransport(context).available())
+                        app.goalWaits.onPcAvailable()
+                    }
+                    val accelerated = withTimeout(15_000L) {
+                        var candidate = app.goalWaits.store.get(goal.id)
+                        while (candidate == null || candidate.id == backoff.id) {
+                            delay(100)
+                            candidate = app.goalWaits.store.get(goal.id)
+                        }
+                        candidate
+                    }
                     waitIds += accelerated.id
-                    check(accelerated.id != backoff.id && accelerated.retryAt == null)
-                    check(accelerated.matchesTransientParent(saved))
-                    app.goalWaits.arm(accelerated)
+                    check(accelerated.retryAt == null && accelerated.matchesTransientParent(saved))
+                    if (reconnectWake == ReconnectWake.APP_OBSERVER) {
+                        checkNotNull(PcTransport(context).available())
+                    } else {
+                        app.goalWaits.onPcAvailable()
+                    }
                     check(System.currentTimeMillis() < future)
-                    app.goalWaits.onPcAvailable()
                     check(app.goalWaits.store.get(goal.id)?.id == accelerated.id)
-                    status("verified_pc_accelerated_existing_wait")
+                    status(if (reconnectWake == ReconnectWake.APP_OBSERVER) "app_observer_accelerated_wait"
+                        else "verified_pc_accelerated_existing_wait")
                     accelerated
                 } else {
                     coordinator.recoverVisibleGoal(parent.id, room.id)
                     initial
                 }
-                val originalJob=jobs(wait).single().id
+                val originalJob = withTimeout(15_000L) {
+                    var currentJobs = jobs(wait)
+                    while (currentJobs.isEmpty()) {
+                        delay(100)
+                        currentJobs = jobs(wait)
+                    }
+                    currentJobs.single().id
+                }
                 status("one_retry_registered")
                 var lastProgress=""
                 withTimeout(if(headless)220_000L else 420_000L) {
