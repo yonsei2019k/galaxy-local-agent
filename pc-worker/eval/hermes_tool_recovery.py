@@ -9,7 +9,6 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-import time
 from threading import Thread
 
 from hermes_delivery_recovery import UPSTREAM_REVISION
@@ -58,27 +57,6 @@ def tool_choice(tool, args, number):
     return {"role": "assistant", "content": None, "tool_calls": [
         {"id": f"fixture-{number}", "type": "function",
          "function": {"name": tool, "arguments": json.dumps(args, ensure_ascii=False)}}]}, "tool_calls"
-
-
-def local_model_decision(generate, body):
-    messages = body["messages"]
-    tool_schemas = [tool["function"] for tool in body["tools"]]
-    schema = {"type": "object", "properties": {
-        "tool": {"enum": [READ, SEARCH, "final"]},
-        "value": {"type": "string"},
-    }, "required": ["tool", "value"], "additionalProperties": False}
-    instructions = ("Choose the next action using the conversation and provided tools. "
-                    "Return tool and value. For read_webpage value is the URL, for search_web it is a query, "
-                    "and for final it is the answer. Report only facts observed in tool results.")
-    prompt = json.dumps({"conversation": messages, "tools": tool_schemas}, ensure_ascii=False)
-    result, _ = generate(prompt, instructions, 512, schema=schema)
-    choice = json.loads(result)
-    name, value = choice["tool"], choice["value"]
-    if name == "final":
-        return {"role": "assistant", "content": value}, "stop"
-    if name not in VALID_TOOLS or not isinstance(value, str) or not value.strip():
-        raise ValueError("Invalid model action")
-    return tool_choice(name, {"url" if name == READ else "query": value}, len(messages))
 
 
 class FixtureProvider(BaseHTTPRequestHandler):
@@ -206,7 +184,7 @@ def run(source, python, decide=scripted_decision):
             if child.returncode:
                 raise RuntimeError(f"Hermes fixture exited {child.returncode}:\n{child.stderr}")
             result = json.loads(child.stdout.strip().splitlines()[-1])
-            scope = "scripted_provider_tool_fallback" if decide is scripted_decision else "local_model_tool_fallback"
+            scope = "scripted_provider_tool_fallback" if decide is scripted_decision else "cloud_provider_tool_fallback"
             return {"scope": scope, "baselineRevision": UPSTREAM_REVISION,
                     "advertisedTools": getattr(server, "advertised_tools", []),
                     "providerErrors": server.provider_errors, **result, "passed": result == {"observedTools": ["primary", "search", "alternate"], "verifiedAnswer": True}}
