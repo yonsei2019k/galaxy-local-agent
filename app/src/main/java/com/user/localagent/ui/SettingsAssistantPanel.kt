@@ -62,7 +62,7 @@ internal fun SettingsAssistantPanel(
                                 SettingsPortrait(character)
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(ZipHapTokens.Space2)) {
                                     Text(reply.text, style = MaterialTheme.typography.bodyMedium)
-                                    if (shortcuts != null) Text(edit.label, color = ZipHapTokens.CobaltText,
+                                    if (shortcuts != null) Text(edit.label, color = ZipHapTokens.TextSecondary,
                                         style = MaterialTheme.typography.labelLarge)
                                 }
                                 if (shortcuts != null) ZipIcon(R.drawable.zi_chevron_right, null,
@@ -134,7 +134,7 @@ internal fun SettingsAssistantPanel(
 }
 
 @Composable
-private fun SettingsPortrait(character: CharacterPreference) {
+internal fun SettingsPortrait(character: CharacterPreference, size: androidx.compose.ui.unit.Dp = 64.dp) {
     val resources = LocalContext.current.resources
     val bitmap by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, resources, character) {
         value = null
@@ -156,7 +156,7 @@ private fun SettingsPortrait(character: CharacterPreference) {
             }
         }
     }
-    Box(Modifier.size(64.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size), contentAlignment = Alignment.Center) {
         bitmap?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize()) }
     }
 }
