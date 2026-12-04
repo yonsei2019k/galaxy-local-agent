@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 import time
 
-HOME = Path(r'D:\ZipHap\Compute')
+HOME = Path(__file__).resolve().parent
 NO_WINDOW = 0x08000000
 
 
@@ -56,8 +56,10 @@ def running(home=HOME, lookup=worker_process):
 
 def main():
     worker = HOME / 'worker'
-    # security.py derives HOME from LOCALAPPDATA/ZipHap/Compute.
-    env = dict(os.environ, LOCALAPPDATA=str(HOME.parent.parent))
+    env = dict(os.environ, ZIPHAP_COMPUTE_HOME=str(HOME))
+    if HOME.name.casefold() == 'compute' and HOME.parent.name.casefold() == 'ziphap':
+        # Keep the existing encrypted website vault under this installation's local data directory.
+        env['LOCALAPPDATA'] = str(HOME.parent.parent)
 
     def launch(script):
         return subprocess.Popen(worker_command(HOME, script), cwd=worker, env=env,

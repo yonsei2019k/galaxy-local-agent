@@ -1,8 +1,9 @@
 """Speech and image understanding on the PC. Inputs live only in a per-request scratch folder and are deleted after use."""
-import base64,binascii,ctypes,hashlib,pathlib,shutil,struct,subprocess,threading,uuid
+import base64,binascii,ctypes,hashlib,shutil,struct,subprocess,threading,uuid
+from compute_paths import compute_home
 
 FLAGS=subprocess.CREATE_NO_WINDOW
-ROOT=pathlib.Path(r'D:\ZipHap\Compute')
+ROOT=compute_home()
 MODELS=ROOT/'Models'
 WHISPER=ROOT/'whisper/Release/whisper-cli.exe'
 MTMD=ROOT/'worker/llama-runtime/llama-mtmd-cli.exe'

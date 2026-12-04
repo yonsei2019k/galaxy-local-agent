@@ -28,7 +28,7 @@ GEMMA_ROOT=TOOLS/'models' if (TOOLS/'models/gemma-e2b.gguf').is_file() else TOOL
 GEMMAS={
  'gemma-e2b':(GEMMA_ROOT/'gemma-e2b.gguf','0796d58372742ef8ddc76dd64cd2fde217b7ef32e3dc58e10873253e569cad6b'),
  'gemma-e4b':(GEMMA_ROOT/'gemma-e4b.gguf','d0027dd3a9128d9323e9f282c8bf010a8526c46477584535991dc1a869b56e96'),
- 'pc-text':(Path(r'D:\ZipHap\Compute\Models\Qwen3.5-9B-Q4_K_M.gguf'),'03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8'),
+ 'pc-text':(HOME/'Models'/'Qwen3.5-9B-Q4_K_M.gguf','03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8'),
 }
 GEMMAS.update(configured_fast4b_models(os.environ))
 THINKING_ALLOWANCE=900

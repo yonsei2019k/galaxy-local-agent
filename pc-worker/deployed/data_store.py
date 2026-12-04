@@ -1,7 +1,8 @@
 """PC-side source-of-truth SQLite store. Photos and generated images never enter it; they stay on the phone."""
 import ctypes,ctypes.wintypes as w,hashlib,hmac,json,os,pathlib,sqlite3,time,uuid
+from compute_paths import personal_data_home
 
-DEFAULT_ROOT=pathlib.Path(os.environ.get('ZIPHAP_DATA_ROOT',r'D:\ZipHap\Data'))
+DEFAULT_ROOT=personal_data_home()
 SCHEMA_VERSION=1
 KINDS={'conversation','message','run','trace','memory','sms','notification','call_log','calendar','contact','analysis','media_ref'}
 BLOCKED_FIELDS={'contentBase64','pngBase64','imageBase64','photoBase64'}

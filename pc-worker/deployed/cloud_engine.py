@@ -1,8 +1,9 @@
 """Optional Claude engine, used only when the owner selects it. The API key stays on the PC under DPAPI."""
-import copy,getpass,json,pathlib,sys
+import copy,getpass,json,sys
 from data_store import _dpapi
+from compute_paths import compute_home
 
-ROOT=pathlib.Path(r'D:\ZipHap\Compute')
+ROOT=compute_home()
 KEY=ROOT/'anthropic.key.dpapi'
 MODEL='claude-opus-5-5'
 THINKING_ALLOWANCE=8000

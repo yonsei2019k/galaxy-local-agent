@@ -1,6 +1,6 @@
 """Host-defined model choices; requests cannot supply paths, hashes or native flags."""
 
-from pathlib import Path
+from compute_paths import compute_home
 
 
 
@@ -8,7 +8,7 @@ DEFAULT_ID='Qwen-Image-2512-20B-Q4_K_M'
 
 SDXL_ID='SDXL-1.0-Q4_K'
 
-ROOT=Path('D:/ZipHap/Compute/Models')
+ROOT=compute_home()/'Models'
 
 QROOT=ROOT/'qwen-image-2512'
 

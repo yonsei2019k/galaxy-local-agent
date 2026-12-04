@@ -2,6 +2,8 @@
 
 `D:\ZipHap\Compute\worker`의 공개 소스 스냅샷이다. 실제 설치 상태는 공유 변경 기록과 배포 해시로 확인한다. `recovery_engines.py`와 `image_progress.py`는 상위 `pc-worker/`의 최신 소스와 동기화했다. 다른 상위 파일은 미배포 후보일 수 있으므로 디렉터리 이름만으로 실행 버전을 추정하지 않는다.
 
+작업기 설치 폴더에는 `supervisor.py`, `worker/`, `python/`을 함께 둔다. 감독기는 자신의 설치 폴더를 작업기에 전달한다. 작업기를 직접 시작하거나 기존 설치 외부에서 초기 구성할 때는 `ZIPHAP_COMPUTE_HOME`에 절대 경로를 지정한다. 별도 지정이 없으면 사용자 로컬 데이터의 `ZipHap/Compute`를 사용한다. 기존 `ZipHap/Compute` 구조의 구성, 모델, 로그인 금고 및 옆의 `Data` 경로는 그대로 찾는다. 폴더만 준비한 상태에서는 모델이나 PC 공급자 로그인까지 설정되지 않는다.
+
 - 제외: 모델·런타임(`runtime*`, `llama-runtime`, `models`), 설정·토큰(`config.json`, `pairing.json`), 인증서·키, 기록 파일, `*.before-*` 백업.
 - 실행: `supervisor.py`가 로그인 시 시작되어 `server.py`를 `LOCALAPPDATA=D:\`로 띄우고 종료되면 다시 시작한다.
 - `patch_log_chat.py`: 2026-11-14 적용한 기록 보완(날짜, 2MB 교체, 이미지 진행 성공 기록 생략, 대화 성공·실패 기록) 패치. 이미 반영된 `server.py`에는 다시 적용되지 않는다.

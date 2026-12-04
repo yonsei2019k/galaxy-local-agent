@@ -4,16 +4,16 @@ import ctypes
 import hashlib
 import ipaddress
 import json
-import os
 import secrets
 import socket
 import ssl
 import subprocess
 import uuid
 from pathlib import Path
+from compute_paths import compute_home
 
 TOOLS=Path(__file__).resolve().parent
-HOME=Path(os.environ['LOCALAPPDATA'])/'ZipHap'/'Compute'
+HOME=compute_home()
 HOME.mkdir(parents=True,exist_ok=True)
 class Blob(ctypes.Structure):
  _fields_=[('size',ctypes.c_uint32),('data',ctypes.POINTER(ctypes.c_ubyte))]

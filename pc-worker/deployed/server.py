@@ -34,7 +34,7 @@ BROWSER=BrowserAgent()
 BROWSER_WORK=BrowserWorkSessions()
 def overlay():
  return overlay_endpoint(CONFIG['port'])
-LOG=r'D:\ZipHap\Compute\requests.log';LOG_LIMIT=2*1024*1024
+LOG=str(HOME/'requests.log');LOG_LIMIT=2*1024*1024
 LOG_LOCK=threading.Lock()
 POLL=re.compile(r'^/v1/images/[0-9a-f-]{36}$')
 def resident(header):
