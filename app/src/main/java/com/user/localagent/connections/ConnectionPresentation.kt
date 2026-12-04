@@ -3,7 +3,16 @@ package com.user.localagent.connections
 import android.content.Context
 import android.view.Window
 import android.view.WindowManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.lifecycle.Lifecycle
@@ -12,6 +21,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.user.localagent.core.connections.ConnectedService
 import com.user.localagent.core.connections.ConnectedService.*
 import com.user.localagent.runtime.R
+import com.user.localagent.ui.ZipHapTokens
 import com.user.localagent.ui.ZipStatus
 import com.user.localagent.ui.ZipStatusChip
 import com.user.localagent.ui.ZipStatusTone
@@ -155,4 +165,11 @@ internal fun serviceClayIcon(service:ConnectedService):Int=when(service){
     YOUTUBE -> R.drawable.zi_clay_video
     CONTACTS -> R.drawable.zi_clay_contacts
     X_BOOKMARKS -> R.drawable.zi_clay_explore
+}
+
+/** Plain information panel on the light grey group color (no border): used for "what the assistant can do" text. */
+@Composable
+internal fun ConnectionInfoCard(content:@Composable ColumnScope.()->Unit){
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(ZipHapTokens.RadiusCard)).background(ZipHapTokens.Group)
+        .padding(ZipHapTokens.Space4),verticalArrangement=Arrangement.spacedBy(ZipHapTokens.Space2),content=content)
 }

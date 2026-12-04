@@ -10,7 +10,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalView
 import com.user.localagent.core.CapabilityPolicy
-import com.user.localagent.ui.ZipSecureButton
+import com.user.localagent.ui.ZipPill
+import com.user.localagent.ui.ZipPillKind
+import com.user.localagent.ui.ZipType
 import com.user.localagent.ui.ZipHapTokens
 import com.user.localagent.ui.ZipMetalLockTile
 
@@ -35,22 +37,22 @@ private fun ApprovalContents(action:PendingAction,review:String,modifier:Modifie
     val remember by action.remember.collectAsState()
     val recipient by action.selectedRecipient.collectAsState()
     Column(modifier.verticalScroll(rememberScrollState())) {
-        Text(review,style=MaterialTheme.typography.bodySmall)
+        Text(review,style=ZipType.Small)
         action.recipientChoices.forEach { candidate->
             Row(verticalAlignment=Alignment.CenterVertically) {
                 RadioButton(recipient==candidate.phoneNumber,onClick={action.selectedRecipient.value=candidate.phoneNumber},
                     colors=RadioButtonDefaults.colors(selectedColor=ZipHapTokens.NightText,unselectedColor=ZipHapTokens.NightMuted))
-                Text(candidate.name+"\n"+candidate.phoneNumber)
+                Text(candidate.name+"\n"+candidate.phoneNumber,style=ZipType.Body)
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("확인한 이 작업만 진행해요.",style=MaterialTheme.typography.bodySmall)
+        Text("확인한 이 작업만 진행해요.",style=ZipType.Small)
         if(action.recipientChoices.isEmpty()&&CapabilityPolicy.canPreapprove(action.call.name)) {
             Row(verticalAlignment=Alignment.CenterVertically) {
                 Checkbox(remember,onCheckedChange={action.remember.value=it},
                     colors=CheckboxDefaults.colors(checkedColor=ZipHapTokens.NightText,
                         checkmarkColor=ZipHapTokens.Night,uncheckedColor=ZipHapTokens.NightMuted))
-                Text("같은 범위의 반복 생성·수정을 허용",style=MaterialTheme.typography.bodySmall)
+                Text("같은 범위의 반복 생성·수정을 허용",style=ZipType.Small)
             }
         }
     }
@@ -58,12 +60,11 @@ private fun ApprovalContents(action:PendingAction,review:String,modifier:Modifie
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 @Composable
-private fun ApprovalConfirm(action:PendingAction,onDecision:(Boolean)->Unit) {
+private fun ApprovalConfirm(action:PendingAction,onDecision:(Boolean)->Unit,modifier:Modifier=Modifier) {
     val recipient by action.selectedRecipient.collectAsState()
     val view = LocalView.current
-    ZipSecureButton(
-        primary=true,
-        enabled=!action.decision.isCompleted&&(action.recipientChoices.isEmpty()||recipient!=null),
+    ZipPill(
+        if(action.recipientChoices.isEmpty())"확인하고 실행" else "선택한 번호로 초안 준비",
         onClick={
             val pending = !action.decision.isCompleted
             onDecision(true)
@@ -72,8 +73,12 @@ private fun ApprovalConfirm(action:PendingAction,onDecision:(Boolean)->Unit) {
             if (accepted && view.hasWindowFocus()) {
                 view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
             }
-        }
-    ) { Text(if(action.recipientChoices.isEmpty())"확인하고 실행" else "선택한 번호로 초안 준비") }
+        },
+        modifier=modifier,
+        kind=ZipPillKind.Primary,
+        onDark=true,
+        enabled=!action.decision.isCompleted&&(action.recipientChoices.isEmpty()||recipient!=null),
+    )
 }
 
 @Composable
@@ -83,10 +88,10 @@ internal fun ActionApprovalDialog(
     AlertDialog(
         onDismissRequest={onDecision(false)},
         icon={ZipMetalLockTile(size=44.dp)},
-        title={Text(approvalTitle(action))},
+        title={Text(approvalTitle(action),style=ZipType.Title)},
         text={ApprovalContents(action,review,Modifier.heightIn(max=460.dp))},
         confirmButton={ApprovalConfirm(action,onDecision)},
-        dismissButton={ZipSecureButton(onClick={onDecision(false)}){Text("취소")}},
+        dismissButton={ZipPill("취소",{onDecision(false)},kind=ZipPillKind.Secondary,onDark=true)},
         containerColor=ZipHapTokens.Night,
         titleContentColor=ZipHapTokens.NightText,
         textContentColor=ZipHapTokens.NightText
@@ -104,12 +109,12 @@ internal fun InlineActionApproval(action:PendingAction,review:String,onDecision:
         Column(Modifier.fillMaxSize().padding(horizontal=14.dp,vertical=8.dp)) {
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 ZipMetalLockTile(size=32.dp)
-                Text(approvalTitle(action),style=MaterialTheme.typography.titleSmall, maxLines=2)
+                Text(approvalTitle(action),style=ZipType.Title, maxLines=2)
             }
             Spacer(Modifier.height(6.dp))
             ApprovalContents(action,review,Modifier.weight(1f).fillMaxWidth())
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.End)) {
-                ZipSecureButton(onClick={onDecision(false)}){Text("취소")}
+                ZipPill("취소",{onDecision(false)},kind=ZipPillKind.Secondary,onDark=true)
                 ApprovalConfirm(action,onDecision)
             }
         }
