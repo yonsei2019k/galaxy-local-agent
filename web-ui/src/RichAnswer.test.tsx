@@ -164,3 +164,16 @@ test('does not count a shared seller appearing as the other quote’s checkout',
   const html = render(stayBlock([{ ...comparisonQuote, checkoutHost: 'pay.example.net' }, { ...alternativeQuote, checkoutHost: 'pay.other.example.com' }]))
   expect(html).not.toContain('절약')
 })
+
+test.each([true, false])('uses the latest quote for the same room and URL (available: %s)', available => {
+  const latest = { ...comparisonQuote, checkedAt: '2026-11-24T20:20:00+09:00',
+    online: 166000, total: 196000, available }
+  const alternative = { ...alternativeQuote, checkedAt: latest.checkedAt }
+  for (const quotes of [[comparisonQuote, latest, alternative], [latest, comparisonQuote, alternative]]) {
+    const html = render(stayBlock(quotes))
+    expect(html).not.toContain('156,000원')
+    expect(html).toContain('196,000원')
+    if (available) expect(html).toContain('예상 16,000원 절약')
+    else expect(html).not.toContain('절약')
+  }
+})

@@ -99,13 +99,28 @@ function confirmedTerm(value: string | null): boolean {
     !/(?:미확인|확인\s*필요|알\s*수\s*없|unknown|unconfirmed|not verified)/i.test(term)
 }
 
+function stayIdentity(stay: Stay): string | null {
+  const identity = [stay.address, stay.name, stay.room, stay.rateTerms, stay.cancellation]
+  return identity.every(confirmedTerm)
+    ? JSON.stringify(identity.map(value => value!.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')))
+    : null
+}
+
+function latestOffers(stays: Stay[]): Stay[] {
+  const offers = new Map<string, Stay>()
+  for (const stay of stays) {
+    const identity = stayIdentity(stay)
+    const key = identity === null ? String(stay.index) : JSON.stringify([stay.url, identity])
+    const previous = offers.get(key)
+    if (!previous || Date.parse(stay.checkedAt) > Date.parse(previous.checkedAt)) offers.set(key, stay)
+  }
+  return [...offers.values()]
+}
+
 function groupStays(stays: Stay[]): Stay[][] {
   const groups = new Map<string, Stay[]>()
   for (const stay of stays) {
-    const identity = [stay.address, stay.name, stay.room, stay.rateTerms, stay.cancellation]
-    const match = identity.every(confirmedTerm)
-      ? JSON.stringify(identity.map(value => value!.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')))
-      : String(stay.index)
+    const match = stayIdentity(stay) ?? String(stay.index)
     const group = groups.get(match)
     if (group) group.push(stay)
     else groups.set(match, [stay])
@@ -192,7 +207,7 @@ export function StayComparison({ data, onPrepare, photo }: {
     if (!photo.request(photo.messageId, index)) setPhotos(previous => ({ ...previous, [index]: 'missing' }))
   }
   const rank = (stay: Stay) => stay.available === false ? 2 : stay.available && stay.total !== null ? 0 : 1
-  const stays = [...data.stays].sort((a, b) => rank(a) - rank(b) ||
+  const stays = latestOffers(data.stays).sort((a, b) => rank(a) - rank(b) ||
     (rank(a) === 0 && rank(b) === 0 ? a.total! - b.total! : 0))
   const nights = Math.round((Date.parse(data.checkOut) - Date.parse(data.checkIn)) / 86_400_000)
   const groups = groupStays(stays)
