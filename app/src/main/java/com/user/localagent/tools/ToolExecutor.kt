@@ -50,7 +50,7 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
     private val contactLookup:((String,Int)->List<ContactCandidate>)?=null,
     private val connectionHubOverride:com.user.localagent.connections.ConnectionHub?=null,
     private val noteReadPatch:com.user.localagent.notes.NoteReadPatchHost?=null,
-    private val scheduledRead:(suspend(ToolCall)->ToolResult)?=null,
+    private val scheduledRead:(suspend(ToolCall,ScheduledGmailBinding?)->ToolResult)?=null,
     private val createImage:(suspend(ToolCall)->String)?=null) {
     fun resolveOwnerText(call:ToolCall):ToolCall=OwnerTextSources.resolve(call,ownerRequest)
     private val recipients=RecipientEvidence(ownerRequest.orEmpty())
@@ -60,6 +60,9 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
     private val scholarly by lazy {com.user.localagent.web.ScholarlyApiClient()}
     private val bundledSkills by lazy {com.user.localagent.skills.BundledSkillStore(context)}
     private val requestConnectionHub by lazy {connectionHubOverride?:com.user.localagent.connections.ConnectionHub.get(context)}
+    private data class GmailScheduleReview(val call: ToolCall, val binding: ScheduledGmailBinding, val preview: String)
+    private var gmailScheduleReview: GmailScheduleReview? = null
+    private var approvedGmailSchedule: GmailScheduleReview? = null
     private val requestConnections by lazy {com.user.localagent.connections.RequestConnectionExecutor(
         connectionRunId,connectionIsRunLive,connectionApproveGmailSend,
         execute={call,runId,approve->
@@ -185,6 +188,20 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
 
     suspend fun reviewForAction(call:ToolCall):String? {
         ToolRegistry.validate(call)
+        ScheduledReadToolCatalog.gmailQuery(call)?.let { query ->
+            connectionVerifyAccess()
+            approvedGmailSchedule = null
+            val account = requestConnectionHub.store.connection(com.user.localagent.core.connections.ConnectedService.GMAIL)
+                ?.takeUnless { it.reconnectRequired } ?: error("Gmail 계정을 먼저 연결해 주세요.")
+            val binding = ScheduledGmailBinding(query, account.principal, account.generation)
+            val daily = checkNotNull(ScheduledReadToolCatalog.dailySchedule(call))
+            val name = account.accountName.orEmpty()
+            val masked = name.substringBefore('@').take(2) + "***@" + name.substringAfter('@', "")
+            val preview = "Gmail $masked\n첫 실행 ${call.s("datetime")}\n매일 ${daily.time} (${daily.zoneId})\n" +
+                "검색 조건 $query\n검색 결과의 제목·발신자·날짜만 이 대화에 남겨요."
+            gmailScheduleReview = GmailScheduleReview(call, binding, preview)
+            return preview
+        }
         if (call.name == KakaoShare.TOOL) return "카카오톡에서 받을 대화방을 직접 고르게 돼요. 공유할 내용:\n\n" + call.s("message")
         if(call.name=="patch_note")return checkNotNull(noteReadPatch){"NOTE_REQUEST_HOST_REQUIRED"}.review(resolveOwnerText(call))
         if(call.name==com.user.localagent.core.PcBrowserToolCatalog.ACTION)
@@ -199,6 +216,12 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
         return target.third+"\n\n요청 내용:\n"+call.arguments.toString()
     }
     fun confirmCalendarOwner(call:ToolCall,actuallyDisplayedPreview:String?){requestConnections.confirmCalendarOwner(call,actuallyDisplayedPreview)}
+    internal fun confirmGmailScheduleOwner(call: ToolCall, shownPreview: String?) {
+        val review = checkNotNull(gmailScheduleReview)
+        check(review.call == call && review.preview == shownPreview)
+        approvedGmailSchedule = review
+        gmailScheduleReview = null
+    }
     private suspend fun verifyActionReview(call:ToolCall){
         val expected=reviewedTargets[reviewKey(call)]?:return
         val current=when(call.name){"update_note","delete_note"->repository.getNote(call.s("id"))?.toString();"update_reminder","delete_reminder"->repository.getReminder(call.s("id"))?.toString();else->return}
@@ -268,7 +291,11 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
             ToolRegistry.validate(call)
             if(call.name in ScheduledReadToolCatalog.names){
                 check(call.name in capturedAvailableTools){"현재 요청에서 허용된 예약 도구가 아닙니다."}
-                return@withContext checkNotNull(scheduledRead){"예약은 진행 중인 원래 대화에 연결해야 합니다."}.invoke(call)
+                val binding = ScheduledReadToolCatalog.gmailQuery(call)?.let {
+                    val approval = approvedGmailSchedule.also { approvedGmailSchedule = null }
+                    checkNotNull(approval?.takeIf { it.call == call }) { "확인한 Gmail 예약이 필요합니다." }.binding
+                }
+                return@withContext checkNotNull(scheduledRead){"예약은 진행 중인 원래 대화에 연결해야 합니다."}.invoke(call, binding)
             }
             if(call.name in NoteReadPatchToolCatalog.names){
                 check(call.name in capturedAvailableTools){"NOTE_TOOL_NOT_CAPTURED"}

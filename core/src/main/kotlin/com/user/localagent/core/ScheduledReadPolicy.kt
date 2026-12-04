@@ -8,6 +8,12 @@ import java.time.ZoneId
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
+import com.user.localagent.core.connections.GmailHeadlineRead
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.intOrNull
 
 @Serializable
 data class ScheduledReadScope(
@@ -38,22 +44,34 @@ data class DailyReadSchedule(val time: String, val zoneId: String) {
 }
 
 @Serializable
+data class ScheduledGmailBinding(val query: String, val principal: String, val generation: Long) {
+    init {
+        require(query.isNotBlank() && query.length <= 500 && query.none(Char::isISOControl))
+        require(principal.matches(Regex("[a-f0-9]{64}")) && generation > 0)
+    }
+}
+
+@Serializable
 data class ScheduledReadRequest(
     val title: String, val prompt: String, val atEpochMillis: Long, val tool: String, val scope: ScheduledReadScope,
     val clockReceiptOnly: Boolean = false,
     val daily: DailyReadSchedule? = null,
     val lastDailyOccurrenceAt: Long? = null,
+    val gmail: ScheduledGmailBinding? = null,
 ) {
     init {
         require(!clockReceiptOnly || tool == ScheduledReadPolicy.CLOCK_TOOL)
         require(lastDailyOccurrenceAt == null || (daily != null && lastDailyOccurrenceAt < atEpochMillis))
+        require((gmail != null) == (tool == ScheduledReadPolicy.GMAIL_TOOL))
+        require(gmail == null || daily != null)
     }
 
     fun idFor(registrationRunId: String): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val originalFields = listOf(registrationRunId, scope.threadId, scope.branchId, atEpochMillis.toString(), tool, title, prompt)
         val clockFields = if (clockReceiptOnly) originalFields + "clock-receipt-v1" else originalFields
-        val fields = daily?.let { clockFields + listOf("daily-read-v1", it.time, it.zoneId) } ?: clockFields
+        val timedFields = daily?.let { clockFields + listOf("daily-read-v1", it.time, it.zoneId) } ?: clockFields
+        val fields = gmail?.let { timedFields + listOf(it.query, it.principal, it.generation.toString()) } ?: timedFields
         fields.forEach { value ->
             val bytes = value.toByteArray(Charsets.UTF_8)
             digest.update(bytes.size.toString().toByteArray(Charsets.UTF_8))
@@ -64,7 +82,7 @@ data class ScheduledReadRequest(
     }
 
     fun allows(current: ScheduledReadScope?, requestedTool: String, disabled: Set<String>): Boolean =
-        current == scope && requestedTool == tool && tool in ScheduledReadPolicy.localReads && tool !in disabled
+        current == scope && requestedTool == tool && tool in ScheduledReadPolicy.readTools && tool !in disabled
 
     fun admission(status: String, now: Long, current: ScheduledReadScope?, disabled: Set<String>): ScheduledReadAdmission = when {
         status != ScheduledReadPolicy.SCHEDULED -> ScheduledReadAdmission.CLOSED
@@ -83,8 +101,33 @@ object ScheduledReadPolicy {
     const val STOP_REQUESTED = "scheduled_owner_stop"
     const val WORKER_STOPPED = "scheduled_worker_stopped"
     const val CLOCK_TOOL = "get_current_datetime"
+    const val GMAIL_TOOL = GmailHeadlineRead.NAME
     const val REGISTRATION_PENDING_LABEL = "예약 저장됨 · 휴대폰 실행 등록 확인 중"
     val localReads = setOf(CLOCK_TOOL, "search_notes", "read_note", "list_reminders")
+    val readTools = localReads + GMAIL_TOOL
+
+    fun gmailBrief(result: ToolResult): String? {
+        if (!result.success || result.verification != VerificationState.VERIFIED) return null
+        val fields = runCatching { Json.parseToJsonElement(result.content) as? JsonObject }.getOrNull() ?: return null
+        if (fields["service"] != JsonPrimitive("gmail") || fields["sourceRevalidated"] != JsonPrimitive(true)) return null
+        val rows = fields["data"] as? JsonArray ?: return null
+        val missed = (fields["notRetrieved"] as? JsonPrimitive)?.intOrNull ?: return null
+        if (rows.size > GmailHeadlineRead.LIMIT || missed < 0) return null
+        fun safeField(row: JsonObject, field: String): String? = (row[field] as? JsonPrimitive)?.takeIf { it.isString }
+            ?.content?.filterNot(Char::isISOControl)?.take(512)?.takeIf(String::isNotBlank)
+            ?.replace(Regex("[\\\\`*_{}\\[\\]()<>#|]")) { "\\" + it.value }
+        return buildString {
+            append("Gmail 제목 ${rows.size}통")
+            for (item in rows) {
+                val row = item as? JsonObject ?: return null
+                append("\n- ").append(safeField(row, "subject") ?: "제목 없음")
+                listOfNotNull(safeField(row, "from"), safeField(row, "date")).forEach { append(" · ").append(it) }
+            }
+            if (missed > 0) append("\n확인하지 못한 메일 ${missed}통")
+            if (fields["hasMore"] == JsonPrimitive(true)) append("\n추가 검색 결과 있음")
+            if (fields["deferredReason"] != null) append("\nGmail 조회 한도 또는 일시 대기")
+        }
+    }
 
     fun occurrenceId(seriesId: String, dueAt: Long): String {
         require(isId(seriesId))
@@ -109,12 +152,14 @@ object ScheduledReadToolCatalog {
     val names = setOf(CREATE, CANCEL, LIST)
     const val CLOCK_RECEIPT_ONLY = "clockReceiptOnly"
     const val DAILY_ZONE = "dailyZone"
+    const val GMAIL_QUERY = "gmailQuery"
     val definitions = listOf(
         ToolDefinition(CREATE, Risk.MEDIUM, mapOf(
             "title" to Argument("string", true, 120, "Short label for the scheduled read."),
             "prompt" to Argument("string", true, 2000, "Complete original request to execute at the scheduled time, or each day if the owner requested daily execution."),
             "datetime" to Argument("string", true, 80, "Future time as an ISO datetime with offset."),
-            "readTool" to Argument("string", true, 64, "One allowed local read: get_current_datetime, search_notes, read_note, list_reminders."),
+            "readTool" to Argument("string", true, 64, "One allowed read: get_current_datetime, search_notes, read_note, list_reminders, or list_gmail_headlines for a daily title briefing from a connected Gmail account."),
+            GMAIL_QUERY to Argument("string", false, 500, "Required for list_gmail_headlines. Exact Gmail search filter for each execution. Use recent mail and the explicitly requested topic or senders."),
             DAILY_ZONE to Argument("string", false, 80, "Only for an explicitly requested daily schedule: exact named time zone such as Asia/Seoul. Use the first occurrence's intended local clock time in datetime."),
             CLOCK_RECEIPT_ONLY to Argument("boolean", false, description = "True only if the user requested just the device date/time at execution, with no conditions, formatting, calculation, comparison or other work. The approved clock value will be delivered as-is without asking the model again."),
         ), "After owner approval, schedule an on-device read in this conversation. Omit dailyZone for a single occurrence. Daily reads use the same approved local tool. Registration does not verify future execution."),
@@ -146,6 +191,9 @@ object ScheduledReadToolCatalog {
     fun clockReceiptOnly(call: ToolCall): Boolean =
         call.arguments[CLOCK_RECEIPT_ONLY]?.jsonPrimitive?.let { !it.isString && it.content == "true" } ?: false
 
+    fun gmailQuery(call: ToolCall): String? = if (call.name == CREATE)
+        call.arguments[GMAIL_QUERY]?.jsonPrimitive?.content else null
+
     fun validate(call: ToolCall) {
         fun text(key: String) = call.arguments.getValue(key).jsonPrimitive.content
         when (call.name) {
@@ -153,7 +201,10 @@ object ScheduledReadToolCatalog {
                 require(text("title").isNotBlank() && text("prompt").isNotBlank())
                 require(text("title").none { it.isISOControl() } && '\u0000' !in text("prompt"))
                 val tool = text("readTool")
-                require(tool in ScheduledReadPolicy.localReads)
+                require(tool in ScheduledReadPolicy.readTools)
+                val query = gmailQuery(call)
+                require((query != null) == (tool == ScheduledReadPolicy.GMAIL_TOOL))
+                require(query == null || (query.isNotBlank() && query.none(Char::isISOControl) && DAILY_ZONE in call.arguments))
                 require(!clockReceiptOnly(call) || tool == ScheduledReadPolicy.CLOCK_TOOL)
                 OffsetDateTime.parse(text("datetime"))
                 dailySchedule(call)

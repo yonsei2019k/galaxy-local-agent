@@ -89,6 +89,32 @@ class ConnectionHub private constructor(private val context:Context,
     }
     suspend fun execute(call:ToolCall,hostRunId:String?=null,approveGmailSend:(suspend(GmailSendPreview)->Boolean)?=null):ToolResult=
         executeBound(call,hostRunId,null,null,{},approveGmailSend)
+    internal fun matchesScheduledGmail(binding: com.user.localagent.core.ScheduledGmailBinding): Boolean =
+        store.connection(ConnectedService.GMAIL)?.let {
+            !it.reconnectRequired && it.principal == binding.principal && it.generation == binding.generation
+        } == true
+
+    internal suspend fun readScheduledGmail(call: ToolCall, runId: String, threadId: String,
+        binding: com.user.localagent.core.ScheduledGmailBinding, verify: suspend () -> Unit): ToolResult {
+        require(call.name == com.user.localagent.core.ScheduledReadPolicy.GMAIL_TOOL &&
+            call.arguments == buildJsonObject { put("query", binding.query) })
+        fun unavailable() = ToolResult(call.id, false, "Gmail 연결 확인 필요", VerificationState.FAILED, "scheduled_gmail_connection_changed")
+        verify()
+        if (!matchesScheduledGmail(binding)) return unavailable()
+        val result = try {
+            executeInThread(call, runId, threadId, null, {
+                verify()
+                check(matchesScheduledGmail(binding))
+            })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: IllegalStateException) {
+            if (!matchesScheduledGmail(binding)) return unavailable()
+            throw error
+        }
+        verify()
+        return if (matchesScheduledGmail(binding)) result else unavailable()
+    }
     suspend fun executeInThread(call:ToolCall,hostRunId:String,hostThreadId:String,pcDataBinding:String?,verifyAccess:suspend()->Unit,
         approveGmailSend:(suspend(GmailSendPreview)->Boolean)?=null):ToolResult {
         require(hostThreadId.matches(Regex("[A-Za-z0-9_-]{1,100}")))

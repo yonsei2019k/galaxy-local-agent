@@ -40,6 +40,7 @@ data class QueuedChatRequest(
     val formReplyId:String?=null,
     val scheduledReadSeriesId: String? = null,
     val scheduledReadOccurrenceAt: Long? = null,
+    val scheduledGmail: ScheduledGmailBinding? = null,
 ) {
     init {
         AgentWorkMode.parse(mode)
@@ -66,7 +67,7 @@ data class QueuedChatRequest(
         require(externalAgentRevision==null||externalAgentRevision>=0)
         require(!allowExternalAgent||(externalAgentRevision!=null&&capturedPcRevision!=null))
         scheduledReadTool?.let { tool ->
-            require(ScheduledReadPolicy.isId(runId)&&tool in ScheduledReadPolicy.localReads)
+            require(ScheduledReadPolicy.isId(runId)&&tool in ScheduledReadPolicy.readTools)
             require(modelId==ConversationPrivacy.LOCAL_SELECTION&&!allowExternalAgent&&!allowCloudText&&
                 pcDataBinding==null&&kakaoReadBinding==null&&capturedPcRevision==null&&!pcImageRecoveryAllowed&&
                 attachments.isEmpty()&&goal==null)
@@ -83,6 +84,8 @@ data class QueuedChatRequest(
         } else require(officeParentId == null)
         require(!scheduledClockReceiptOnly || scheduledReadTool == ScheduledReadPolicy.CLOCK_TOOL)
         require((scheduledReadSeriesId == null) == (scheduledReadOccurrenceAt == null))
+        require((scheduledGmail != null) == (scheduledReadTool == ScheduledReadPolicy.GMAIL_TOOL))
+        require(scheduledGmail == null || (scheduledReadSeriesId != null && allowTools && continuation == null && previousSteps.isEmpty()))
         scheduledReadSeriesId?.let { seriesId ->
             require(scheduledReadTool != null && runId == ScheduledReadPolicy.occurrenceId(seriesId, checkNotNull(scheduledReadOccurrenceAt)))
         }
@@ -129,6 +132,7 @@ data class QueuedChatRequest(
         capturedPcTextDefault?.let {put("capturedPcTextDefault",it)}
         scheduledReadTool?.let {put("scheduledReadTool",it)}
         scheduledReadSeriesId?.let { put("scheduledReadSeriesId", it); put("scheduledReadOccurrenceAt", scheduledReadOccurrenceAt) }
+        scheduledGmail?.let { put("scheduledGmail", Json.encodeToJsonElement(ScheduledGmailBinding.serializer(), it)) }
         officeStage?.let { put("officeStage", it.name) }
         officeParentId?.let { put("officeParentId", it) }
         if (scheduledClockReceiptOnly) put("scheduledClockReceiptOnly", true)
@@ -188,7 +192,8 @@ data class QueuedChatRequest(
                 o["formReplyWorkRoot"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
                 o["formReplyId"]?.let {require(it is JsonPrimitive&&it.isString);it.content},
                 o["scheduledReadSeriesId"]?.let {require(it is JsonPrimitive && it.isString);it.content},
-                o["scheduledReadOccurrenceAt"]?.let {require(it is JsonPrimitive && !it.isString);it.long})
+                o["scheduledReadOccurrenceAt"]?.let {require(it is JsonPrimitive && !it.isString);it.long},
+                o["scheduledGmail"]?.let { Json.decodeFromJsonElement(ScheduledGmailBinding.serializer(), it) })
         }
     }
 }

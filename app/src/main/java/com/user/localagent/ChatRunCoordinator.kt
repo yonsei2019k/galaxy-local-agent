@@ -1697,6 +1697,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     return@launch
                 }
                 if(request.scheduledReadTool!=null)app.repository.chat.verifyScheduledRead(request.runId,request.threadId)
+                request.scheduledGmail?.let { binding ->
+                    runApprovedGmailSchedule(request, binding)
+                    return@launch
+                }
                 if (request.officeStage == OfficeStage.WORKFLOW) {
                     runOfficeWorkflow(request)
                     return@launch
@@ -2420,6 +2424,25 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     private val JIPSOONI_VOICE = JipsooniVoice.GUIDANCE
 
     internal fun officeTeamRun(id: String): Boolean = executionForRun(id)?.activeRequest?.officeStage != null
+
+    private suspend fun runApprovedGmailSchedule(request: QueuedChatRequest, binding: ScheduledGmailBinding) {
+        val chat = app.repository.chat
+        val hub = com.user.localagent.connections.ConnectionHub.get(context)
+        val call = ToolCall(UUID.randomUUID().toString(), ScheduledReadPolicy.GMAIL_TOOL, buildJsonObject { put("query", binding.query) })
+        val result = hub.readScheduledGmail(call, request.runId, request.threadId, binding) {
+            chat.verifyScheduledRead(request.runId, request.threadId)
+        }
+        val failure = when (result.verificationSummary) {
+            "connection_required", "connection_changed", "authentication_or_scope_required", "scheduled_gmail_connection_changed" -> "Gmail 연결 확인 필요"
+            "service_requested_delay", "quota_exhausted_wait_no_paid_upgrade" -> "Gmail 조회 일시 대기"
+            else -> "Gmail 제목 조회 미확인"
+        }
+        val completed = chat.finishScheduledGmail(request.runId, request.threadId, ScheduledReadPolicy.gmailBrief(result), failure) {
+            hub.matchesScheduledGmail(binding)
+        }
+        workTraceSession?.stage(if (completed) com.user.localagent.data.WorkTraceCode.ANSWER_FINISHED
+            else com.user.localagent.data.WorkTraceCode.ANSWER_PAUSED)
+    }
 
     private suspend fun runApprovedClockSchedule(request: QueuedChatRequest) {
         val tool = ScheduledReadPolicy.CLOCK_TOOL
@@ -5913,6 +5936,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             noteOwnerAccepted=call.name=="patch_note"
             check(app.repository.chat.run(action.runId)?.let {it.status=="running"&&it.threadId==action.threadId&&it.projectId==action.projectId}==true){"실행 대상이 변경되어 이전 승인을 적용하지 않았습니다."}
             if(call.name==com.user.localagent.core.connections.CalendarTargetIntegrity.CREATE)tools.confirmCalendarOwner(call,targetReview)
+            if(com.user.localagent.core.ScheduledReadToolCatalog.gmailQuery(call)!=null)tools.confirmGmailScheduleOwner(call,targetReview)
             currentCoroutineContext().ensureActive()
             enforceGoalToolFence(request,call)
             externalEffectGuard?.invoke(null) // Revoked requests cannot persist a remembered grant either.

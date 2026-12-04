@@ -172,7 +172,7 @@ class AppContainer(context: Context,repositoryOverride:LocalRepository?=null,pri
             kakaoReadBinding=kakaoReadBinding,
             connectionComputeEngine=requestEngine as? com.user.localagent.inference.ComputeExecutionEngine,
             noteReadPatch=noteHost,ownerRequest=ownerRequest,contactLookup=contactLookup,projectWorkspaceProvider={workspace},
-            scheduledRead={call->verifyAnalysisAccess();scheduledReads.execute(call,checkNotNull(requestRunId))}){call->com.user.localagent.analysis.PrivateAnalysisHost.withLiveAccess(::verifyAnalysisAccess,{requestImages.generateInCurrentRequest(call.arguments.getValue("prompt").jsonPrimitive.content,
+            scheduledRead={call,gmail->verifyAnalysisAccess();scheduledReads.execute(call,checkNotNull(requestRunId),gmail)}){call->com.user.localagent.analysis.PrivateAnalysisHost.withLiveAccess(::verifyAnalysisAccess,{requestImages.generateInCurrentRequest(call.arguments.getValue("prompt").jsonPrimitive.content,
                 call.arguments["negativePrompt"]?.jsonPrimitive?.content.orEmpty(),call.arguments["steps"]?.jsonPrimitive?.intOrNull,
                 call.arguments["seed"]?.jsonPrimitive?.longOrNull?:-1,referenceUri=chatAttachments.currentRequestReferenceUri(requestRunId)).toolResult()})}
     }

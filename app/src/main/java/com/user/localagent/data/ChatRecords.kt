@@ -644,12 +644,13 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         }
 
     internal suspend fun scheduleRead(registrationRunId: String, title: String, prompt: String, at: Long, tool: String,
-        clockReceiptOnly: Boolean = false, daily: DailyReadSchedule? = null): ChatRunRecord =
+        clockReceiptOnly: Boolean = false, daily: DailyReadSchedule? = null,
+        gmail: com.user.localagent.core.ScheduledGmailBinding? = null): ChatRunRecord =
         database.withTransaction {
             val source = validRun(registrationRunId)
             check(source.status == "running" && !ScheduledReadPolicy.isId(source.id))
             val (scope, disabled) = scheduledScope(source) ?: error("예약할 원래 대화가 변경되었습니다.")
-            val plan = ScheduledReadRequest(title, prompt, at, tool, scope, clockReceiptOnly, daily)
+            val plan = ScheduledReadRequest(title, prompt, at, tool, scope, clockReceiptOnly, daily, gmail=gmail)
             check(plan.allows(scope, tool, disabled)){"현재 대화에서 허용한 기기 내 조회만 예약할 수 있습니다."}
             val id = plan.idFor(registrationRunId)
             dao.run(id)?.let { return@withTransaction it }
@@ -682,7 +683,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         runCatching {
             if (row.status != ScheduledReadPolicy.SCHEDULED) {
                 val request = com.user.localagent.QueuedChatRequest.fromJson(row.contextJson)
-                check(request.runId == row.id && request.scheduledReadTool in ScheduledReadPolicy.localReads)
+                check(request.runId == row.id && request.scheduledReadTool in ScheduledReadPolicy.readTools)
                 row.id to 0L
             } else row.id to Json.decodeFromString<ScheduledReadRequest>(row.contextJson).atEpochMillis
         }.getOrNull()
@@ -741,7 +742,7 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         val payload = QueuedChatRequest(row.id, row.threadId, row.branchId, row.projectId, plan.prompt,
             row.modelId, false, emptyList(), user.id, scheduledReadTool=plan.tool,
             scheduledClockReceiptOnly=plan.clockReceiptOnly, scheduledReadSeriesId=seriesId,
-            scheduledReadOccurrenceAt=plan.atEpochMillis.takeIf { seriesId != null })
+            scheduledReadOccurrenceAt=plan.atEpochMillis.takeIf { seriesId != null }, scheduledGmail=plan.gmail)
         val queued = row.copy(status="queued", userMessageId=user.id, contextJson=payload.toJson(), updatedAt=now())
         dao.run(queued)
         beginAssistant(queued.id)
@@ -808,15 +809,32 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         check(scheduledRequestInScope(row) != null) { "scheduled_scope_changed" }
     }
 
+    internal suspend fun finishScheduledGmail(id: String, threadId: String, reply: String?, failure: String,
+        accountStillCurrent: () -> Boolean): Boolean = database.withTransaction {
+        verifyScheduledRead(id, threadId)
+        val run = validRun(id)
+        check(QueuedChatRequest.fromJson(run.contextJson).scheduledGmail != null)
+        val current = reply != null && accountStillCurrent()
+        writeRunAnswer(id, if (current) checkNotNull(reply) else failure)
+        updateRun(id, if (current) "completed" else "paused", errorCode=if (current) null else "scheduled_gmail_unavailable")
+        current
+    }
+
     private suspend fun scheduledRequestInScope(row:ChatRunRecord):QueuedChatRequest? {
         val request=runCatching {QueuedChatRequest.fromJson(row.contextJson)}.getOrNull() ?: return null
         val (scope,disabled)=scheduledScope(row) ?: return null
         val tool=request.scheduledReadTool ?: return null
         if(scope!=ScheduledReadScope(row.threadId,row.branchId,row.projectId,row.threadRevision,row.projectRevision) ||
-            tool !in ScheduledReadPolicy.localReads || tool in disabled || request.previousSteps.any {it.tool!=tool} ||
+            tool !in ScheduledReadPolicy.readTools || tool in disabled || request.previousSteps.any {it.tool!=tool} ||
             request.runId!=row.id || request.threadId!=row.threadId || request.branchId!=row.branchId ||
             request.projectId!=row.projectId || request.modelId!=row.modelId || request.userMessageId!=row.userMessageId)return null
         if (!dailySeriesActive(row)) return null
+        request.scheduledGmail?.let { binding ->
+            val series = dao.run(checkNotNull(request.scheduledReadSeriesId)) ?: return null
+            val plan = runCatching { Json.decodeFromString<ScheduledReadRequest>(series.contextJson) }.getOrNull()
+                ?: return null
+            if (plan.gmail != binding || plan.lastDailyOccurrenceAt != request.scheduledReadOccurrenceAt) return null
+        }
         val source=local.messageById(request.userMessageId) ?: return null
         return request.takeIf {source.role=="user" && source.threadId==row.threadId && source.text==it.text &&
             dao.position(row.branchId,source.id)!=null}

@@ -571,6 +571,23 @@ class ScheduledReadStoreValidation {
         }
     }
 
+    @Test fun scheduledGmailKeepsItsExactApprovalAndDropsOutputAfterAccountChange() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val room = chat.createThread(null, "QA Gmail schedule")
+            val owner = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+            val due = Instant.parse("2035-07-18T22:40:00Z").toEpochMilli()
+            val binding = com.user.localagent.core.ScheduledGmailBinding("newer_than:1d subject:market", "a".repeat(64), 3)
+            val plan = chat.scheduleRead(owner.id, "Market brief", "Collect headlines", due,
+                ScheduledReadPolicy.GMAIL_TOOL, daily=DailyReadSchedule("07:40", "Asia/Seoul"), gmail=binding)
+            val occurrence = checkNotNull(chat.promoteDailyScheduledRead(plan.id, due, due).occurrenceId)
+            val row = chat.startRun(occurrence)
+            assertEquals(binding, QueuedChatRequest.fromJson(row.contextJson).scheduledGmail)
+            assertFalse(chat.finishScheduledGmail(occurrence, room.id, "private headline", "Reconnect Gmail") { false })
+            assertEquals("paused", chat.run(occurrence)?.status)
+            assertEquals("Reconnect Gmail", chat.assistantForRun(occurrence)?.text)
+        }
+    }
+
     private suspend fun isolated(block:suspend (ChatStore)->Unit) {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="scheduled-read-qa-"+UUID.randomUUID()+".db"

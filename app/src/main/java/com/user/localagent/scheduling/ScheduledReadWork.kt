@@ -13,6 +13,7 @@ import com.user.localagent.AppContainer
 import com.user.localagent.FailureLog
 import com.user.localagent.LocalAgentApplication
 import com.user.localagent.core.ScheduledReadPolicy
+import com.user.localagent.core.ScheduledGmailBinding
 import com.user.localagent.core.ScheduledReadRequest
 import com.user.localagent.core.ScheduledReadToolCatalog
 import com.user.localagent.core.ToolCall
@@ -42,14 +43,19 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
         arm = ::arm,
     )
 
-    suspend fun execute(call: ToolCall, registrationRunId: String): ToolResult = withContext(Dispatchers.IO) {
+    suspend fun execute(call: ToolCall, registrationRunId: String, gmail: ScheduledGmailBinding? = null): ToolResult = withContext(Dispatchers.IO) {
+        ScheduledReadToolCatalog.validate(call)
         fun text(key: String) = call.arguments.getValue(key).jsonPrimitive.content
         when (call.name) {
             ScheduledReadToolCatalog.CREATE -> {
+                check(ScheduledReadToolCatalog.gmailQuery(call) == gmail?.query)
+                if (gmail != null) check(com.user.localagent.connections.ConnectionHub.get(context).matchesScheduledGmail(gmail)) {
+                    "승인한 Gmail 연결이 변경되었습니다."
+                }
                 val due = OffsetDateTime.parse(text("datetime")).toInstant().toEpochMilli()
                 val daily = ScheduledReadToolCatalog.dailySchedule(call)
                 val record = app.repository.chat.scheduleRead(registrationRunId, text("title").trim(), text("prompt"),
-                    due, text("readTool"), ScheduledReadToolCatalog.clockReceiptOnly(call), daily)
+                    due, text("readTool"), ScheduledReadToolCatalog.clockReceiptOnly(call), daily, gmail)
                 if (record.status == ScheduledReadPolicy.SCHEDULED) {
                     try {
                         recovery.rearm(record.id, due)

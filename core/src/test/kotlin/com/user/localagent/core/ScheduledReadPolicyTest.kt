@@ -2,12 +2,51 @@ package com.user.localagent.core
 
 import java.time.Instant
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.junit.Assert.*
 import org.junit.Test
 
 class ScheduledReadPolicyTest {
+    @Test fun dailyGmailRequiresAnExactFilterAndBoundAccount() {
+        val args = buildJsonObject {
+            put("title", "News")
+            put("prompt", "Collect the market headlines")
+            put("datetime", "2035-08-01T07:40:00+09:00")
+            put("dailyZone", "Asia/Seoul")
+            put("readTool", ScheduledReadPolicy.GMAIL_TOOL)
+            put("gmailQuery", "newer_than:1d subject:market")
+        }
+        val call = ToolCall("schedule", ScheduledReadToolCatalog.CREATE, args)
+        ToolRegistry.validate(call)
+        assertThrows(IllegalArgumentException::class.java) {
+            ToolRegistry.validate(call.copy(arguments=JsonObject(args - "gmailQuery")))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            ToolRegistry.validate(call.copy(arguments=JsonObject(args - "dailyZone")))
+        }
+        val scope = ScheduledReadScope("thread", "branch", null, 0, 0)
+        val binding = ScheduledGmailBinding("newer_than:1d subject:market", "a".repeat(64), 1)
+        val request = ScheduledReadRequest("News", "Summarize titles", 100, ScheduledReadPolicy.GMAIL_TOOL,
+            scope, daily=DailyReadSchedule("07:40", "Asia/Seoul"), gmail=binding)
+        assertTrue(request.allows(scope, ScheduledReadPolicy.GMAIL_TOOL, emptySet()))
+        assertFalse(request.allows(scope, "read_gmail_message", emptySet()))
+        assertNotEquals(request.idFor("run"), request.copy(gmail=binding.copy(generation=2)).idFor("run"))
+        assertNotEquals(request.idFor("run"), request.copy(gmail=binding.copy(query="subject:other")).idFor("run"))
+    }
+
+    @Test fun gmailOutputUsesOnlyVerifiedHeadlinesAndShowsMissingCoverage() {
+        val body = """{"service":"gmail","sourceRevalidated":true,"notRetrieved":2,"hasMore":true,"data":[{"subject":"[Market](https://example.test)","from":"Brief desk","body":"private body"}]}"""
+        val result = ToolResult("read", true, body, VerificationState.VERIFIED)
+        val brief = checkNotNull(ScheduledReadPolicy.gmailBrief(result))
+        assertTrue(brief.contains("\\[Market\\]\\("))
+        assertFalse(brief.contains("private body"))
+        assertTrue(brief.contains("확인하지 못한 메일 2통"))
+        assertTrue(brief.contains("추가 검색 결과 있음"))
+        assertNull(ScheduledReadPolicy.gmailBrief(result.copy(verification=VerificationState.UNVERIFIED)))
+    }
+
     private val original = ScheduledReadScope("thread-a", "branch-a", "project-a", 1, 2)
     private val plan = ScheduledReadRequest("Check notes", "Find the owner note", 100, "search_notes", original)
 
