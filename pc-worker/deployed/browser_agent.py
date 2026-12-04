@@ -949,19 +949,25 @@ class BrowserAgent:
 
     def _port(self):
         try:
-            first = (self.profile / 'DevToolsActivePort').read_text(encoding='ascii').splitlines()[0]
-            port = int(first)
-            urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=2).read(4096)
-            return port
-        except (OSError, ValueError, IndexError):
-            return None
+            port_text, endpoint = (self.profile / 'DevToolsActivePort').read_text(encoding='ascii').splitlines()[:2]
+            port = int(port_text)
+            if not 1 <= port <= 65_535 or not re.fullmatch(r'/devtools/browser/[A-Za-z0-9-]+', endpoint):
+                return None
+            with urllib.request.urlopen(f'http://127.0.0.1:{port}/json/version', timeout=2) as response:
+                version = json.loads(response.read(4096))
+            if isinstance(version, dict) and version.get('webSocketDebuggerUrl') == f'ws://127.0.0.1:{port}{endpoint}':
+                return port
+        except (OSError, ValueError):
+            pass
+        return None
 
     def _ensure(self):
         if self.page is not None:
             try: self.page.evaluate('1', timeout=5); return
             except (BrowserError, OSError, ValueError): self.page.close(); self.page = None
-        port = self._port() if self.process is not None and self.process.poll() is None else None
-        if port is None:
+        # A Windows launcher can exit while Chromium keeps serving the same profile.
+        port = self._port() if self.process is not None else None
+        if port is None and (self.process is None or self.process.poll() is not None):
             self.profile.mkdir(parents=True, exist_ok=True)
             try: (self.profile / 'DevToolsActivePort').unlink()
             except OSError: pass
@@ -971,6 +977,7 @@ class BrowserAgent:
                                              '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check',
                                              '--disable-sync', '--mute-audio', 'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                              creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+        if port is None:
             deadline = time.monotonic() + 20
             while port is None and time.monotonic() < deadline:
                 time.sleep(0.3); port = self._port()

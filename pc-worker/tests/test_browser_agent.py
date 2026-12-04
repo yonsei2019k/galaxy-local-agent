@@ -1,8 +1,64 @@
-import base64, os, sys, unittest
-from unittest.mock import Mock, patch
+import base64, os, sys, tempfile, unittest
+from unittest.mock import MagicMock, Mock, patch
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'deployed'))
 import browser_agent as b
+
+
+class BrowserStartup(unittest.TestCase):
+    def test_loopback_port_must_match_the_owned_browser_endpoint(self):
+        with tempfile.TemporaryDirectory() as profile:
+            agent = b.BrowserAgent(profile=profile)
+            expected = "ws://127.0.0.1:8123/devtools/browser/expected"
+            (agent.profile / "DevToolsActivePort").write_text("8123\n/devtools/browser/expected\n", encoding="ascii")
+            for remote, port in ((expected, 8123), (expected.replace("expected", "other"), None)):
+                with self.subTest(port=port):
+                    response = MagicMock()
+                    response.__enter__.return_value.read.return_value = b.json.dumps(
+                        {"webSocketDebuggerUrl": remote}).encode()
+                    with patch.object(b.urllib.request, "urlopen", return_value=response):
+                        self.assertEqual(port, agent._port())
+
+    def test_waits_for_existing_launcher_without_spawning_during_port_delay(self):
+        agent = b.BrowserAgent(profile="unused")
+        process = Mock()
+        process.poll.return_value = None
+        agent.process = process
+        url = "ws://127.0.0.1:8123/devtools/page/fixture"
+        response = b.json.dumps([{"type": "page", "webSocketDebuggerUrl": url}]).encode()
+        with (patch.object(agent, "_port", side_effect=[None, 8123]), patch.object(b.time, "sleep"),
+              patch.object(b.subprocess, "Popen") as spawn, patch.object(b, "_Page") as page,
+              patch.object(b.urllib.request, "urlopen", return_value=Mock(**{"read.return_value": response}))):
+            agent._ensure()
+        spawn.assert_not_called()
+        page.assert_called_once_with(url)
+        self.assertIs(agent.process, process)
+
+    def test_reuses_ready_profile_after_its_windows_launcher_exits(self):
+        agent = b.BrowserAgent(profile="unused")
+        agent.process = Mock()
+        agent.process.poll.return_value = 0
+        url = "ws://127.0.0.1:8123/devtools/page/fixture"
+        response = b.json.dumps([{"type": "page", "webSocketDebuggerUrl": url}]).encode()
+        with (patch.object(agent, "_port", return_value=8123), patch.object(b.subprocess, "Popen") as spawn,
+              patch.object(b, "_Page") as page,
+              patch.object(b.urllib.request, "urlopen", return_value=Mock(**{"read.return_value": response}))):
+            agent._ensure()
+        spawn.assert_not_called()
+        page.assert_called_once_with(url)
+
+    def test_connection_timeout_keeps_the_existing_launcher_owned(self):
+        agent = b.BrowserAgent(profile="unused")
+        process = Mock()
+        process.poll.return_value = None
+        agent.process = process
+        with (patch.object(agent, "_port", return_value=None), patch.object(b.time, "monotonic", side_effect=[0, 21]),
+              patch.object(b.subprocess, "Popen") as spawn):
+            with self.assertRaises(b.BrowserError) as raised:
+                agent._ensure()
+        self.assertEqual("BROWSER_START_FAILED", raised.exception.code)
+        spawn.assert_not_called()
+        self.assertIs(agent.process, process)
 
 
 class WorkSessions(unittest.TestCase):
