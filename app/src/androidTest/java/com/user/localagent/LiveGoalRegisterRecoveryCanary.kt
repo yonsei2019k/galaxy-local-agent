@@ -8,6 +8,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.user.localagent.compute.PcComputeSettings
 import com.user.localagent.compute.PcRegistrationOffline
+import com.user.localagent.compute.PcTransport
 import com.user.localagent.core.*
 import com.user.localagent.data.ProjectSettings
 import com.user.localagent.engine.RustExecutionJournal
@@ -36,7 +37,15 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineGoalReadsOfficialWebFallbackAfterTheFirstSourceFails() =
         verifyRecovery(firstFileMissing=false,publicPage=true)
 
-    private fun verifyRecovery(firstFileMissing:Boolean,discoverBackup:Boolean=false,publicPage:Boolean=false) = runBlocking(Dispatchers.IO) {
+    @Test fun pairedPcConfirmationAdvancesTheBackoffAndResumesTheOriginalGoal() =
+        verifyRecovery(firstFileMissing=false, wakeOnVerifiedPc=true)
+
+    private fun verifyRecovery(
+        firstFileMissing:Boolean,
+        discoverBackup:Boolean=false,
+        publicPage:Boolean=false,
+        wakeOnVerifiedPc:Boolean=false,
+    ) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
         assumeTrue(args.getString("liveGoalRecoveryApproved")=="true")
@@ -69,7 +78,7 @@ class LiveGoalRegisterRecoveryCanary {
         val workspace=app.workspaceFor(project.id)
         val access=chat.accessScope(room.id)
         fun status(stage:String)=test.sendStatus(2,Bundle().apply {putString("goalReconnectStage",stage)})
-        var waitId:String?=null
+        val waitIds=mutableSetOf<String>()
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
             if(discoverBackup)workspace.write("backups/archive.txt","Superseded confirmation")
@@ -111,15 +120,43 @@ class LiveGoalRegisterRecoveryCanary {
 
             suspend fun verifyRecovery() {
                 coordinator.recoverVisibleGoal(parent.id,room.id)
-                val wait=checkNotNull(app.goalWaits.store.get(goal.id))
-                waitId=wait.id
-                check(wait.matchesTransientParent(saved))
+                val initial=checkNotNull(app.goalWaits.store.get(goal.id))
+                waitIds += initial.id
+                check(initial.matchesTransientParent(saved))
                 val work=WorkManager.getInstance(context)
-                suspend fun jobs()=withContext(Dispatchers.IO) {
+                suspend fun jobs(wait: GoalWaitRecord)=withContext(Dispatchers.IO) {
                     work.getWorkInfosForUniqueWork("goal-wait-"+wait.id).get(10,TimeUnit.SECONDS)
                 }
-                coordinator.recoverVisibleGoal(parent.id,room.id)
-                val originalJob=jobs().single().id
+                val wait = if (wakeOnVerifiedPc) {
+                    val backoff = initial.copy(
+                        id = UUID.randomUUID().toString(),
+                        pcRetries = 1,
+                        retryAt = System.currentTimeMillis() + 5 * 60_000,
+                    )
+                    waitIds += backoff.id
+                    check(app.goalWaits.store.replace(backoff, initial))
+                    work.cancelUniqueWork("goal-wait-"+initial.id).result.get(10,TimeUnit.SECONDS)
+                    check(app.goalWaits.arm(backoff))
+                    val future = checkNotNull(GoalWaitPolicy.dueAt(backoff))
+                    check(future - System.currentTimeMillis() > 60_000)
+                    checkNotNull(PcTransport(context).available())
+                    // Exercise the production scheduler independently of the asynchronous signal collector.
+                    app.goalWaits.onPcAvailable()
+                    val accelerated = checkNotNull(app.goalWaits.store.get(goal.id))
+                    waitIds += accelerated.id
+                    check(accelerated.id != backoff.id && accelerated.retryAt == null)
+                    check(accelerated.matchesTransientParent(saved))
+                    app.goalWaits.arm(accelerated)
+                    check(System.currentTimeMillis() < future)
+                    app.goalWaits.onPcAvailable()
+                    check(app.goalWaits.store.get(goal.id)?.id == accelerated.id)
+                    status("verified_pc_accelerated_existing_wait")
+                    accelerated
+                } else {
+                    coordinator.recoverVisibleGoal(parent.id, room.id)
+                    initial
+                }
+                val originalJob=jobs(wait).single().id
                 status("one_retry_registered")
                 var lastProgress=""
                 withTimeout(if(headless)220_000L else 420_000L) {
@@ -214,11 +251,11 @@ class LiveGoalRegisterRecoveryCanary {
                             check(chain==listOf(parent.id,completedRun))
                             val completed=requireGoalRunBinding(liveGoal,rows.getValue(completedRun))
                             check(goalCompletionProofsMatch(completed,liveGoal))
-                            val state=jobs().single().state
+                            val state=jobs(wait).single().state
                             if(state.isFinished) {
                                 check(state==WorkInfo.State.SUCCEEDED)
                                 check(!app.goalWaits.arm(wait))
-                                check(jobs().single().id==originalJob)
+                                check(jobs(wait).single().id==originalJob)
                                 if(firstFileMissing){check(missingRead);status("missing_primary_backup_verified")}
                                 if(discoverBackup){check(listedBackups);status("different_tool_found_backup")}
                                 if(publicPage){check(firstPageReadFailed);status("official_web_fallback_verified")}
@@ -273,7 +310,9 @@ class LiveGoalRegisterRecoveryCanary {
                         app.goalWaits.store.get(savedGoal.id)?.let {app.goalWaits.store.remove(it)}
                     }
                 }
-                waitId?.let { WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+it).result.get(10,TimeUnit.SECONDS) }
+                for (waitId in waitIds) {
+                    WorkManager.getInstance(context).cancelUniqueWork("goal-wait-"+waitId).result.get(10,TimeUnit.SECONDS)
+                }
                 coordinator.goalMutation.withLock {
                     check(!workspace.state.value.external)
                     if(discoverBackup) {
