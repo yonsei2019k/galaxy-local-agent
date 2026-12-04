@@ -993,6 +993,7 @@ class BrowserAgent:
             except (BrowserError, OSError, ValueError): self.page.close(); self.page = None
         # A Windows launcher can exit while Chromium keeps serving the same profile.
         port = self._port() if self.process is not None else None
+        started_here = False
         if port is None and (self.process is None or self.process.poll() is not None):
             self.profile.mkdir(parents=True, exist_ok=True)
             try: (self.profile / 'DevToolsActivePort').unlink()
@@ -1003,11 +1004,15 @@ class BrowserAgent:
                                              '--remote-debugging-address=127.0.0.1', '--no-first-run', '--no-default-browser-check',
                                              '--disable-sync', '--mute-audio', 'about:blank'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                              creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
+            started_here = True
         if port is None:
             port = self._wait_for_port(20)
-            if port is None and self.process.poll() is None and (self.profile / 'DevToolsActivePort').is_file():
-                # Chromium can publish the port before the matching control endpoint is ready.
-                port = self._wait_for_port(6)
+            if port is None and self.process.poll() is None:
+                # A cold launch can be slow before or after Chromium publishes its port.
+                if started_here:
+                    port = self._wait_for_port(15)
+                elif (self.profile / 'DevToolsActivePort').is_file():
+                    port = self._wait_for_port(6)
             if port is None: raise BrowserError('BROWSER_START_FAILED', 503)
         targets = self._devtools_json(port, "/json/list")
         pages = [t for t in targets if t.get('type') == 'page' and t.get('webSocketDebuggerUrl')]

@@ -92,6 +92,23 @@ class BrowserStartup(unittest.TestCase):
                 spawn.assert_not_called()
                 self.assertIs(agent.process, process)
 
+    def test_new_launcher_can_publish_its_first_port_after_the_normal_wait(self):
+        with tempfile.TemporaryDirectory() as profile:
+            agent = b.BrowserAgent(profile=profile)
+            process = Mock()
+            process.poll.return_value = None
+            url = "ws://127.0.0.1:8123/devtools/page/fixture"
+            response = [{"type": "page", "webSocketDebuggerUrl": url}]
+            with (patch.object(agent, "_chrome", return_value="fixture-chromium"),
+                  patch.object(b.subprocess, "Popen", return_value=process) as spawn,
+                  patch.object(agent, "_wait_for_port", side_effect=[None, 8123]) as wait,
+                  patch.object(b, "_Page") as page, patch.object(agent, "_devtools_json", return_value=response)):
+                agent._ensure()
+            self.assertEqual([20, 15], [call.args[0] for call in wait.call_args_list])
+            spawn.assert_called_once()
+            page.assert_called_once_with(url)
+            self.assertIs(agent.process, process)
+
 
 class WorkSessions(unittest.TestCase):
     def test_unrelated_work_continues_while_another_profile_is_closing(self):
