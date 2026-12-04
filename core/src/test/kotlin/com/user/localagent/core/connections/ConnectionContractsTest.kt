@@ -406,10 +406,17 @@ class ConnectionContractsTest {
     }
 
     @Test fun gmailHeadlinesKeepObservedResultsAndStopAtTheProviderLimit() = runBlocking {
+        for (limit in listOf(ApiResponse(429, "{}"), ApiResponse(403,
+            """{"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}"""))) {
+            assertGmailHeadlinesKeepObservedResults(limit)
+        }
+    }
+
+    private suspend fun assertGmailHeadlinesKeepObservedResults(limit: ApiResponse) {
         val host = Host().apply {
             responses += ApiResponse(200, """{"messages":[{"id":"mail1"},{"id":"mail2"},{"id":"mail3"}]}""")
             responses += ApiResponse(200, """{"id":"mail1","payload":{"headers":[{"name":"Subject","value":"First observed"}]}}""")
-            responses += ApiResponse(429, "{}")
+            responses += limit
         }
         val outcome = ConnectionRuntime(host).execute(call(GmailHeadlineRead.NAME, "query" to "newer_than:1d"))
         val fields = Json.parseToJsonElement(outcome.data).jsonObject
@@ -418,6 +425,24 @@ class ConnectionContractsTest {
         assertEquals("quota_exhausted_wait_no_paid_upgrade", fields.getValue("deferredReason").jsonPrimitive.content)
         assertEquals(2, fields.getValue("notRetrieved").jsonPrimitive.int)
         assertEquals(3, host.sent.size)
+    }
+
+    @Test fun gmailHeadlinesDistinguishSearchQuotaFromMissingAccess() = runBlocking {
+        val request = call(GmailHeadlineRead.NAME, "query" to "newer_than:1d")
+        val cases = mapOf(
+            "dailyLimitExceeded" to "quota_exhausted_wait_no_paid_upgrade",
+            "rateLimitExceeded" to "quota_exhausted_wait_no_paid_upgrade",
+            "insufficientPermissions" to "authentication_or_scope_required",
+        )
+        for ((reason, code) in cases) {
+            val host = Host().apply {
+                responses += ApiResponse(403, """{"error":{"errors":[{"reason":"$reason"}]}}""")
+            }
+            val outcome = ConnectionRuntime(host).execute(request)
+            assertFalse(outcome.success)
+            assertEquals(code, outcome.code)
+            assertEquals(1, host.sent.size)
+        }
     }
     @Test fun repeatedMessagesArePreservedAndWholeHistoryNeverClaimed() {
         val input="채팅 기록\n--------------- 2026년 10월 30일 금요일 ---------------\n[친구] [오전 9:05] 안녕\n[친구] [오전 9:05] 안녕\n두 번째 메시지의 다음 줄"

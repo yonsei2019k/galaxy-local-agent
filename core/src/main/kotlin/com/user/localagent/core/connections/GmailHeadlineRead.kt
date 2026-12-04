@@ -9,8 +9,16 @@ internal object GmailHeadlineRead {
     const val NAME = "list_gmail_headlines"
     const val LIMIT = 5
     private const val MESSAGES = "https://gmail.googleapis.com/gmail/v1/users/me/messages"
+    private val quotaReasons = setOf("dailyLimitExceeded", "rateLimitExceeded", "userRateLimitExceeded")
 
     fun searchUrl(query: String) = "$MESSAGES?maxResults=$LIMIT&q=${ConnectionRequests.encode(query)}"
+
+    fun forbiddenByQuota(response: ApiResponse): Boolean {
+        if (response.status != 403) return false
+        val error = parse(response.body)?.get("error") as? JsonObject ?: return false
+        val details = error["errors"] as? JsonArray ?: return false
+        return details.any { (it as? JsonObject)?.get("reason").stringOrNull() in quotaReasons }
+    }
 
     suspend fun read(first: ApiRequest, send: suspend (ApiRequest) -> ApiResponse,
         failure: (ApiResponse) -> ConnectionOutcome, now: () -> Long): ConnectionOutcome {
@@ -39,8 +47,9 @@ internal object GmailHeadlineRead {
             } catch (_: SocketTimeoutException) {
                 continue
             }
-            if (item.status in setOf(401, 403)) return failure(item)
-            if (item.status == 429 || item.hasRetryAfter) {
+            val forbiddenByQuota = forbiddenByQuota(item)
+            if (item.status == 401 || (item.status == 403 && !forbiddenByQuota)) return failure(item)
+            if (forbiddenByQuota || item.status == 429 || item.hasRetryAfter) {
                 deferred = failure(item)
                 break
             }

@@ -87,8 +87,12 @@ class ConnectionRuntime(private val host:ConnectionHost) {
             if (host.access(plan.service) != access) throw ReadAuthorityChanged()
             return response
         }
-        fun readFailure(response: ApiResponse) = if (response.status in setOf(502, 503, 504) && response.hasRetryAfter)
-            fail("service_requested_delay") else httpFailure(response.status, false)
+        fun readFailure(response: ApiResponse) = when {
+            call.name == GmailHeadlineRead.NAME && GmailHeadlineRead.forbiddenByQuota(response) ->
+                httpFailure(429, false)
+            response.status in setOf(502, 503, 504) && response.hasRetryAfter -> fail("service_requested_delay")
+            else -> httpFailure(response.status, false)
+        }
         try {
             if(call.name in GmailSendContract.names)return@withLock GmailSendRuntime.execute(host,call,access,operation,::send,
                 approveGmailSend?:{preview->host.approveGmailSend(preview)}).also {clearCache()}
