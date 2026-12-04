@@ -266,7 +266,7 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
             if(!com.user.localagent.core.WebsiteExecutionPolicy.allows(call))return@withContext ToolResult(call.id,false,
                 com.user.localagent.core.WebsiteExecutionPolicy.HEADLESS_NOTICE,VerificationState.FAILED,"phone_web_route_unavailable",effectNotApplied=true)
             ToolRegistry.validate(call)
-            if(call.name==ScheduledReadToolCatalog.CREATE||call.name==ScheduledReadToolCatalog.CANCEL){
+            if(call.name in ScheduledReadToolCatalog.names){
                 check(call.name in capturedAvailableTools){"현재 요청에서 허용된 예약 도구가 아닙니다."}
                 return@withContext checkNotNull(scheduledRead){"예약은 진행 중인 원래 대화에 연결해야 합니다."}.invoke(call)
             }

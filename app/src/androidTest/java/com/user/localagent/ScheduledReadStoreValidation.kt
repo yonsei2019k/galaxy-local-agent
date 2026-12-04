@@ -421,6 +421,31 @@ class ScheduledReadStoreValidation {
         }
     }
 
+    @Test fun listsOnlyPendingRegistrationsInTheCurrentConversation() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val room = chat.createThread(null, "QA saved schedule")
+            val sibling = chat.createThread(null, "QA unrelated saved schedule")
+            val caller = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+            val other = chat.startRun(chat.createRun(sibling.id, sibling.activeBranchId).id)
+            val due = System.currentTimeMillis() + 60_000L
+            val tool = ScheduledReadPolicy.CLOCK_TOOL
+            val first = chat.scheduleRead(caller.id, "First", "Private original", due, tool)
+            val second = chat.scheduleRead(caller.id, "Second", "Another private original", due + 1, tool)
+            chat.scheduleRead(other.id, "Foreign", "Unrelated private original", due, tool)
+
+            val (page, next) = chat.listScheduledReads(caller.id, limit = 1, offset = 0)
+            val (tail, last) = chat.listScheduledReads(caller.id, limit = 1, offset = checkNotNull(next))
+            assertEquals(setOf(first.id, second.id), (page + tail).map { it.id }.toSet())
+            assertEquals(setOf(due, due + 1), (page + tail).map { it.dueAt }.toSet())
+            assertNull(last)
+
+            chat.cancelScheduledRead(caller.id, first.id)
+            assertEquals(listOf(second.id), chat.listScheduledReads(caller.id, 10, 0).first.map { it.id })
+            chat.promoteScheduledRead(second.id, due + 1)
+            assertTrue(chat.listScheduledReads(caller.id, 10, 0).first.isEmpty())
+        }
+    }
+
     private suspend fun isolated(block:suspend (ChatStore)->Unit) {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="scheduled-read-qa-"+UUID.randomUUID()+".db"

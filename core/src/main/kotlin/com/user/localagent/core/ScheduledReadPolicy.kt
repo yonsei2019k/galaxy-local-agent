@@ -3,6 +3,7 @@ package com.user.localagent.core
 import java.security.MessageDigest
 import java.time.OffsetDateTime
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
 
 @Serializable
@@ -69,6 +70,8 @@ object ScheduledReadPolicy {
 object ScheduledReadToolCatalog {
     const val CREATE = "schedule_agent_task"
     const val CANCEL = "cancel_scheduled_agent_task"
+    const val LIST = "list_scheduled_agent_tasks"
+    val names = setOf(CREATE, CANCEL, LIST)
     const val CLOCK_RECEIPT_ONLY = "clockReceiptOnly"
     val definitions = listOf(
         ToolDefinition(CREATE, Risk.MEDIUM, mapOf(
@@ -81,7 +84,18 @@ object ScheduledReadToolCatalog {
         ToolDefinition(CANCEL, Risk.MEDIUM, mapOf(
             "scheduleId" to Argument("string", true, 80, "Schedule ID from the original conversation's registration receipt."),
         ), "After owner approval, cancel a local read scheduled from this conversation. If started, request stop for its exact run."),
+        ToolDefinition(LIST, Risk.LOW, mapOf(
+            "offset" to Argument("integer", false, description = "Use the previous page's nextOffset; defaults to 0."),
+            "limit" to Argument("integer", false, description = "Return 1–20 saved registrations; defaults to 10."),
+        ), "List pending one-time on-device reads saved in this conversation only, newest registrations first. " +
+            "Use the observed ID to select a cancellation target. A saved registration does not verify Android queue registration or execution."),
     )
+
+    fun listOffset(call: ToolCall): Int = (call.arguments["offset"]?.jsonPrimitive?.int ?: 0)
+        .also { require(it in 0..Int.MAX_VALUE - 20) }
+
+    fun listLimit(call: ToolCall): Int = (call.arguments["limit"]?.jsonPrimitive?.int ?: 10)
+        .also { require(it in 1..20) }
 
     fun clockReceiptOnly(call: ToolCall): Boolean =
         call.arguments[CLOCK_RECEIPT_ONLY]?.jsonPrimitive?.let { !it.isString && it.content == "true" } ?: false
@@ -98,6 +112,7 @@ object ScheduledReadToolCatalog {
                 OffsetDateTime.parse(text("datetime"))
             }
             CANCEL -> require(ScheduledReadPolicy.isId(text("scheduleId")))
+            LIST -> { listOffset(call); listLimit(call) }
         }
     }
 }

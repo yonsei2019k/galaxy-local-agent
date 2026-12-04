@@ -78,6 +78,7 @@ data class ChunkAppendResult(val inserted:Boolean,val sequence:Int,val chars:Int
 data class ThreadDeleteResult(val messagesDeleted:Int,val derivedClaimsDeleted:Int,val runsCancelled:Int)
 data class ProjectDeleteResult(val threadsDeleted:Int,val messagesDeleted:Int,val derivedClaimsDeleted:Int,val runsCancelled:Int)
 data class ChatMessagePage(val messages:List<MessageRecord>,val nextPosition:Long?)
+internal data class ScheduledReadRegistration(val id: String, val title: String, val dueAt: Long)
 
 class ChatConverters {
     @TypeConverter fun settings(value:ProjectSettings):String=Json.encodeToString(value)
@@ -118,6 +119,13 @@ class ChatConverters {
     @Query("SELECT * FROM chat_runs WHERE threadId=:threadId AND branchId=:branchId AND (id NOT LIKE 'scheduled-read-%' OR userMessageId IS NOT NULL) ORDER BY createdAt DESC,id DESC LIMIT 1")
     suspend fun latestBranchRun(threadId:String,branchId:String):ChatRunRecord?
     @Query("SELECT * FROM chat_runs WHERE status IN ('scheduled','queued','running') AND id LIKE 'scheduled-read-%' ORDER BY createdAt,id") suspend fun scheduledReads():List<ChatRunRecord>
+    @Query("""SELECT * FROM chat_runs
+        WHERE threadId=:threadId AND branchId=:branchId AND projectId IS :projectId
+        AND threadRevision=:threadRevision AND projectRevision=:projectRevision
+        AND status='scheduled' AND id LIKE 'scheduled-read-%'
+        ORDER BY createdAt DESC,id DESC LIMIT :limit OFFSET :offset""")
+    suspend fun pendingReadRegistrations(threadId: String, branchId: String, projectId: String?,
+        threadRevision: Long, projectRevision: Long, limit: Int, offset: Int): List<ChatRunRecord>
     @Query("SELECT EXISTS(SELECT 1 FROM tool_runs WHERE runId=:id AND name NOT IN ('work_trace_v1','work_receipt_v1'))")
     suspend fun hasToolRun(id:String):Boolean
     @Query("SELECT * FROM chat_runs WHERE id=:id") fun observeRun(id:String):Flow<ChatRunRecord?>
@@ -648,6 +656,23 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             dao.run(record)
             record
         }
+
+    internal suspend fun listScheduledReads(callerRunId: String, limit: Int, offset: Int):
+        Pair<List<ScheduledReadRegistration>, Int?> = database.withTransaction {
+        require(limit in 1..20 && offset in 0..Int.MAX_VALUE - 20)
+        val caller = validRun(callerRunId)
+        check(caller.status == "running" && !ScheduledReadPolicy.isId(callerRunId))
+        val (scope, disabled) = scheduledScope(caller) ?: error("예약한 원래 대화를 확인할 수 없습니다.")
+        val rows = dao.pendingReadRegistrations(scope.threadId, scope.branchId, scope.projectId,
+            scope.threadRevision, scope.projectRevision, limit + 1, offset)
+        val entries = rows.take(limit).mapNotNull { row ->
+            check(ScheduledReadPolicy.isId(row.id))
+            val plan = Json.decodeFromString<ScheduledReadRequest>(row.contextJson)
+            if (plan.allows(scope, plan.tool, disabled)) ScheduledReadRegistration(row.id, plan.title, plan.atEpochMillis)
+            else null
+        }
+        entries to (offset + limit).takeIf { rows.size > limit }
+    }
 
     internal suspend fun pendingScheduledReadWakeups(): List<Pair<String, Long>> = dao.scheduledReads().mapNotNull { row ->
         if (!ScheduledReadPolicy.isId(row.id) || row.errorCode==ScheduledReadPolicy.STOP_REQUESTED) return@mapNotNull null

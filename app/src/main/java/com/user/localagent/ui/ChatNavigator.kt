@@ -374,7 +374,7 @@ internal fun toolLabel(name:String)=when(name){
     "read_screen"->"화면 읽기";"screen_action"->"화면 누르기";"read_kakao_screen"->"카카오톡 화면 읽기";"read_note"->"메모 읽기";"patch_note"->"메모 고치기";"list_reminders"->"리마인더 보기"
     "read_skill"->"일하는 방법 읽기";"list_skills"->"일하는 방법 목록 보기";"get_goal"->"목표 보기";"create_goal"->"목표 만들기";"update_goal"->"목표 고치기";"start_goal"->"목표 시작"
     "pause_goal"->"목표 멈추기";"resume_goal"->"목표 다시 시작";"clear_goal"->"목표 지우기";"verify_goal_criterion"->"목표 기준 확인";"read_goal_progress"->"할 일 장부 보기";"update_goal_progress"->"할 일 장부 고치기"
-    "run_subagent"->"도우미에게 맡기기";"schedule_agent_task"->"나중에 할 일 미리 해 두기";"cancel_scheduled_agent_task"->"미리 해 둔 일 취소";"get_agent_capabilities"->"할 수 있는 일 보기"
+    "run_subagent"->"도우미에게 맡기기";"schedule_agent_task"->"나중에 할 일 미리 해 두기";"cancel_scheduled_agent_task"->"미리 해 둔 일 취소";"list_scheduled_agent_tasks"->"예약한 일 확인";"get_agent_capabilities"->"할 수 있는 일 보기"
     "get_government_service"->"공공 서비스 찾기";"open_government_service"->"공공 서비스 열기";"open_coupang_review_workspace"->"쿠팡 리뷰 화면 열기";"inspect_project_storage"->"프로젝트 저장 공간 보기"
     "find_project_duplicates"->"같은 파일 찾기";"read_analysis_evidence"->"분석 자료 읽기";"search_publications"->"논문 찾기";"verify_reference"->"참고 자료 확인";"list_analysis_sources"->"분석 자료 목록 보기"
     "analyze_audio_transcript"->"녹음 글 분석";"analyze_conversation_import"->"가져온 대화 분석";"transcribe_recording"->"녹음을 글로 바꾸기";"analyze_selected_data"->"고른 자료 분석";"query_selected_data"->"고른 자료에서 찾기"

@@ -17,7 +17,9 @@ import com.user.localagent.core.ScheduledReadToolCatalog
 import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ToolResult
 import com.user.localagent.core.VerificationState
+import java.time.Instant
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +27,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -61,6 +65,25 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
                 } else {
                     receipt(call, record.id, record.status, "기존 예약의 현재 상태를 확인했습니다.")
                 }
+            }
+            ScheduledReadToolCatalog.LIST -> {
+                val (entries, nextOffset) = app.repository.chat.listScheduledReads(registrationRunId,
+                    ScheduledReadToolCatalog.listLimit(call), ScheduledReadToolCatalog.listOffset(call))
+                ToolResult(call.id, true, buildJsonObject {
+                    put("reservations", buildJsonArray {
+                        val zone = ZoneId.systemDefault()
+                        entries.forEach { entry ->
+                            add(buildJsonObject {
+                                put("scheduleId", entry.id)
+                                put("title", entry.title)
+                                put("scheduledAt", Instant.ofEpochMilli(entry.dueAt).atZone(zone).toOffsetDateTime().toString())
+                            })
+                        }
+                    })
+                    nextOffset?.let { put("nextOffset", it) }
+                    put("systemRegistrationVerified", false)
+                    put("runResultVerified", false)
+                }.toString(), VerificationState.VERIFIED, "이 대화에 저장된 대기 예약 확인")
             }
             ScheduledReadToolCatalog.CANCEL -> {
                 val id = text("scheduleId")

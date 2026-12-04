@@ -226,7 +226,7 @@ object ToolRegistry {
         if(call.name in LocalSubagentToolCatalog.names)LocalSubagentToolCatalog.validate(call)
         if(call.name in NoteReadPatchToolCatalog.names)NoteReadPatchToolCatalog.validate(call)
         if(call.name in ProjectStorageToolCatalog.names)ProjectStorageToolCatalog.validate(call)
-        if(call.name==ScheduledReadToolCatalog.CREATE||call.name==ScheduledReadToolCatalog.CANCEL)ScheduledReadToolCatalog.validate(call)
+        if(call.name in ScheduledReadToolCatalog.names)ScheduledReadToolCatalog.validate(call)
         if(call.name in EvidenceToolCatalog.names)EvidenceToolCatalog.validate(call)
         if(call.name in PrivateAnalysisToolCatalog.names)PrivateAnalysisToolCatalog.validate(call)
         if(call.name in RecordingToolCatalog.names)RecordingToolCatalog.validate(call)

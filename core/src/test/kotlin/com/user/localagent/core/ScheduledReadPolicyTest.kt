@@ -72,6 +72,24 @@ class ScheduledReadPolicyTest {
         }
     }
 
+    @Test fun pendingReservationsArePrivateAndOnlyUseBoundedPagination() {
+        val name = ScheduledReadToolCatalog.LIST
+        fun call(limit: Int, offset: Int) = ToolCall("listing", name, buildJsonObject {
+            put("limit", limit)
+            put("offset", offset)
+        })
+        val page = ToolRegistry.validate(call(20, 40))
+        assertEquals(20, ScheduledReadToolCatalog.listLimit(page))
+        assertEquals(40, ScheduledReadToolCatalog.listOffset(page))
+        assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(call(21, 0)) }
+        assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(call(1, -1)) }
+        assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(call(1, Int.MAX_VALUE)) }
+        assertTrue(ToolReadPolicy.isReadOnly(name))
+        assertTrue(ConversationPrivacy.needsPrivateSource(setOf(name)))
+        assertFalse(AgentWorkModePolicy.allows(AgentWorkMode.RESEARCH, name))
+        assertFalse(name in ScheduledReadPolicy.localReads)
+    }
+
     @Test fun cancellationDistinguishesWaitingRunningAndFinishedWork() {
         assertEquals(ScheduledReadCancellation.CANCEL_BEFORE_START, ScheduledReadPolicy.cancellation("scheduled"))
         assertEquals(ScheduledReadCancellation.CANCEL_BEFORE_START, ScheduledReadPolicy.cancellation("queued"))
