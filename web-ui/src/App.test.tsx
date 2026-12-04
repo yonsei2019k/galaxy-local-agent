@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { SNAPSHOT_EVENT, postIntent, readSnapshot } from './bridge'
 import type { CollaborationMessage, CollaborationSnapshot, Snapshot } from './bridge'
+import { CHARACTER_SIZE } from './character/characterSizes'
 
 const base: Snapshot = {
   threadId: 'thread-a', branchId: 'branch-a', ready: true, draft: '', busy: false,
@@ -628,12 +629,12 @@ describe('native conversation', () => {
     const characters = [...hero.querySelectorAll('svg.character')]
     expect(characters).toHaveLength(1)
     expect(characters[0].getAttribute('role')).toBe('img')
-    expect(characters[0].getAttribute('width')).toBe('120')
+    expect(characters[0].getAttribute('width')).toBe(String(CHARACTER_SIZE.emptyState))
     expect(host.querySelector('.welcome h1')?.textContent).toBe('무엇을 해 둘까요?')
     expect(hero.querySelector('p')).toBeNull()
     expect(input().placeholder).toBe('메시지 보내기')
     // Header (S1): menu, the small 집순이 over its name, and the round conversation button keep their names.
-    expect(host.querySelector('.topbar--center .topbar-who .character-button svg.character')?.getAttribute('width')).toBe('36')
+    expect(host.querySelector('.topbar--center .topbar-who .character-button svg.character')?.getAttribute('width')).toBe(String(CHARACTER_SIZE.header))
     expect(host.querySelector('.topbar--center .topbar-round')?.getAttribute('aria-label')).toBe('이 대화')
     const chips = [...host.querySelectorAll('.room-suggestions button')].map(item => item.textContent)
     expect(chips).toEqual(['내일 오전 일정 정리해 줘', '이번 주말 서울 날씨 찾아 줘', '오늘 할 일 같이 정리해 줘'])

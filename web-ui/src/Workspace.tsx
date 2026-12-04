@@ -4,6 +4,7 @@ import { Icon } from './Icon'
 import type { IconName } from './Icon'
 import { Clay, type ClayName } from './icons/Clay'
 import { Character } from './character/Character'
+import { CHARACTER_SIZE } from './character/characterSizes'
 import { CharacterPicker } from './character/CharacterPicker'
 import { useCharacter } from './character/useCharacter'
 import { situationForMood, useCharacterMood } from './character/useCharacterMood'
@@ -164,7 +165,7 @@ export function Header({ snapshot, enabled, onMenu, onManage, onRename, onOpenWo
         {single && <>
           <div className="topbar-who">
             <button type="button" className="character-button" data-mood={mood} aria-label="집순이 모습 바꾸기" title="집순이 모습 바꾸기" onClick={onPickerOpen}>
-              <Character choice={character} situation={headerSituation} size={36} decorative />
+              <Character choice={character} situation={headerSituation} size={CHARACTER_SIZE.header} decorative />
               {mood === 'thinking' && <span className="character-thinking" aria-hidden="true"><i /><i /><i /></span>}
               {mood === 'done' && <span className="character-burst" aria-hidden="true"><i /><i /><i /><i /><i /></span>}
               <span className="character-edit-badge" aria-hidden="true"><Icon name="edit" /></span>

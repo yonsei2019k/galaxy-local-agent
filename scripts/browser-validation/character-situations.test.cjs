@@ -69,6 +69,35 @@ test('a turn moves the face and studio reflection in opposite directions', async
   }
 });
 
+test('the glaze sweep crosses every 6s and stays hidden under reduced motion', async () => {
+  const sweeps = await page.evaluate(() => [...document.querySelectorAll('svg.character')].map(svg => {
+    const sweep = svg.querySelector('[data-layer="sweep"]');
+    const animation = sweep?.getAnimations().find(item => item.animationName === 'character-sweep');
+    return {
+      clipped: !!sweep?.closest('[data-layer="coat"][clip-path]'),
+      display: sweep ? getComputedStyle(sweep).display : 'missing',
+      duration: animation ? Number(animation.effect.getComputedTiming().duration) : 0,
+      iterations: animation ? animation.effect.getComputedTiming().iterations : 0,
+    };
+  }));
+  for (const sweep of sweeps) {
+    assert.ok(sweep.clipped, 'sweep is clipped to the hood');
+    if (reducedMotion === 'reduce') assert.deepEqual({ display: sweep.display, duration: sweep.duration }, { display: 'none', duration: 0 });
+    else assert.deepEqual({ duration: sweep.duration, iterations: sweep.iterations }, { duration: 6000, iterations: Infinity });
+  }
+  if (reducedMotion !== 'reduce') {
+    // Mid-pass, the band sits over the hood.
+    const idle = page.locator('[data-situation-cell="idle"]');
+    await idle.evaluate(cell => {
+      for (const animation of cell.querySelector('svg.character').getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = animation.animationName === 'character-sweep' ? 6000 * .78 : 0;
+      }
+    });
+    await idle.screenshot({ path: path.join(shotDir, 'idle-sweep.png') });
+  }
+});
+
 for (const situation of SITUATIONS) {
   test(`situation ${situation} motion`, async () => {
     const animations = initial[situation];

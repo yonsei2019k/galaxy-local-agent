@@ -1,6 +1,7 @@
 import type { Receipt, ReceiptStatus, RunStatus } from './bridge'
 import type { CharacterSituation } from './character/characterData'
 import { Character } from './character/Character'
+import { CHARACTER_SIZE } from './character/characterSizes'
 import { useCharacter } from './character/useCharacter'
 import { situationForPhase } from './character/useCharacterMood'
 import { reportLines, sameWorkCopy, workCopy } from './work/workCopy'
@@ -42,7 +43,7 @@ export function RunStatusCard({ status, report, onAction }: {
   const earlier = lines.slice(0, -8)
   return <section className="execution-report run-status-card" aria-label={status.label} data-phase={status.phase}>
     <span className="execution-report-face" aria-hidden="true">
-      <Character choice={character} situation={runStatusSituation(status.phase)} size={40} decorative />
+      <Character choice={character} situation={runStatusSituation(status.phase)} size={CHARACTER_SIZE.workCard} decorative />
     </span>
     <strong>{status.label}</strong>
     {reason && !sameWorkCopy(reason, workCopy(status.label)) && <p className="run-status-reason" dir="auto">{reason}</p>}
@@ -64,7 +65,7 @@ export function ReceiptCard({ receipt }: { receipt: Receipt }) {
     : receipt.complete && allVerified ? 'done' : 'waiting'
   return <section className="execution-report receipt-card" aria-label="한 일">
     <span className="execution-report-face" aria-hidden="true">
-      <Character choice={character} situation={situation} size={40} decorative />
+      <Character choice={character} situation={situation} size={CHARACTER_SIZE.workCard} decorative />
     </span>
     {receipt.items.length === 0 && <strong>확인한 일 없음</strong>}
     {receipt.items.map((item, index) => <div key={index} className={`receipt-item receipt-item--${item.status}`}>

@@ -29,6 +29,7 @@ import { BookingPaymentCard } from './BookingPaymentCard'
 import { isLiveTaskPhase } from './composer'
 import { attachmentsBlockReply } from './bridge'
 import { Character } from './character/Character'
+import { CHARACTER_SIZE, useEmptyStateCharacterSize } from './character/characterSizes'
 import { useCharacter } from './character/useCharacter'
 import { situationForMood, useCharacterMood } from './character/useCharacterMood'
 import type { CharacterSituation } from './character/characterData'
@@ -69,6 +70,7 @@ function Welcome({ staff, guide, compact, situation, calendarGranted, hasDraft, 
   onCalendar(): void
 }) {
   const [character] = useCharacter()
+  const heroSize = useEmptyStateCharacterSize()
   // The plain first screen only (staff rooms and the first-run guide keep their own flows).
   const suggestions = staff || guide || !onSendExample ? [] : roomSuggestions
   const plain = !staff && !guide
@@ -76,7 +78,7 @@ function Welcome({ staff, guide, compact, situation, calendarGranted, hasDraft, 
     <div className={compact ? "welcome welcome--compact" : plain ? "welcome welcome--plain" : "welcome"}>
       {/* Concept match (2026-11-28): one big 집순이 on white, no room scene; the situation still drives its motion. */}
       {!compact && <div className="welcome-hero">
-        <MotionField className="welcome-character"><Character choice={character} situation={situation} size={120} /></MotionField>
+        <MotionField className="welcome-character"><Character choice={character} situation={situation} size={heroSize} /></MotionField>
         <h1>{staff ? `${staff}에게 말 걸기` : guide ? '안녕하세요, 집순이예요!' : '무엇을 해 둘까요?'}</h1>
         {staff && <p>이 직원이 맡은 일을 확인하거나 간단한 일을 직접 부탁해 보세요.</p>}
         {plain && onChangeCharacter && <button type="button" className="text-button welcome-character-change" onClick={onChangeCharacter}>집순이 모습 바꾸기</button>}
@@ -268,7 +270,7 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
         {(!statusCard || statusAlreadyShown) && !!report.length && <details className="execution-report" aria-label="확인한 내용" open={reportActive} key={reportActive ? "in-progress" : "settled"}>
           <summary>확인한 내용</summary>
           <div className="execution-report-content">
-            <span className="execution-report-face" aria-hidden="true"><Character choice={character} size={40} decorative /></span>
+            <span className="execution-report-face" aria-hidden="true"><Character choice={character} size={CHARACTER_SIZE.workCard} decorative /></span>
             <div className="execution-report-steps">
               <ol>{recentReport.map((line, index) => <li key={index}>{line}</li>)}</ol>
               {!!earlierReport.length && <details>

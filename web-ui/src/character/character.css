@@ -45,6 +45,17 @@
     animation: character-listen-face .45s var(--ease-out) forwards;
   }
 }
+/* The glaze sweep: a soft diagonal band crosses the hood once every 6s. It is drawn only above 32px, shown only
+   while motion is allowed, and its resting place is outside the clipped hood (static sheets never show it). */
+.character-sweep { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .character--full-motion[data-animated="true"] .character-sweep { display: inline; animation: character-sweep 6s ease-in-out infinite; }
+  .character--full-motion[data-paused="true"] .character-sweep { animation-play-state: paused; }
+}
+@keyframes character-sweep {
+  0%, 62% { transform: translateX(-260px); }
+  86%, 100% { transform: translateX(260px); }
+}
 @keyframes character-turn {
   0%, 66%, 100% { transform: perspective(320px) rotateY(0deg); }
   82% { transform: perspective(320px) rotateY(-10deg); }
