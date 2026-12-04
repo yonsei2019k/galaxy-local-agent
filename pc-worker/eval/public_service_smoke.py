@@ -31,6 +31,21 @@ def page_result(snapshot, expected_url, required):
     return dict(status='missing_controls', missingControls=missing) if missing else dict(status='verified')
 
 
+def korail_notice_close(snapshot, expected_url):
+    if (expected_url != KORAIL[1] or snapshot.get('url') != expected_url
+            or not snapshot.get('snapshotId') or snapshot.get('error') or snapshot.get('blocked')
+            or snapshot.get('loginRequired') or '1일간 그만보기' not in snapshot.get('text', '')):
+        return None
+    elements = snapshot.get('elements', [])
+    if len(elements) != 1:
+        return None
+    button = elements[0]
+    if (button.get('tag') == 'button' and button.get('label') == '창닫기'
+            and button.get('needsApproval') is False and not button.get('disabled')):
+        return button.get('ref')
+    return None
+
+
 def run(rpc=call):
     work = secrets.token_hex(32)
     results = []
@@ -50,10 +65,20 @@ def run(rpc=call):
             allocated = True
             stage = 'open'
             try:
-                outcome = page_result(rpc('/v1/browser/open', {'work': work, 'url': url}), url, required)
+                snapshot = rpc('/v1/browser/open', {'work': work, 'url': url})
+                outcome = page_result(snapshot, url, required)
                 if outcome['status'] == 'verified':
                     stage = 'readback'
-                    outcome = page_result(rpc('/v1/browser/read', {'work': work}), url, required)
+                    snapshot = rpc('/v1/browser/read', {'work': work})
+                    outcome = page_result(snapshot, url, required)
+                dismiss = korail_notice_close(snapshot, url) if outcome['status'] == 'missing_controls' else None
+                if dismiss:
+                    stage = 'notice_readback'
+                    response = rpc('/v1/browser/act', {
+                        'work': work, 'snapshotId': snapshot['snapshotId'], 'action': 'click', 'ref': dismiss,
+                    })
+                    outcome = (dict(status='notice_requires_approval') if response.get('status') == 'approval_required'
+                               else page_result(rpc('/v1/browser/read', {'work': work}), url, required))
             except (WorkerError, OSError) as error:
                 outcome = dict(status=safe_error(error))
             results.append(dict(service=name, stage=stage, elapsedMs=round((time.monotonic() - started) * 1000), **outcome))
