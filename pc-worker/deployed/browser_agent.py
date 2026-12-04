@@ -1385,6 +1385,12 @@ class BrowserAgent:
             raise BrowserError('READ_SHAPE')
         with self.lock:
             self._ensure()
+            if not request and self.timed_out_navigation and self.timed_out_navigation[0] is self.page:
+                # Give the already dispatched navigation time to finish. Never open it again here.
+                for delay in (0.25, 0.75):
+                    if self._late_open_committed():
+                        break
+                    time.sleep(delay)
             result = self._read()
             if not request and result.get('snapshotId') and result.get('url', '').split('?', 1)[0] == KAIRB_COMPLETED:
                 titles = self.page.evaluate(KAIRB_COMPLETED_ROWS, timeout=3)

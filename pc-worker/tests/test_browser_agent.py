@@ -606,7 +606,8 @@ class Shapes(unittest.TestCase):
                 self.assertEqual(fresh['text'], 'New page')
                 self.assertTrue(fresh['snapshotId'])
 
-    def test_late_cross_service_navigation_recovers_only_the_requested_document_without_reopening(self):
+    @patch.object(b.time, "sleep")
+    def test_late_cross_service_navigation_recovers_only_the_requested_document_without_reopening(self, _sleep):
         agent = b.BrowserAgent(profile='unused')
         agent._ensure = lambda: None
         agent.page = Mock()
@@ -637,6 +638,32 @@ class Shapes(unittest.TestCase):
             'url': history['url'], 'text': 'Welcome', 'title': 'Account', 'elements': [], 'truncated': False,
         }
         self.assertTrue(agent.read({})['snapshotId'])
+        self.assertEqual([target], navigations)
+
+    def test_current_page_read_waits_for_the_original_navigation_to_commit(self):
+        agent = b.BrowserAgent(profile="unused")
+        agent._ensure = lambda: None
+        agent.page = Mock()
+        target = "https://example.org/lookup"
+        frame = {"id": "main", "loaderId": "old", "url": "about:blank"}
+        navigations = []
+
+        def dispatch(method, arguments, *timeout):
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": frame.copy()}}
+            self.assertEqual("Page.navigate", method)
+            navigations.append(arguments["url"])
+            raise TimeoutError()
+
+        agent.page.call.side_effect = dispatch
+        agent.page.evaluate.return_value = {
+            "url": target, "text": "Ready for lookup", "title": "Lookup", "elements": [], "truncated": False,
+        }
+        self.assertEqual("PAGE_TIMEOUT", agent.open({"url": target})["error"])
+        agent.page.evaluate.assert_not_called()
+        with patch.object(b.time, "sleep", side_effect=lambda _: frame.update(loaderId="new", url=target)) as wait:
+            self.assertTrue(agent.read({})["snapshotId"])
+        wait.assert_called_once_with(0.25)
         self.assertEqual([target], navigations)
 
     def test_timeout_after_dispatch_does_not_mark_the_click_safe_to_repeat(self):
