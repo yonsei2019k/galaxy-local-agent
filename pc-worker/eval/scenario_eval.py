@@ -196,7 +196,7 @@ def run_case(case, bridge, generate, catalog, planner_schema='compact', fixture_
     envelope = json.dumps({'type': 'semantic_planning_input', 'currentOwnerRequest': case['request'],
                            'recentConversation': case.get('history', []), 'localContextData': {}}, ensure_ascii=False)
     try:
-        scope={key:case[key] for key in ('readOnly','toolsEnabled') if key in case}
+        scope={key:case[key] for key in ('readOnly','toolsEnabled','offered') if key in case}
         if scope:catalog=bridge.ask('catalog',**scope)['data']
         result['scope']=scope
         planning_system = catalog['instructions']
