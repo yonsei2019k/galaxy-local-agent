@@ -49,6 +49,11 @@ open class LocalAgentApplication : Application() {
                 catch (error: Exception) { FailureLog.record(this@LocalAgentApplication,"goal_wait_pc_reconnected",error) }
             }
         }
+        maintenance.launch {
+            try { container.goalWaits.observeNetworkForPcRetry() }
+            catch (cancel: CancellationException) { throw cancel }
+            catch (error: Exception) { FailureLog.record(this@LocalAgentApplication, "goal_wait_network_observer", error) }
+        }
         container.remoteTests.start(maintenance)
         maintenance.launch {runCatching {com.user.localagent.audio.AudioChunkDecoder.cleanupOrphanedSessions(this@LocalAgentApplication)}}
     }

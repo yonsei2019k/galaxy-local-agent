@@ -133,22 +133,26 @@ class LiveGoalRegisterRecoveryCanary {
                 val initial=checkNotNull(app.goalWaits.store.get(goal.id))
                 waitIds += initial.id
                 check(initial.matchesTransientParent(saved))
+                check(initial.pcRetries == 1 && initial.retryAt != null && initial.observedEvent == WakeEvent.TIME_REACHED)
+                check((initial.condition as WaitCondition.AtTime).atEpochMillis == initial.createdAt)
                 val work=WorkManager.getInstance(context)
                 suspend fun jobs(wait: GoalWaitRecord)=withContext(Dispatchers.IO) {
                     work.getWorkInfosForUniqueWork("goal-wait-"+wait.id).get(10,TimeUnit.SECONDS)
                 }
                 val wait = if (reconnectWake != null) {
-                    val backoff = initial.copy(
+                    val backoff = if (reconnectWake == ReconnectWake.APP_OBSERVER) initial else initial.copy(
                         id = UUID.randomUUID().toString(),
                         pcRetries = 1,
                         retryAt = System.currentTimeMillis() + 5 * 60_000,
                     )
                     waitIds += backoff.id
-                    check(app.goalWaits.store.replace(backoff, initial))
-                    work.cancelUniqueWork("goal-wait-"+initial.id).result.get(10,TimeUnit.SECONDS)
-                    check(app.goalWaits.arm(backoff))
+                    if (backoff != initial) {
+                        check(app.goalWaits.store.replace(backoff, initial))
+                        work.cancelUniqueWork("goal-wait-"+initial.id).result.get(10,TimeUnit.SECONDS)
+                        check(app.goalWaits.arm(backoff))
+                    }
                     val future = checkNotNull(GoalWaitPolicy.dueAt(backoff))
-                    check(future - System.currentTimeMillis() > 60_000)
+                    check(future - System.currentTimeMillis() > 5_000)
                     if (reconnectWake == ReconnectWake.APP_OBSERVER) {
                         val field = PcTransport::class.java.getDeclaredField("reachability")
                         field.isAccessible = true

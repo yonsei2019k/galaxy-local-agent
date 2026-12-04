@@ -116,12 +116,12 @@ object GoalWaitPolicy {
         if (now >= rolled.deadlineAt) return WaitDecision.Stop("wait_deadline")
         if (rolled.resumedOnceFor == rolled.id) return WaitDecision.Stop("wait_duplicate_wake")
         rolled.stopReason?.let {return WaitDecision.Stop(it.code)}
+        if (event == WakeEvent.OWNER_AUTH_TIMEOUT) return WaitDecision.Stop("wait_auth_expired")
         if (!pcAvailable) {
             val retries = (rolled.pcRetries.coerceAtMost(PC_RETRY_LIMIT) + 1).coerceAtMost(PC_RETRY_LIMIT)
             val delay = if (retries < PC_RETRY_LIMIT) PC_RETRY_INTERVAL_MS else HOUR_MS
             return WaitDecision.RetryLater(minOf(now + delay, rolled.deadlineAt), rolled.copy(pcRetries = retries))
         }
-        if (event == WakeEvent.OWNER_AUTH_TIMEOUT) return WaitDecision.Stop("wait_auth_expired")
         val counted = event != WakeEvent.OWNER_AUTH_DONE
         if (counted && rolled.wakesToday >= MAX_WAKES_PER_DAY) {
             return WaitDecision.RetryLater(minOf(nextDayAtAnchor(rolled, now, zone), rolled.deadlineAt), rolled.copy(pcRetries = 0))
@@ -130,6 +130,11 @@ object GoalWaitPolicy {
         return WaitDecision.Resume(rolled.copy(wakesToday = rolled.wakesToday + bump, wakesTotal = rolled.wakesTotal.coerceAtMost(Int.MAX_VALUE - bump) + bump,
             pcRetries = 0, resumedOnceFor = rolled.id))
     }
+
+    fun canExpeditePcRetry(record: GoalWaitRecord, now: Long): Boolean =
+        record.pcRetries > 0 && record.retryAt != null && record.stopReason == null &&
+            record.resumedOnceFor != record.id && now < record.deadlineAt &&
+            !record.foregroundRetry && !record.ordinaryBrowserAuth && record.observedEvent != WakeEvent.OWNER_AUTH_TIMEOUT
 
     fun onResumeFailedImmediately(record: GoalWaitRecord, conditionKey: String): WaitDecision =
         if (record.lastFailureKey == conditionKey) WaitDecision.Stop("wait_repeat_failure")

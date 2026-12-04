@@ -1373,8 +1373,11 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val now=System.currentTimeMillis()
         val record=restored?:run {
             val attempt=checkNotNull(request.goalSegment).transientRetries+1
-            val condition=WaitCondition.AtTime(now+goalTransientRetryDelayMs(attempt,parent.errorCode),false)
-            val created=newWaitRecord(request,goal,condition,previous,now=now,transientDigest=goalRetryParentDigest(parent))
+            val due=now+goalTransientRetryDelayMs(attempt,parent.errorCode)
+            val waitsForPc=goalRetryWaitsForPc(parent.errorCode)
+            val condition=WaitCondition.AtTime(if(waitsForPc)now else due,false)
+            val record=newWaitRecord(request,goal,condition,previous,now=now,transientDigest=goalRetryParentDigest(parent))
+            val created=if(waitsForPc)record.copy(pcRetries=1,retryAt=due,observedEvent=WakeEvent.TIME_REACHED) else record
             check(previous==null || previous.resumedOnceFor==previous.id || previous.parentRunId in goal.linkedRunIds)
             check(app.goalWaits.register(created,previous))
             created
@@ -5468,7 +5471,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     Json.parseToJsonElement(parent.contextJson).jsonObject["hostGoalWake"] is JsonObject)
                     record.copy(resumedOnceFor=null) else record
                 val pcNeeded=ExternalAgentSettings.isCloud(original.modelId) || original.capturedPcTextDefault!=null ||
-                    transientRetry && parent.errorCode in setOf(com.user.localagent.core.WebsiteExecutionPolicy.RECONNECT_CODE,"planning_pc_unavailable","planning_pc_busy",CloudStartupFailure.REGISTER_OFFLINE)
+                    transientRetry && (goalRetryWaitsForPc(parent.errorCode) || parent.errorCode=="planning_pc_busy")
                 val pcAvailable=now>=record.deadlineAt || !pcNeeded || com.user.localagent.compute.PcTransport(context).available()!=null
                 if(stopPending())return@withLock false
                 when (val outcome=GoalWaitPolicy.onWake(acceptedRecord,event,System.currentTimeMillis(),ZoneId.systemDefault(),pcAvailable)) {

@@ -94,6 +94,26 @@ class GoalWaitTest {
         assertEquals(WaitDecision.Stop("wait_deadline"),GoalWaitPolicy.onWake(auth,WakeEvent.OWNER_AUTH_DONE,auth.deadlineAt,zone,false))
     }
 
+    @Test fun expiredOwnerHandoffStopsEvenWhenPcIsOffline() {
+        val auth = record(WaitCondition.OwnerAuth("bound"))
+        assertEquals(WaitDecision.Stop("wait_auth_expired"),
+            GoalWaitPolicy.onWake(auth, WakeEvent.OWNER_AUTH_TIMEOUT, now, zone, false))
+    }
+
+    @Test fun pcReadinessOnlyAdvancesAnUnconsumedPcWait() {
+        val wait = record(WaitCondition.AtTime(now, false), pcRetries = 1)
+            .copy(retryAt = now + 30_000, observedEvent = WakeEvent.TIME_REACHED)
+        assertTrue(GoalWaitPolicy.canExpeditePcRetry(wait, now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait.copy(pcRetries = 0), now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait.copy(retryAt = null), now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait.copy(foregroundRetry = true), now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait.copy(ordinaryBrowserAuth = true), now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait.copy(resumedOnceFor = wait.id), now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait.copy(stopReason = GoalWaitStopReason.OWNER_CANCELLED), now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait.copy(observedEvent = WakeEvent.OWNER_AUTH_TIMEOUT), now))
+        assertFalse(GoalWaitPolicy.canExpeditePcRetry(wait, wait.deadlineAt))
+    }
+
     @Test fun restoredPastDueResumesOnce() {
         val first = GoalWaitPolicy.onWake(record(), WakeEvent.RESTORED_PAST_DUE, now, zone, true)
         assertTrue(first is WaitDecision.Resume)

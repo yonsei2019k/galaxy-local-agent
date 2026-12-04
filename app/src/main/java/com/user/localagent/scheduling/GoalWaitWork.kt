@@ -5,6 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.PowerManager
 import android.os.SystemClock
 import androidx.work.*
@@ -13,6 +16,7 @@ import com.user.localagent.FailureLog
 import com.user.localagent.automation.ChatGoalStore
 import com.user.localagent.connections.ConnectionStore
 import com.user.localagent.compute.PairedMediaRead
+import com.user.localagent.compute.PcTransport
 import com.user.localagent.core.GoalStatus
 import com.user.localagent.core.GoalWaitPolicy
 import com.user.localagent.core.GoalWaitRecord
@@ -22,7 +26,11 @@ import com.user.localagent.integrations.AppWebAgent
 import com.user.localagent.integrations.MediaEndWatcher
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -112,11 +120,47 @@ internal class GoalWaitWork(private val context: Context) {
         }
     }
 
+    fun hasPendingPcRetry(): Boolean {
+        val now = System.currentTimeMillis()
+        return store.all().any { GoalWaitPolicy.canExpeditePcRetry(it, now) }
+    }
+
+    internal suspend fun observeNetworkForPcRetry() {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val transport = PcTransport(context)
+        callbackFlow<Long?> {
+            val callback = object : ConnectivityManager.NetworkCallback() {
+                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                    trySend(network.networkHandle)
+                }
+
+                override fun onLost(network: Network) {
+                    trySend(null)
+                }
+            }
+            manager.registerDefaultNetworkCallback(callback)
+            awaitClose { manager.unregisterNetworkCallback(callback) }
+        }.distinctUntilChanged().filterNotNull().collect {
+            try {
+                if (hasPendingPcRetry() && transport.available(allowDiscovery = false) != null) onPcAvailable()
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (error: Exception) {
+                FailureLog.record(context, "goal_wait_pc_network", error)
+            }
+        }
+    }
+
     suspend fun onPcAvailable() {
+        val now = System.currentTimeMillis()
         for (previous in store.all()) {
-            if (previous.pcRetries == 0 || previous.retryAt == null || previous.resumedOnceFor == previous.id || previous.stopReason!=null) continue
+            if (!GoalWaitPolicy.canExpeditePcRetry(previous, now)) continue
+            if (previous.retryAt!! <= now) {
+                armAfterWake(previous)
+                continue
+            }
             val immediate = previous.copy(id = java.util.UUID.randomUUID().toString(), retryAt = null)
-            if (store.replace(immediate, previous)) arm(immediate)
+            if (store.replace(immediate, previous)) armAfterWake(immediate)
         }
     }
 

@@ -105,16 +105,16 @@ class PcTransport(context:Context) {
      * [waitForRestart]: when the PC answered recently, a failed check is most likely a worker restart
      * (the supervisor brings it back within ~15 s), so wait and retry instead of failing the request.
      */
-    suspend fun available(computeOwner:String?=null,waitForRestart:Boolean=false):PcConnection?{
+    suspend fun available(computeOwner:String?=null,waitForRestart:Boolean=false,allowDiscovery:Boolean=true):PcConnection?{
         val previous = reachability.lastSuccess()
-        probe(computeOwner)?.let { return it }
+        probe(computeOwner, allowDiscovery=allowDiscovery)?.let { return it }
         if (computeOwner == null) reachability.disconnectedSince(previous)
         // A different network (left home Wi-Fi, switched to mobile data) is not a worker restart: fail fast.
         val delays=if(waitForRestart)recentReconnectDelays() else emptyList()
         delays.forEachIndexed {index,wait->
             settings.report("PC 응답 대기 · 작업기 재시작 중일 수 있어 다시 확인합니다 (${index+1}/${delays.size})")
             delay(wait)
-            probe(computeOwner)?.let { return it }
+            probe(computeOwner, allowDiscovery=allowDiscovery)?.let { return it }
         }
         if(delays.isNotEmpty())settings.report("PC가 ${delays.sum()/1000}초 동안 응답하지 않았습니다 · PC 전원과 네트워크를 확인해주세요")
         return null
@@ -147,7 +147,7 @@ class PcTransport(context:Context) {
         }
     }
 
-    private suspend fun probe(computeOwner:String?,classifyOffline:Boolean=false):PcConnection?=withContext(Dispatchers.IO){
+    private suspend fun probe(computeOwner:String?,classifyOffline:Boolean=false,allowDiscovery:Boolean=true):PcConnection?=withContext(Dispatchers.IO){
         val (config,revision)=settings.captureHealthRoute()?:return@withContext null
         if(!PcLocalNetwork.allowed(context)){
             settings.report("PC 사용에 로컬 네트워크 권한이 필요합니다. 허용 전에는 AI 작업을 실행하지 않습니다.")
@@ -176,7 +176,7 @@ class PcTransport(context:Context) {
         config.overlayEndpoint?.takeIf{it!=config.endpoint}?.let {overlay->
             check(config.copy(endpoint=overlay))?.let{settings.report("PC 연결 확인됨 · Tailscale");return@withContext it}
         }
-        if(stillCurrent()&&System.currentTimeMillis()-lastDiscovery>15_000){
+        if(allowDiscovery&&stillCurrent()&&System.currentTimeMillis()-lastDiscovery>15_000){
             lastDiscovery=System.currentTimeMillis()
             val found=discover(config)
             found?.let(::check)?.let{settings.report("PC 연결 확인됨");return@withContext it}

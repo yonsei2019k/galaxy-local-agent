@@ -392,6 +392,10 @@ internal fun goalTransientRetryDelayMs(attempt:Int, reason:String?=null):Long = 
     else->3_600_000L
 }
 
+internal fun goalRetryWaitsForPc(reason: String?): Boolean = reason in setOf(
+    WebsiteExecutionPolicy.RECONNECT_CODE, "planning_pc_unavailable", CloudStartupFailure.REGISTER_OFFLINE,
+)
+
 /** Additional pre-dispatch evidence. The caller also verifies the scope-bound, settled journal. */
 private fun goalCloudBeforeDispatch(request:QueuedChatRequest,context:JsonObject):Boolean {
     val journal=context["sharedEngineState"] as? JsonObject?:return false
