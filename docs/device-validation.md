@@ -1,5 +1,10 @@
 # Device validation
 
+## 2026-12-05 | Paired PC reconnection woke the waiting goal on Galaxy
+
+The Galaxy ran the locally signed 0.2.112 trial (2214) from CI-verified 247f1808, with installed APK bytes matching the candidate signed for the test. The test seeded a pre-registration outage and a five-minute goal backoff. The live paired PC health response produced a reconnection event. The app observer rescheduled the same pending goal once, without a direct scheduler invocation from the test. The real provider read the isolated file, and the original conversation received the matching confirmation. The goal reached goal_verified_complete in an instrumentation run of 155.114 seconds. The test project was removed and the prior QA package restored. Physical network interruption and phone reboot remain separate cases.
+
+
 ## 2026-12-05 | Signed 2211, two real goal continuations
 
 With official Galaxy 0.2.109 (2211) and deployed Codex gateway 126cda56, headless instrumentation passed both a public page fallback and discovery of a project backup after a missing primary file. A fixture seeded the pre-dispatch failure. WorkManager registered one retry for the original parent. The real cloud successor retained the goal scope, found and read the alternative once, wrote verified observations and the expected answer to the same conversation, and reached goal_verified_complete. The cases took 123.594 s and 123.505 s including wait and cleanup. The temporary projects were removed, the prior QA package was restored, and the production APK bytes remained equal to the signed release. Real-account submissions, actual network loss, and reboot recovery remain separate qualification cases.
