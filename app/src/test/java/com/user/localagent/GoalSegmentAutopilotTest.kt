@@ -1,5 +1,6 @@
 package com.user.localagent
 
+import kotlinx.coroutines.launch
 import com.user.localagent.core.*
 import com.user.localagent.data.ChatRunRecord
 import com.user.localagent.data.ChatAccessScope
@@ -635,6 +636,34 @@ class GoalSegmentAutopilotTest {
         kotlinx.coroutines.runBlocking {clock.excluding {now=70_000}} // Owner approval wait is not active time.
         now=71_000;assertEquals(11_500L,clock.activeMs())
     }
+    @Test fun overlappingApprovalWaitsAreExcludedUntilTheLastWaitEnds() = kotlinx.coroutines.runBlocking {
+        var now = 0L
+        val clock = GoalActiveClock({ now })
+        val finishFirst = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val finishSecond = kotlinx.coroutines.CompletableDeferred<Unit>()
+
+        now = 2_000
+        val first = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            clock.excluding { finishFirst.await() }
+        }
+        now = 3_000
+        val second = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            clock.excluding { finishSecond.await() }
+        }
+
+        now = 5_000
+        finishFirst.complete(Unit)
+        first.join()
+        assertEquals(2_000L, clock.activeMs())
+
+        now = 7_000
+        second.cancel()
+        second.join()
+        assertEquals(2_000L, clock.activeMs())
+        now = 8_000
+        assertEquals(3_000L, clock.activeMs())
+    }
+
     @Test fun cumulativeToolBudgetIncludesAllEarlierSegmentsAndCurrentAttempts() {
         val history=(0 until 126).map {GoalLedgerEntry("past-${it/18}",it%18,step("old-$it"))}
         val binding=segment().copy(consumedToolCalls=126)

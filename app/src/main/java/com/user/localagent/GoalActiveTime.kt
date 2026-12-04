@@ -6,18 +6,28 @@ import kotlinx.serialization.json.*
 internal class GoalActiveClock(private val elapsed:()->Long={android.os.SystemClock.elapsedRealtime()},baselineMs:Long=0) {
     private val baseline=baselineMs.coerceIn(0,GoalSegmentBinding.MAX_DURATION_MS)
     private val start=elapsed()
-    private var excluded=0L
-    private var waitingSince:Long?=null
-    fun activeMs():Long {
-        val now=elapsed()
-        val waiting=waitingSince?.let {(now-it).coerceAtLeast(0)}?:0L
-        return (baseline+(now-start)-excluded-waiting).coerceIn(0,GoalSegmentBinding.MAX_DURATION_MS)
+    private val lock = Any()
+    private var excluded = 0L
+    private var waits = 0
+    private var waitingSince = 0L
+
+    fun activeMs(): Long = synchronized(lock) {
+        val now = elapsed()
+        val waiting = if (waits == 0) 0L else (now - waitingSince).coerceAtLeast(0)
+        (baseline + (now - start) - excluded - waiting).coerceIn(0, GoalSegmentBinding.MAX_DURATION_MS)
     }
-    suspend fun <T> excluding(block:suspend()->T):T {
-        if(waitingSince!=null)return block()
-        val since=elapsed();waitingSince=since
-        try {return block()}
-        finally {excluded+=(elapsed()-since).coerceAtLeast(0);waitingSince=null}
+
+    suspend fun <T> excluding(block: suspend () -> T): T {
+        synchronized(lock) {
+            if (waits++ == 0) waitingSince = elapsed()
+        }
+        try {
+            return block()
+        } finally {
+            synchronized(lock) {
+                if (--waits == 0) excluded += (elapsed() - waitingSince).coerceAtLeast(0)
+            }
+        }
     }
 }
 
