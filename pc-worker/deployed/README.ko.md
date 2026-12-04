@@ -4,6 +4,8 @@
 
 작업기 설치 폴더에는 `supervisor.py`, `worker/`, `python/`을 함께 둔다. 감독기는 자신의 설치 폴더를 작업기에 전달한다. 작업기를 직접 시작하거나 기존 설치 외부에서 초기 구성할 때는 `ZIPHAP_COMPUTE_HOME`에 절대 경로를 지정한다. 별도 지정이 없으면 사용자 로컬 데이터의 `ZipHap/Compute`를 사용한다. 기존 `ZipHap/Compute` 구조의 구성, 모델, 로그인 금고 및 옆의 `Data` 경로는 그대로 찾는다. 폴더만 준비한 상태에서는 모델이나 PC 공급자 로그인까지 설정되지 않는다.
 
+초기 페어링에는 OpenSSL이 필요하다. 설치 폴더의 `bin/openssl.exe`, 기존 Git의 OpenSSL, 시스템 경로 순서로 찾는다. 별도로 준비한 실행 파일을 쓰려면 `ZIPHAP_OPENSSL`에 절대 경로를 지정한다. 초기 구성이 중단되면 다시 실행할 수 있다. 이미 페어링된 인증서 또는 키가 빠졌다면 기존 연결 자료를 덮어쓰지 않고 오류를 표시한다.
+
 - 제외: 모델·런타임(`runtime*`, `llama-runtime`, `models`), 설정·토큰(`config.json`, `pairing.json`), 인증서·키, 기록 파일, `*.before-*` 백업.
 - 실행: `supervisor.py`가 로그인 시 시작되어 `server.py`를 `LOCALAPPDATA=D:\`로 띄우고 종료되면 다시 시작한다.
 - `patch_log_chat.py`: 2026-11-14 적용한 기록 보완(날짜, 2MB 교체, 이미지 진행 성공 기록 생략, 대화 성공·실패 기록) 패치. 이미 반영된 `server.py`에는 다시 적용되지 않는다.
