@@ -115,8 +115,15 @@ object SemanticRequestPlanning {
 
     fun allowedTools(plan: SemanticRequestPlan, availableTools: Set<String>): Set<String> {
         validate(plan, availableTools)
-        return toolClosure(plan.requiredTools, availableTools)
+        val required = toolClosure(plan.requiredTools, availableTools)
+        return if (plan.publicQuery.isNotBlank() && allowsPublicSearchFallback(plan.requiredTools, plan.sourceKind, plan.usesPrivateData, availableTools))
+            required + "search_web" else required
     }
+
+    internal fun allowsPublicSearchFallback(requiredTools: Set<String>, source: SemanticSourceKind,
+        usesPrivateData: Boolean, offered: Set<String>): Boolean =
+        requiredTools == setOf("read_webpage") && source == SemanticSourceKind.NONE &&
+            !usesPrivateData && "search_web" in offered
 
     fun toTaskGoal(plan: SemanticRequestPlan, stepBudget: Int = WorkSegments.STEP_BUDGET): TaskGoal {
         validate(plan, ToolRegistry.definitions.keys)
@@ -200,7 +207,11 @@ object SemanticRequestPlanning {
                 if (plan.sourceKind != SemanticSourceKind.NONE || effectiveTools.any { it in privateReads || it in intrinsicPrivateDataTools }) require(plan.usesPrivateData) { "로컬 자료를 읽는 작업은 개인 자료 사용을 명시해야 합니다." }
                 if (plan.requiredTools.any { it in searchTools }) {
                     require(plan.publicQuery.isNotBlank() && !plan.usesPrivateData && plan.sourceKind == SemanticSourceKind.NONE) { "개인 자료와 외부 검색은 자동 결합하지 않습니다." }
-                } else require(plan.publicQuery.isEmpty()) { "검색 도구 없이 외부 검색어를 사용할 수 없습니다." }
+                } else if (plan.publicQuery.isNotEmpty()) {
+                    require(allowsPublicSearchFallback(plan.requiredTools, plan.sourceKind, plan.usesPrivateData, ToolRegistry.definitions.keys)) {
+                        "이 계획에는 공개 대체 검색을 연결할 수 없습니다."
+                    }
+                }
             }
             SemanticAction.CLARIFY -> {
                 require(plan.question.isNotBlank()) { "CLARIFY에는 확인할 질문 한 가지가 필요합니다." }
