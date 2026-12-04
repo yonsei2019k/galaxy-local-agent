@@ -74,6 +74,23 @@ class AgentBridgeTests(unittest.TestCase):
     def phone_request(self, method, suffix="", body=None):
         return self.broker.dispatch_authenticated(method, self.url + suffix, self.owner, body, self.phone)
 
+    def test_registration_accepts_goal_tool_description_without_relaxing_other_text_bounds(self):
+        grant = self.grant | {"parentRunId": uid(), "phoneTools": [
+            clock_tool() | {"name": "create_goal", "description": "x" * 2428},
+        ]}
+        status, _ = self.broker.dispatch_authenticated("POST", self.base, grant["parentRunId"], grant)
+        self.assertEqual(201, status)
+
+        grant["parentRunId"] = uid()
+        grant["phoneTools"][0]["description"] = "x" * 3073
+        self.assertEqual((400, {"error": "TEXT_BOUND"}),
+                         self.broker.dispatch_authenticated("POST", self.base, grant["parentRunId"], grant))
+
+        grant["phoneTools"][0]["description"] = "Goal instructions."
+        grant["phoneTools"][0]["inputSchema"]["description"] = "x" * 2049
+        self.assertEqual((400, {"error": "TEXT_BOUND"}),
+                         self.broker.dispatch_authenticated("POST", self.base, grant["parentRunId"], grant))
+
     def agent_request(self, method, suffix="", body=None):
         return self.broker.dispatch_authenticated(method, self.url + suffix, self.owner, body, self.agent)
 

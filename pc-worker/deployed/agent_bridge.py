@@ -52,6 +52,7 @@ MAX_REJECTED_CALLS = 6
 _COUNTED_REJECTIONS = frozenset({"TOOL_NOT_OFFERED", "PRIVATE_IMAGE_WORKROOM", "PLAN_TOOL_NOT_SELECTED",
                                  "ARGUMENT_OBJECT", "BROWSER_RECOVERY_READ_ONLY", "RECALL_RECOVERY_READ_ONLY", "WORKSPACE_PROFILE"})
 MAX_PHONE_TOOLS = 128
+MAX_TOOL_DESCRIPTION_CHARS = 3072
 MAX_TTL_MS = 900_000
 PHONE_LEASE_MS = 30_000
 MAX_ARGUMENT_BYTES = 32_768
@@ -574,7 +575,7 @@ class AgentBridge:
             name = spec["name"]
             _require(type(name) is str and re.fullmatch(r"[a-z][a-z0-9_]{0,63}", name) is not None
                      and not name.startswith("pc_") and name not in catalog, "TOOL_NAME")
-            _text(spec["description"], 2048, True)
+            _text(spec["description"], MAX_TOOL_DESCRIPTION_CHARS, True)
             _schema(spec["inputSchema"])
             _require(spec["inputSchema"].get("type") == "object", "TOOL_SCHEMA_OBJECT")
             catalog[name] = copy.deepcopy(spec)
