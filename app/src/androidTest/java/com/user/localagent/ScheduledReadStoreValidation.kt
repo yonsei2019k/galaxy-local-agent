@@ -4,9 +4,12 @@ import androidx.room.Room
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
+import androidx.work.WorkInfo
 import androidx.work.await
 import com.user.localagent.core.DailyReadSchedule
 import com.user.localagent.core.ScheduledReadPolicy
+import com.user.localagent.core.ScheduledReadRequest
+import com.user.localagent.core.ScheduledReadToolCatalog
 import com.user.localagent.core.HarnessStep
 import com.user.localagent.core.ObservedToolOutcome
 import com.user.localagent.core.StepEvidence
@@ -23,6 +26,7 @@ import com.user.localagent.data.LocalRepository
 import com.user.localagent.data.ProjectSettings
 import java.security.SecureRandom
 import java.time.Instant
+import java.time.ZoneOffset
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
@@ -31,6 +35,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -38,7 +43,9 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 import org.junit.Assert.*
 import org.junit.Test
@@ -482,6 +489,62 @@ class ScheduledReadStoreValidation {
             assertTrue(chat.pendingScheduledReadWakeups().none { it.first == series.id })
             assertTrue(runCatching { chat.verifyScheduledRead(occurrence, room.id) }.exceptionOrNull() is CancellationException)
             assertTrue(runCatching { chat.writeRunAnswer(occurrence, "late answer") }.exceptionOrNull() is CancellationException)
+        }
+    }
+
+    @Test fun dailyClockRunsThroughWorkManagerAndArmsTheNextDay() = runBlocking(Dispatchers.IO) {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val app = (context.applicationContext as LocalAgentApplication).container
+        val chat = app.repository.chat
+        val system = WorkManager.getInstance(context)
+        val project = chat.createProject("QA daily clock ${UUID.randomUUID()}",
+            ProjectSettings(memoryMode = "off", useOwnerMemory = false, learnOwnerFacts = false))
+        val room = chat.createThread(project.id, "QA daily clock")
+        val owner = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+        val due = System.currentTimeMillis() + 10_000
+        val first = Instant.ofEpochMilli(due).atOffset(ZoneOffset.UTC)
+        val daily = DailyReadSchedule(first.toLocalTime().toString(), "UTC")
+        val create = ToolCall(UUID.randomUUID().toString(), ScheduledReadToolCatalog.CREATE, buildJsonObject {
+            put("title", "Daily clock fixture")
+            put("prompt", "Read the device time")
+            put("datetime", first.toString())
+            put("readTool", ScheduledReadPolicy.CLOCK_TOOL)
+            put(ScheduledReadToolCatalog.DAILY_ZONE, daily.zoneId)
+            put(ScheduledReadToolCatalog.CLOCK_RECEIPT_ONLY, true)
+        })
+        var scheduleId: String? = null
+        try {
+            val receipt = app.scheduledReads.execute(create, owner.id)
+            val id = Json.parseToJsonElement(receipt.content).jsonObject.getValue("scheduleId").jsonPrimitive.content
+            scheduleId = id
+            assertEquals(VerificationState.VERIFIED, receipt.verification)
+            val nextDue = daily.nextAfter(due)
+            val occurrence = ScheduledReadPolicy.occurrenceId(id, due)
+            val work = withTimeout(90_000L) {
+                system.getWorkInfosForUniqueWorkFlow("$id-at-$due").first { items ->
+                    items.any { it.state.isFinished }
+                }.single()
+            }
+            assertEquals(WorkInfo.State.SUCCEEDED, work.state)
+            assertEquals("completed", chat.run(occurrence)?.status)
+            assertNotNull(chat.assistantForRun(occurrence))
+            val saved = checkNotNull(chat.run(id))
+            assertEquals(nextDue, Json.decodeFromString<ScheduledReadRequest>(saved.contextJson).atEpochMillis)
+            val next = system.getWorkInfosForUniqueWork("$id-at-$nextDue").get(5, TimeUnit.SECONDS).single()
+            assertEquals(WorkInfo.State.ENQUEUED, next.state)
+        } finally {
+            withContext(NonCancellable) {
+                try {
+                    scheduleId?.let { id ->
+                        val cancel = ToolCall(UUID.randomUUID().toString(), ScheduledReadToolCatalog.CANCEL,
+                            buildJsonObject { put("scheduleId", id) })
+                        app.scheduledReads.execute(cancel, owner.id)
+                    }
+                } finally {
+                    chat.updateRun(owner.id, "completed")
+                    chat.deleteProject(project.id)
+                }
+            }
         }
     }
 
