@@ -3,7 +3,9 @@ package com.user.localagent.scheduling
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
+import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -12,6 +14,7 @@ import androidx.work.workDataOf
 import com.user.localagent.AppContainer
 import com.user.localagent.FailureLog
 import com.user.localagent.LocalAgentApplication
+import com.user.localagent.QueuedChatRequest
 import com.user.localagent.core.ScheduledReadPolicy
 import com.user.localagent.core.ScheduledGmailBinding
 import com.user.localagent.core.ScheduledReadRequest
@@ -143,15 +146,19 @@ internal class ScheduledReadWork(private val context: Context, private val app: 
 
     private suspend fun arm(id: String, time: Long, refreshDelay: Boolean) = withContext(Dispatchers.IO) {
         val record = app.repository.chat.run(id)
-        val dailyDue = record?.takeIf { it.status == ScheduledReadPolicy.SCHEDULED }?.let {
-            Json.decodeFromString<ScheduledReadRequest>(it.contextJson).takeIf { plan -> plan.daily != null }?.atEpochMillis
-        }
+        val registration = record?.takeIf { it.status == ScheduledReadPolicy.SCHEDULED }
+            ?.let { Json.decodeFromString<ScheduledReadRequest>(it.contextJson) }
+        val dailyDue = registration?.takeIf { it.daily != null }?.atEpochMillis
+        val needsNetwork = if (registration != null) registration.gmail != null else record?.let {
+            runCatching { QueuedChatRequest.fromJson(it.contextJson).scheduledGmail != null }.getOrDefault(false)
+        } == true
         val key = if (dailyDue == null) id else "$id-at-$dailyDue"
         val input = if (dailyDue == null) workDataOf(INPUT_ID to id) else workDataOf(INPUT_ID to id, INPUT_DUE to dailyDue)
         val builder = OneTimeWorkRequestBuilder<ScheduledReadWorker>()
             .setInputData(input)
             .setInitialDelay(((dailyDue ?: time) - System.currentTimeMillis()).coerceAtLeast(0), TimeUnit.MILLISECONDS)
             .setBackoffCriteria(BackoffPolicy.LINEAR, 30, TimeUnit.SECONDS)
+        if (needsNetwork) builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
         if (dailyDue != null) builder.addTag(dailyTag(id))
         check(withTimeoutOrNull(5_000) {
             val policy = if (refreshDelay) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP

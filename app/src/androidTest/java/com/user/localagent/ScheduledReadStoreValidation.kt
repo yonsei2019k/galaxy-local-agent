@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.WorkManager
 import androidx.work.WorkInfo
+import androidx.work.NetworkType
 import androidx.work.await
 import com.user.localagent.core.DailyReadSchedule
 import com.user.localagent.core.ScheduledReadPolicy
@@ -555,6 +556,7 @@ class ScheduledReadStoreValidation {
             assertEquals(nextDue, Json.decodeFromString<ScheduledReadRequest>(saved.contextJson).atEpochMillis)
             val next = system.getWorkInfosForUniqueWork("$id-at-$nextDue").get(5, TimeUnit.SECONDS).single()
             assertEquals(WorkInfo.State.ENQUEUED, next.state)
+            assertEquals(NetworkType.NOT_REQUIRED, next.constraints.requiredNetworkType)
         } finally {
             withContext(NonCancellable) {
                 try {
