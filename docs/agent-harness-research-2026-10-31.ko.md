@@ -123,3 +123,11 @@ python pc-worker/eval/hermes_tool_recovery.py <pinned-hermes-source> --python <p
 ### 2026-12-05 — 일반 업무의 비교 실행 기준
 
 일반 업무는 기존에 승인된 클라우드 실행 경로로만 평가한다. Hermes의 스크립트 기반 모의 공급자 시험은 실행 및 도구 결과 전달 확인에 사용한다. 실제 판단을 비교할 때는 양쪽에 같은 클라우드 모델과 합성 과제를 사용한다. 로컬 텍스트 비교는 종료했다. 당시 관측은 공개 대체 조회 과제를 만드는 데만 참고하며 제품의 클라우드 경로 성능으로 집계하지 않는다. 이미지 로컬 처리는 별도로 취급한다.
+
+### 같은 클라우드 모델 비교의 첫 결과
+
+`pc-worker/eval/hermes_cloud_comparison.py`로 기존 승인 실행기의 `gpt-6.2-sol`을 양쪽에 고정했다. 원래 주소의 404, 공개 검색, 대체 페이지, 총액과 확인 코드까지 같은 합성 자료를 사용했다. 두 실행기 모두 세 번 조회해 검증된 답을 반환했다. 집합은 16.36초, Hermes는 41.20초였다. 이번 Hermes 연결은 단계마다 클라우드 CLI를 새로 호출하므로 이 차이를 제품 속도 순위로 사용하지 않는다. 실제 웹·폰 앱이나 로컬 모델은 사용하지 않았다.
+
+```text
+python pc-worker/eval/hermes_cloud_comparison.py --hermes-source <pinned-source> --hermes-python <venv-python> --provider-config <authorized-profile> --model gpt-6.2-sol
+```

@@ -18,13 +18,25 @@ BASELINE_FILES = {
     "agent/conversation_loop.py": "488ea4c2ea603e5170873c406d8ba3da6cbe76e85519bb2eac9613a13c3d53b1",
     "tools/registry.py": "41814cb3e106dd2b0ddecb2b3231d83c6a827a5855d7063ffbdb23cee91abe54",
 }
-READ = "read_webpage"
+READ = "open_pc_browser_page"
 SEARCH = "search_web"
 PRIMARY = "https://lodging.example.invalid/old"
 ALTERNATE = "https://lodging.example.invalid/current"
 VALID_TOOLS = {READ, SEARCH}
 REQUEST = (f"{PRIMARY}의 숲마루 B형 숙소 총액과 출처 확인 코드를 알려 주세요. "
            "이전 주소가 닫혔다면 현재 자료를 찾아 확인해 주세요.")
+
+
+def tool_definitions():
+    return [
+        {"name": name, "description": description,
+         "parameters": {"type": "object", "properties": {key: {"type": "string"}},
+                        "required": [key], "additionalProperties": False}}
+        for name, key, description in (
+            (READ, "url", "Open a known public HTTPS page and return its visible facts."),
+            (SEARCH, "query", "Search public sources and return result URLs."),
+        )
+    ]
 
 
 def observe(tool, args):
@@ -125,13 +137,8 @@ def worker(source, profile, endpoint):
         effects.append(observed)
         return json.dumps(value, ensure_ascii=False)
 
-    for name, key, description in (
-        (READ, "url", "Read visible facts from a known public HTTPS page."),
-        (SEARCH, "query", "Search public sources and return result URLs."),
-    ):
-        schema = {"name": name, "description": description,
-                  "parameters": {"type": "object", "properties": {key: {"type": "string"}},
-                                 "required": [key], "additionalProperties": False}}
+    for schema in tool_definitions():
+        name = schema["name"]
         registry.register(name, "ziphap_fixture", schema, partial(read, name))
     agent = AIAgent(model="fixture-model", provider="custom", api_mode="chat_completions",
                     base_url=f"{endpoint}/v1", api_key="fixture-only",
