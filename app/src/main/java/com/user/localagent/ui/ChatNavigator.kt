@@ -361,7 +361,7 @@ internal fun toolLabel(name:String)=when(name){
     "wait_for_goal_condition"->"다음 확인 예약"
     "save_browser_pdf","save_public_pdf"->"PDF 저장"
     "send_gmail_message","reply_gmail_message"->"Gmail 발송"
-    "search_gmail_messages","read_gmail_message"->"Gmail 메일 확인"
+    "search_gmail_messages","read_gmail_message","list_gmail_headlines"->"Gmail 메일 확인"
     "create_google_calendar_event"->"구글 캘린더 일정 등록"
     "list_google_calendar_events"->"구글 캘린더 일정 확인"
     "get_current_datetime"->"현재 날짜·시간";"list_project_files"->"프로젝트 파일 목록";"read_project_file"->"프로젝트 파일 읽기";"write_project_file"->"프로젝트 파일 저장"
