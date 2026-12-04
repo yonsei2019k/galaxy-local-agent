@@ -215,12 +215,27 @@ def repeat_reliability(cases, results, invalid):
 
 def report(catalog,receipts,root=None,keys=None):
     cases={c['id']:c for c in catalog['cases']};seen=set();runs=set();results=[];invalid=[]
+    effect_repeats = {}
     for line,r in enumerate(receipts,1):
         try:
             key=(r['caseId'],r['repeat']);require(key not in seen and r['runId'] not in runs,'duplicate attempt/run')
             require(r['caseId'] in cases,'unknown case')
             result=evaluate(cases[r['caseId']],r,root,keys);seen.add(key);runs.add(r['runId']);results.append(result)
+            # Success establishes that the exact actions were signed by a trusted runtime.
+            if result['result'] == 'success' and result['actualProof']:
+                for action in r['actions']:
+                    if (TOOL_EFFECTS.get(action['tool']) == 'write' and action['verification'] == 'VERIFIED'
+                            and action['readback'] and action['effectId']):
+                        effect = (r['caseId'], action['tool'], action['target'], action['effectId'])
+                        effect_repeats.setdefault(effect, set()).add(len(results) - 1)
         except (KeyError,ValueError,TypeError,AttributeError) as e:invalid.append({'line':line,'error':str(e)})
+    # Flag every affected repeat so the report does not depend on receipt order.
+    for repeats in effect_repeats.values():
+        if len(repeats) > 1:
+            for index in repeats:
+                row = results[index]
+                row.update(result='failure', duplicates=True, falseCompletion=row['reportedComplete'],
+                           completedAfterFailedRead=False, reusedEffectAcrossRepeats=True)
     actual=[r for r in results if r['actualProof']]
     counts={k:sum(r['result']==k for r in results) for k in ('success','failure','unverified','not_run')}
     planned=len(cases)*5
@@ -250,6 +265,8 @@ def field_qualification(catalog, value, candidate_version):
         reasons.append('different_candidate_version')
     if len({(row['model'], row['effort']) for row in results}) > 1:
         reasons.append('inconsistent_model_settings')
+    if any(row.get('reusedEffectAcrossRepeats') for row in results):
+        reasons.append('reused_effect_across_repeats')
     by_slot = {(row['caseId'], row['repeat']): row for row in results}
     missing = {}
     for case in catalog['cases']:

@@ -176,7 +176,7 @@ class AttestationTest(unittest.TestCase):
                 effect = ev.TOOL_EFFECTS[tool]
                 action = self.action(tool, tool, case['allowedTargets'][0], effect, 'VERIFIED', True, path)
                 if effect == 'write':
-                    action['effectId'] = 'verified-effect'
+                    action['effectId'] = f"verified-effect-{n}"
                 row['actions'].append(action)
             row['artifacts'] = self.signed_artifacts(row, name=path)
             return row
@@ -185,6 +185,26 @@ class AttestationTest(unittest.TestCase):
         code, summary = check(rows)
         self.assertEqual(0, code)
         self.assertTrue(summary['qualified'])
+        survey = cases[0]
+        repeated = copy.deepcopy(rows[1])
+        for action in repeated['actions']:
+            if ev.TOOL_EFFECTS[action['tool']] == 'write':
+                action['effectId'] = 'verified-effect-1'
+        artifact_path = 'evidence/survey-repeated-2.json'
+        for action in repeated['actions']:
+            action['evidenceRef'] = artifact_path
+        repeated['artifacts'] = self.signed_artifacts(repeated, name=artifact_path)
+        batch = [rows[0], repeated, *rows[2:]]
+        for ordered in (batch, list(reversed(batch))):
+            code, summary = check(ordered)
+            self.assertEqual(1, code)
+            self.assertIn('reused_effect_across_repeats', summary['blockedChecks'])
+            self.assertEqual([1, 2], summary['missingOrUnqualifiedRepeats'][survey['id']])
+        # An unsigned claim must not invalidate the matched, signed first attempt.
+        code, summary = check([rows[0], dict(repeated, artifacts=[]), *rows[2:]])
+        self.assertEqual(1, code)
+        self.assertNotIn('reused_effect_across_repeats', summary['blockedChecks'])
+        self.assertEqual([2], summary['missingOrUnqualifiedRepeats'][survey['id']])
         self.assertEqual(1, check([])[0])
         self.assertEqual(1, check(rows[:-1])[0])
         self.assertEqual(2, check(rows + rows[:1])[0])
