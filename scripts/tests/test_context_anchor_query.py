@@ -19,7 +19,7 @@ class ContextAnchorQueryTest(unittest.TestCase):
         self.db = sqlite3.connect(":memory:")
         self.addCleanup(self.db.close)
         self.db.executescript("""
-            CREATE TABLE messages (id TEXT PRIMARY KEY, threadId TEXT NOT NULL, role TEXT NOT NULL);
+            CREATE TABLE messages (id TEXT PRIMARY KEY, threadId TEXT NOT NULL, role TEXT NOT NULL, text TEXT NOT NULL);
             CREATE TABLE chat_branch_messages (
                 branchId TEXT NOT NULL, messageId TEXT NOT NULL, position INTEGER NOT NULL,
                 PRIMARY KEY (branchId, messageId),
@@ -27,13 +27,15 @@ class ContextAnchorQueryTest(unittest.TestCase):
             );
         """)
 
-    def row(self, identifier, position, *, branch="current", thread="room", role="user"):
-        self.db.execute("INSERT INTO messages VALUES (?,?,?)", (identifier, thread, role))
+    def row(self, identifier, position, *, branch="current", thread="room", role="user", text=None):
+        content = identifier if text is None else text
+        self.db.execute("INSERT INTO messages VALUES (?,?,?,?)", (identifier, thread, role, content))
         self.db.execute("INSERT INTO chat_branch_messages VALUES (?,?,?)", (branch, identifier, position))
 
-    def load(self, anchor="queued", branch="current", thread="room"):
+    def load(self, anchor="queued", branch="current", thread="room", owner_term=None):
         result = self.db.execute(dao_query(), {
             "anchorMessageId": anchor, "branchId": branch, "threadId": thread, "limit": 32,
+            "ownerTerm": owner_term,
         })
         # This is the order supplied to captureCloudContext by ChatStore.
         return [row[0] for row in reversed(result.fetchall())]
@@ -76,6 +78,15 @@ class ContextAnchorQueryTest(unittest.TestCase):
         self.assertEqual([f"past-{i}" for i in range(74, 114)], chronological[:-6])
         self.assertEqual([f"past-{i}" for i in range(114, 120)], chronological[-6:])
 
+    def test_owner_search_stays_before_the_anchor_and_excludes_assistant_text(self):
+        self.row("prior-owner", 1, text="An Exact Needle")
+        self.row("prior-assistant", 2, role="assistant", text="an exact needle")
+        self.row("unrelated-owner", 3, text="other")
+        self.row("queued", 4)
+        self.row("later-owner", 5, text="an exact needle")
+        self.row("fork-owner", 1, branch="fork", text="an exact needle")
+        self.assertEqual(["prior-owner"], self.load(owner_term="exact needle"))
+        self.assertEqual(["prior-owner", "prior-assistant", "unrelated-owner"], self.load())
     def test_missing_wrong_branch_wrong_room_and_assistant_anchors_fail_closed(self):
         self.row("before", 0)
         self.row("fork-anchor", 1, branch="fork")
