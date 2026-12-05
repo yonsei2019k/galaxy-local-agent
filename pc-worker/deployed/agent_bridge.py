@@ -1147,7 +1147,7 @@ class AgentBridge:
                                    and (c.payload_digest == payload or
                                         (calculation is not None and _recovery_calculation_key(c.arguments) == calculation))
                                    for c in s.calls.values()):
-                                s.rejected_calls += 1  # No new call or revision for a verified duplicate.
+                                # This authorized read already has a receipt. Only invalid calls consume the rejection budget.
                                 return 200, {"callId": cid, "state": "SKIPPED", "reason": "RECOVERY_READ_REPEAT"}
                             _require(tool in s.read_recovery_tools, "PLAN_TOOL_NOT_SELECTED", 403)
                     except BridgeError as rejected:
