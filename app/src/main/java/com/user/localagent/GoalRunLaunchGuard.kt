@@ -434,7 +434,8 @@ internal fun goalParentRestarted(parent:ChatRunRecord)=parent.status=="interrupt
 
 /**
  * The one effect rule every goal caller uses. An interrupted run can never start another effect, so its record
- * need not be closed; it still needs no in-flight call and no uncertainty. Every other run needs a closed record.
+ * need not be closed. A pending read can be discarded only after matching its journaled, non-mutating contract.
+ * Other unresolved effects still block recovery. Runs without a process restart keep their existing closure checks.
  */
 internal fun goalRunEffectsUnresolved(row:ChatRunRecord,scopeKey:String):Boolean=goalNativeEffectsUnresolved(row,scopeKey,requireClosed=!goalParentRestarted(row))
 

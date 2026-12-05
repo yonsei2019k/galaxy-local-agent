@@ -1,5 +1,9 @@
 # Device validation
 
+## S26 interrupted public read recovered across app processes (2026-12-05)
+
+Signed Android candidate `ef044115` based on 2220. The first process saved a verified synthetic public result to SQLCipher, began a second public read in the real Rust journal, and exited without saving a result for that call. A separate Android instrumentation process used production interrupted-run recovery and scope validation. It retained the first reading, omitted the unfinished read from the evidence, and accepted the bound successor for the same goal. Phase times were 0.937 and 0.666 seconds. No website, model, or external effect was executed during this fixture. The fixture was removed and the official 0.2.118 app and original QA APK were restored by hash.
+
 ## S26 public-site quotation after an unavailable first source (2026-12-05)
 
 The fixture paused the original scoped goal at an offline checkpoint, then let the real PC model resume after the scheduler registered one retry. The first official URL returned 404. The model was given the approved site and the subject, and selected a replacement page without a preselected alternative address. The fixture independently checked the answer's date and official source. The public-read tools were the only tools in scope.
