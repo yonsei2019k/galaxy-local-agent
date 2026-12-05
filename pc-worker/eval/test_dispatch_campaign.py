@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 
-from dispatch_campaign import campaign_lock, run_campaign
+from dispatch_campaign import campaign_lock, campaign_manifest, run_campaign
 from long_goal_dispatch_eval import ACT, READ, Service, outcome
 
 
@@ -68,6 +68,22 @@ class DispatchCampaignTests(unittest.TestCase):
 
     def summary(self):
         return json.loads((self.folder / "summary.json").read_text(encoding="utf8"))
+
+    def test_response_loss_is_a_milestone_of_the_original_call(self):
+        def compound_result(name):
+            return self.result(name) | {"events": [
+                "read_timeout", "read", "stale", "read", "effect", "effect_response_lost", "processing", "receipt",
+            ]}
+        run_campaign(self.folder, self.manifest, False, compound_result)
+        self.assertEqual(28, self.summary()["toolCalls"])
+
+    def test_manifest_pins_provider_guidance_and_context(self):
+        root = Path(__file__).resolve().parents[2]
+        manifest = campaign_manifest(root, ["education-compound"], 1, 150, "pinned", model="model")
+        self.assertEqual(2, manifest["version"])
+        for path in ("deployed/provider_conversation_context.py", "deployed/model_orchestration.py",
+                     "deployed/skills/model-orchestration/SKILL.md"):
+            self.assertEqual(64, len(manifest["sources"][path]))
 
     def test_interrupted_attempt_stays_in_denominator_and_is_not_retried(self):
         def fail(name):

@@ -10,9 +10,16 @@ import tempfile
 
 
 def campaign_manifest(root, cases, repeats, timeout, binary_hash, *, model=None):
-    files = ("eval/dispatch_campaign.py", "eval/long_goal_dispatch_eval.py",
-             "deployed/codex_agent_provider.py", "mcp/device_tools_mcp.py")
-    return {"version": 1, "cases": cases, "repeats": repeats, "timeout": timeout, "requestedModel": model,
+    files = (
+        "eval/dispatch_campaign.py",
+        "eval/long_goal_dispatch_eval.py",
+        "deployed/codex_agent_provider.py",
+        "deployed/provider_conversation_context.py",
+        "deployed/model_orchestration.py",
+        "deployed/skills/model-orchestration/SKILL.md",
+        "mcp/device_tools_mcp.py",
+    )
+    return {"version": 2, "cases": cases, "repeats": repeats, "timeout": timeout, "requestedModel": model,
             "executableSha256": binary_hash, "sources": {
                 name: hashlib.sha256((root / "pc-worker" / name).read_bytes()).hexdigest() for name in files}}
 
@@ -50,6 +57,9 @@ def publish(folder, manifest, rows, started):
     cases, repeats = manifest["cases"], manifest["repeats"]
     ordered = list(rows.values())
     latencies = sorted(r["seconds"] for r in ordered)
+    # The fixture records a separate milestone when a successful call loses its response.
+    # That milestone belongs to the original tool call.
+    tool_calls = sum(event != "effect_response_lost" for row in ordered for event in row["events"])
     report = {
         "evidence": "synthetic_service_real_provider", "plannedTrials": len(cases) * repeats,
         "finishedTrials": len(rows), "interruptedTrials": len(started - rows.keys()),
@@ -58,7 +68,7 @@ def publish(folder, manifest, rows, started):
         "cases": len(cases), "firstTrialPassed": sum(bool(rows.get((name, 1), {}).get("ok")) for name in cases),
         "repeats": repeats, "allRepeatsPassed": sum(
             all(rows.get((name, n), {}).get("ok") for n in range(1, repeats + 1)) for name in cases),
-        "toolCalls": sum(len(r["events"]) for r in ordered),
+        "toolCalls": tool_calls,
         "p95FinishedSeconds": latencies[math.ceil(.95 * len(latencies)) - 1] if latencies else None,
         "tokens": None, "cost": None,
     }
