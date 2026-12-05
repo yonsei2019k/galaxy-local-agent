@@ -1143,7 +1143,16 @@ class AgentBridgePlanTests(unittest.TestCase):
         recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone)
         self.assertEqual([], recovery["completedReadTools"])
         self.assertEqual(["get_current_datetime"], recovery["remainingReads"])
-        self.assertEqual(202, self.propose()[1][0])
+        retry, (status, _) = self.propose()
+        self.assertEqual(202, status)
+        _, ack = self.claim(retry)
+        self.post_result(retry, ack, verified("confirmed result on the second lookup"))
+        final = self.broker.read_recovery_context(self.owner, self.sid, self.phone, settled_only=True)
+        self.assertIsNotNone(final)
+        self.assertTrue(final["readObservationsComplete"])
+        self.assertEqual([], final["failedReadTools"])
+        self.assertEqual([], final["acceptedTools"])
+        self.assertEqual("confirmed result on the second lookup", final["observedReads"][0]["result"])
 
     def test_terminal_gap_preserves_mixed_read_evidence_and_fences_remaining_tools(self):
         self.owner = self.grant["parentRunId"] = uid()

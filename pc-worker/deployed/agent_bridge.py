@@ -754,8 +754,8 @@ class AgentBridge:
             recall_plan = bool(required & OWNER_RECALL_READS)
             if recall_plan and (session.profile != "phone-only" or not required <= reads):
                 return None
-            failed, observed, verified_tools = [], [], set()
-            unresolved_reads = set()
+            observed, verified_tools = [], set()
+            unresolved_reads = {}
             for call in session.calls.values():
                 if (call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result
                         or call.tool not in reads):
@@ -764,13 +764,13 @@ class AgentBridge:
                 if call.result["success"] and call.result["verification"] == "VERIFIED" and not call.result["effectNotApplied"]:
                     observed.append(entry | {"result": call.result["content"]})
                     verified_tools.add(call.tool)
-                    unresolved_reads.discard(call.payload_digest)
+                    unresolved_reads.pop(call.payload_digest, None)
                 elif (not call.result["success"] and call.result["verification"] == "FAILED" and
                       (call.result["effectNotApplied"] or call.tool in FAILED_READS_HAVE_NO_EFFECT)):
-                    failed.append(entry)
-                    unresolved_reads.add(call.payload_digest)
+                    unresolved_reads[call.payload_digest] = entry
                 else:
                     return None
+            failed = list(unresolved_reads.values())
             read_only = required <= reads
             all_required_reads_verified = required <= verified_tools
             read_budget_exhausted = len(session.calls) >= session.max_calls
@@ -795,8 +795,10 @@ class AgentBridge:
                           or session.tools[name]["inputSchema"].get("oneOf")]
             if failed:
                 alternates = [name for name in alternates if name in PUBLIC_WEB_READS] if required <= PUBLIC_WEB_READS else []
+            if reconsider_public_read_question and required <= PUBLIC_WEB_READS and not failed:
+                return None  # There is no unresolved public lookup to reconsider.
             question_has_unresolved_public_read = (
-                reconsider_public_read_question and bool(unresolved_reads) and required <= PUBLIC_WEB_READS
+                reconsider_public_read_question and bool(failed) and required <= PUBLIC_WEB_READS
             )
             continue_alternate = ((continue_partial_reads or question_has_unresolved_public_read)
                                   and before_plan and not settled_only
