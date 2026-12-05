@@ -21,7 +21,7 @@ import com.user.localagent.benchmark.RuntimeGate
 import com.user.localagent.ui.ImageStudioPanel
 import com.user.localagent.ui.ZipHapTheme
 import com.user.localagent.ui.ZipHapTokens
-import com.user.localagent.ui.ZipScreenTitle
+import com.user.localagent.ui.ZipLargeTitle
 
 /** Image-only launcher. Original image work remains in the primary app's private data. */
 class LocalImageActivity : ComponentActivity() {
@@ -45,7 +45,7 @@ class LocalImageActivity : ComponentActivity() {
                     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
                         .padding(horizontal = ZipHapTokens.Gutter)) {
                         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
-                            ZipScreenTitle("집합 로컬 이미지")
+                            ZipLargeTitle("집합 로컬 이미지")
                             Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             TextButton(enabled = !imageState.running && !helperPreparing, onClick = {
                                 if (!app.imageStudio.state.value.running) helperOpen = true
