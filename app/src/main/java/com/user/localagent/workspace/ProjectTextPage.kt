@@ -4,6 +4,9 @@ import com.user.localagent.core.ToolCall
 import com.user.localagent.core.ProjectPaths
 import kotlinx.serialization.json.*
 
+internal const val PROJECT_FILE_VERSION_CHANGED="PROJECT_FILE_VERSION_CHANGED"
+internal class ProjectFileVersionChanged:IllegalStateException("파일의 내용이 바뀌었어요. 이전 버전의 해시를 빼고 새 파일을 처음부터 읽어 주세요.")
+
 internal data class ProjectTextPage(
     val text:String, val offset:Int, val totalChars:Int,
     val firstLineComplete:Boolean, val lastLineComplete:Boolean,

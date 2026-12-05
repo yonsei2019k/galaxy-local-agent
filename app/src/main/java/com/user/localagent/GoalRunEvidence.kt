@@ -1,6 +1,7 @@
 package com.user.localagent
 
 import com.user.localagent.core.*
+import com.user.localagent.workspace.PROJECT_FILE_VERSION_CHANGED
 import com.user.localagent.workspace.ProjectTextPage
 import kotlinx.serialization.json.*
 import java.security.MessageDigest
@@ -260,23 +261,49 @@ private fun projectQuotePath(criterion:GoalCriterion,step:HarnessStep):String? {
 private fun pagedProjectReadProof(arguments:JsonObject,progress:String?):String? =
     progress?.let {goalDigest("project-quote-page-v1\n"+goalCanonical(arguments)+"\n"+it)}
 
+private fun projectQuoteReset(step:HarnessStep):Boolean =
+    step.tool=="read_project_file" &&
+        (step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied &&
+            step.evidence.summary==PROJECT_FILE_VERSION_CHANGED ||
+            step.arguments["offset"]==JsonPrimitive(0) && exactReadStepMatches(step,"read_project_file") &&
+                step.evidence.outcomeProof!=null)
+
+/** A reset or refusal to continue an old snapshot invalidates all earlier evidence for that path only. */
+private fun currentProjectQuoteEntries(entries:List<GoalLedgerEntry>):List<GoalLedgerEntry> {
+    val restarted=mutableSetOf<JsonElement>()
+    return entries.asReversed().filter {entry->
+        val step=entry.step
+        if(step.tool!="read_project_file")return@filter false
+        val path=step.arguments["path"]?:return@filter false
+        if(path in restarted)return@filter false
+        if(projectQuoteReset(step))restarted+=path
+        exactReadStepMatches(step,"read_project_file")
+    }
+}
+
 /** Only the delivered answer can establish that the read was reported. The model cannot mark it via verify_goal_criterion. */
 internal fun reconcileReportedProjectQuotes(request:QueuedChatRequest,goal:GoalDefinition,answer:String):GoalDefinition {
     if(goal.status!=GoalStatus.ACTIVE || request.goalSegment==null ||
         request.goal?.let {sameGoalWork(it,goal)}!=true || goal.linkedRunIds.lastOrNull()!=request.runId)return goal
-    if(goal.criteria.none {it.status==GoalCriterionStatus.PENDING&&it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})return goal
+    if(goal.criteria.none {it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE &&
+            it.status in setOf(GoalCriterionStatus.PENDING,GoalCriterionStatus.VERIFIED)})return goal
     val reportedLines=answer.lineSequence().map {it.trim().removePrefix("> ").trim()}.toSet()
     val reportedDigests=reportedLines.filter(GoalProjectQuoteWitness::isEligibleLine)
         .map {JsonPrimitive(goalDigest(it))}.toSet()
-    val entries=completedGoalLedger(request).asReversed()
+    val entries=currentProjectQuoteEntries(completedGoalLedger(request))
     return goal.copy(criteria=goal.criteria.map {criterion->
-        if(criterion.status!=GoalCriterionStatus.PENDING || criterion.proofTarget?.kind!=GoalProofKind.PROJECT_FILE_QUOTE)
+        if(criterion.status !in setOf(GoalCriterionStatus.PENDING,GoalCriterionStatus.VERIFIED) ||
+            criterion.proofTarget?.kind!=GoalProofKind.PROJECT_FILE_QUOTE)
             return@map criterion
+        if(criterion.status==GoalCriterionStatus.VERIFIED && entries.any {entry->
+                projectQuotePath(criterion,entry.step)!=null &&
+                    entry.step.evidence.auditId?.let {"tool-run:$it" in criterion.evidence}==true
+            })return@map criterion
         val matched=entries.firstOrNull {entry->
             val path=projectQuotePath(criterion,entry.step)?:return@firstOrNull false
             entry.step.evidence.auditId!=null && "`$path`" in answer &&
                 reportedProjectLine(request,entry,path,reportedLines,reportedDigests)
-        }?:return@map criterion
+        }?:return@map criterion.copy(status=GoalCriterionStatus.PENDING,evidence=emptyList())
         criterion.copy(status=GoalCriterionStatus.VERIFIED,evidence=listOf("tool-run:${matched.step.evidence.auditId}"))
     })
 }
@@ -344,11 +371,15 @@ internal fun reconcileExactReadCriteria(request:QueuedChatRequest,goal:GoalDefin
 internal fun goalCompletionProofsMatch(request:QueuedChatRequest,goal:GoalDefinition):Boolean {
     if(!goal.completionReady)return false
     val audits=goalCriterionEvidence(request,request.previousSteps)
+    val currentQuotes=if(goal.criteria.any {it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})
+        currentProjectQuoteEntries(completedGoalLedger(request)).mapNotNull {it.step.evidence.auditId}.toSet()
+    else emptySet()
     return goal.criteria.all {criterion->
         criterion.status==GoalCriterionStatus.USER_CONFIRMED||
             criterion.evidence.any {ref->audits[ref.removePrefix("tool-run:")]?.let {step->
                 if(criterion.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE)
-                    criterion.status==GoalCriterionStatus.VERIFIED && ref.startsWith("tool-run:") && projectQuotePath(criterion,step)!=null
+                    criterion.status==GoalCriterionStatus.VERIFIED && ref.startsWith("tool-run:") &&
+                        ref.removePrefix("tool-run:") in currentQuotes && projectQuotePath(criterion,step)!=null
                 else goalCriterionMatches(criterion,step,goal)
             }==true}
     }
@@ -398,6 +429,7 @@ internal class GoalObservationIndex private constructor(private val bits:java.ut
 
 /** Older encrypted Room rows remain authoritative for replay checks and any compacted result. */
 private fun goalLedgerPins(entries:List<GoalLedgerEntry>,goal:GoalDefinition):Set<GoalLedgerEntry> = buildSet {
+    addAll(entries.asReversed().filter {projectQuoteReset(it.step)}.distinctBy {it.step.arguments["path"]})
     for(criterion in goal.criteria) {
         if(criterion.status==GoalCriterionStatus.USER_CONFIRMED)continue
         add(entries.lastOrNull {entry->
@@ -432,7 +464,7 @@ internal fun compactGoalLedger(entries:List<GoalLedgerEntry>,archived:GoalObserv
     val tailStart=(entries.size-WorkSegments.STEP_BUDGET).coerceAtLeast(0)
     val legacy=entries.filterIndexed {index,entry->
         val step=entry.step
-        index>=tailStart || entry===latestBrowserRead || step.evidence.outcomeProof!=null ||
+        index>=tailStart || entry===latestBrowserRead || step.evidence.outcomeProof!=null || projectQuoteReset(step) ||
             !ToolReadPolicy.isReadOnly(step.tool) && (step.evidence.state!=VerificationState.VERIFIED || step.tool=="patch_note")
     }
     val retained=if(fits(legacy))legacy else {

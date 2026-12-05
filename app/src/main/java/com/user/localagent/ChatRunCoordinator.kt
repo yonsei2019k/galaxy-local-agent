@@ -1468,7 +1468,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         goal:GoalDefinition,parent:ChatRunRecord,request:QueuedChatRequest):GoalDefinition {
         if(parent.status!="completed"||parent.errorCode!=null)return goal
         val exact=reconcileExactReadCriteria(request,goal)
-        if(exact==goal && goal.criteria.none {it.status==GoalCriterionStatus.PENDING &&
+        if(exact==goal && goal.criteria.none {it.status in setOf(GoalCriterionStatus.PENDING,GoalCriterionStatus.VERIFIED) &&
                     it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})return goal
         val receipt=Json.parseToJsonElement(parent.contextJson).jsonObject["externalAgentReceipt"] as? JsonObject?:return goal
         if(receipt["sessionClosed"]!=JsonPrimitive(true)||receipt["toolFreeAnswer"]!=JsonPrimitive(false))return goal

@@ -46,6 +46,9 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineParentPagesThroughALargeDiscoveredFile() =
         verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true,quoteSource=true,lateQuote=true,pagedQuote=true)
 
+    @Test fun scopedOfflineParentRestartsAfterTheProjectFileChanges() =
+        verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true,quoteSource=true,lateQuote=true,pagedQuote=true,versionChange=true)
+
     @Test fun scopedOfflineGoalReadsOfficialWebFallbackAfterTheFirstSourceFails() =
         verifyRecovery(firstFileMissing=false,publicPage=true)
 
@@ -64,6 +67,7 @@ class LiveGoalRegisterRecoveryCanary {
         quoteSource:Boolean=false,
         lateQuote:Boolean=false,
         pagedQuote:Boolean=false,
+        versionChange:Boolean=false,
         publicPage:Boolean=false,
         reconnectWake:ReconnectWake?=null,
     ) = runBlocking(Dispatchers.IO) {
@@ -101,6 +105,7 @@ class LiveGoalRegisterRecoveryCanary {
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
         val body=if(lateQuote)List(if(pagedQuote)137 else 24) {"Earlier log line ${it+1}: verified the facility equipment before opening."}
             .joinToString("\n",postfix="\n$secret") else secret
+        val initialBody=if(versionChange)body.replace(secret,"CHECK-OLD-FIXTURE-SENTINEL") else body
         val allowed=when {
             publicPage -> setOf("read_webpage")
             discoverBackup -> setOf("read_project_file","list_project_files")
@@ -116,7 +121,7 @@ class LiveGoalRegisterRecoveryCanary {
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
             if(discoverBackup)workspace.write(archivedFile,"Superseded confirmation")
-            if(!publicPage)workspace.write(file,body)
+            if(!publicPage)workspace.write(file,initialBody)
             val proof=when {
                 quoteSource -> GoalProofTarget(GoalProofKind.PROJECT_FILE_QUOTE,".")
                 blindBackup -> null
@@ -239,6 +244,7 @@ class LiveGoalRegisterRecoveryCanary {
                 }
                 status("one_retry_registered")
                 var lastProgress=""
+                var versionChanged=false
                 withTimeout(if(headless && !pagedQuote)220_000L else if(headless)290_000L else 420_000L) {
                     while(true) {
                         val (liveGoal,rows)=coordinator.goalMutation.withLock {
@@ -256,6 +262,7 @@ class LiveGoalRegisterRecoveryCanary {
                         var initialFullAttempt=false
                         var nextFileOffset:Int?=0
                         var filePageCount=0
+                        var versionRefused=false
                         for((index,id) in chain.drop(1).withIndex()) {
                             val row=rows.getValue(id)
                             val child=requireGoalRunBinding(liveGoal,row)
@@ -317,6 +324,15 @@ class LiveGoalRegisterRecoveryCanary {
                                 check(step.arguments["path"]==JsonPrimitive(file))
                                 check(!firstFileMissing || missingRead) { "Backup was read before the primary attempt" }
                                 check(!discoverBackup || listedBackups) { "Backup was read before its folder was inspected" }
+                                if(versionChange && step.evidence.summary==com.user.localagent.workspace.PROJECT_FILE_VERSION_CHANGED) {
+                                    check(versionChanged && step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied)
+                                    check(step.arguments["expectedSha256"]==JsonPrimitive(goalDigest(initialBody)))
+                                    versionRefused=true
+                                    nextFileOffset=0
+                                    filePageCount=0
+                                    readSource=null
+                                    continue
+                                }
                                 if(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied) {
                                     if(pagedQuote){
                                         val offset=step.arguments["offset"]?.jsonPrimitive?.int
@@ -325,9 +341,16 @@ class LiveGoalRegisterRecoveryCanary {
                                             initialFullAttempt=true
                                         } else {
                                             check(offset==nextFileOffset && step.evidence.outcomeProof!=null)
-                                            if(offset>0)check(step.arguments["expectedSha256"]==JsonPrimitive(goalDigest(body)))
-                                            nextFileOffset=com.user.localagent.workspace.ProjectTextPage.slice(body,offset).nextOffset
+                                            val version=if(versionRefused)body else initialBody
+                                            if(offset>0)check(step.arguments["expectedSha256"]==JsonPrimitive(goalDigest(version)))
+                                            nextFileOffset=com.user.localagent.workspace.ProjectTextPage.slice(version,offset).nextOffset
                                             filePageCount++
+                                            if(versionChange && offset==0 && !versionChanged) {
+                                                check(workspace.read(file)==initialBody)
+                                                workspace.write(file,body,goalDigest(initialBody))
+                                                versionChanged=true
+                                                status("fixture_version_changed_after_first_page")
+                                            }
                                             if(nextFileOffset==null)readSource=id
                                         }
                                     } else {
@@ -383,6 +406,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 if(quoteSource){check(listedRoot);status("discovered_source_quote_goal_complete")}
                                 if(lateQuote)status("late_source_quote_goal_complete")
                                 if(pagedQuote){check(filePageCount>=3);status("all_project_pages_verified")}
+                                if(versionChange){check(versionChanged && versionRefused);status("stale_page_refused_and_fresh_snapshot_verified")}
                                 if(publicPage){check(firstPageReadFailed);status("official_web_fallback_verified")}
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout

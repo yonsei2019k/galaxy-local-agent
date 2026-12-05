@@ -480,6 +480,15 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
             ToolResult(call.id,true,result,if(prepared)VerificationState.PREPARED else VerificationState.VERIFIED,
                 if(prepared)"메신저 전송 요청 전달 확인 · 수신 완료는 확인되지 않음" else "기기 제공자 조회 또는 저장 후 재조회 확인")
         }catch(cancel:CancellationException){throw cancel}
+        catch(error:com.user.localagent.workspace.ProjectFileVersionChanged){
+            val recovery=buildJsonObject {
+                put("status",com.user.localagent.workspace.PROJECT_FILE_VERSION_CHANGED)
+                put("message",error.message)
+                put("restartOffset",0)
+            }
+            ToolResult(call.id,false,recovery.toString(),VerificationState.FAILED,
+                com.user.localagent.workspace.PROJECT_FILE_VERSION_CHANGED,effectNotApplied=true)
+        }
         catch(error:com.user.localagent.compute.PcBrowserNotConnected){
             ToolResult(call.id,false,com.user.localagent.core.WebsiteExecutionPolicy.RECONNECT_NOTICE,VerificationState.FAILED,
                 com.user.localagent.core.WebsiteExecutionPolicy.RECONNECT_CODE,effectNotApplied=true)

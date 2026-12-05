@@ -150,9 +150,7 @@ class ProjectWorkspace(context:Context,private val workspaceId:String="default")
         withContext(Dispatchers.IO) {operation.withLock {WorkspaceMutationLocks.withBinding(mutationBindingUnlocked()) {
             val content=readUnlocked(ProjectPaths.segments(path))
             val digest=sha256(content)
-            require(expectedSha256==null && offset==0 || expectedSha256==digest) {
-                "파일이 바뀌었어요. 처음부터 다시 읽고 같은 버전에서 확인해 주세요."
-            }
+            if(!(expectedSha256==null && offset==0 || expectedSha256==digest))throw ProjectFileVersionChanged()
             ProjectTextPage.slice(content,offset).receipt(path,digest)
         }}}
     suspend fun acceptToolReadContext(reader:String,delivered:List<DeliveredProjectRead>)=withContext(Dispatchers.IO){operation.withLock{

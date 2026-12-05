@@ -405,6 +405,29 @@ class GoalSegmentAutopilotTest {
         assertEquals(goal,reconcileReportedProjectQuotes(paged,goal,"`$path`\n\n> Fragment still inside a long line"))
         val exact=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,path)
         assertFalse(goalCriterionMatches(criterion.copy(text=exact.projectFileReadCriterion(),proofTarget=exact),pageStep))
+
+        val settledPage=reconcileReportedProjectQuotes(paged,goal,answer)
+        val changed=HarnessStep(pageCall,StepEvidence(pageCall.name,VerificationState.FAILED,
+            com.user.localagent.workspace.PROJECT_FILE_VERSION_CHANGED,effectNotApplied=true))
+        val invalidated=paged.copy(previousSteps=paged.previousSteps+changed)
+        assertFalse(goalCompletionProofsMatch(invalidated,settledPage))
+        assertEquals(goal,reconcileReportedProjectQuotes(invalidated,settledPage,answer))
+        val unrelated=HarnessStep(changed.tool,JsonObject(changed.arguments+("path" to JsonPrimitive("backups/unrelated.txt"))),changed.evidence)
+        assertTrue(goalCompletionProofsMatch(paged.copy(previousSteps=paged.previousSteps+unrelated),settledPage))
+
+        val freshQuote=quote.replace("711","784")
+        val restartedCall=call.copy(arguments=JsonObject(call.arguments+("offset" to JsonPrimitive(0))))
+        val restartedResult=result.copy(content=com.user.localagent.workspace.ProjectTextPage.slice(freshQuote,0)
+            .receipt(path,goalDigest(freshQuote)).toString())
+        val restartedStep=HarnessStep(restartedCall,step.evidence.copy(auditId="fresh-version",
+            progressDigest=observedGoalProgress(restartedCall,restartedResult),outcomeProof=goalOutcomeProof(restartedCall,restartedResult)))
+        val resumed=paged.copy(previousSteps=invalidated.previousSteps+restartedStep,
+            goalWorkObservations=GoalWorkContext.capture(paged.goalWorkObservations,"run-a",
+                ObservedToolOutcome(restartedCall,restartedResult),captureProjectQuote=true))
+        assertEquals(goal,reconcileReportedProjectQuotes(resumed,settledPage,answer))
+        val fresh=reconcileReportedProjectQuotes(resumed,settledPage,answer.replace(quote,freshQuote))
+        assertEquals(listOf("tool-run:fresh-version"),fresh.criteria.single().evidence)
+        assertTrue(goalCompletionProofsMatch(resumed,fresh))
     }
 
     @Test fun publicPageProofRequiresTheExactObservedBodyAndDoesNotProveItsAnalysis() {
