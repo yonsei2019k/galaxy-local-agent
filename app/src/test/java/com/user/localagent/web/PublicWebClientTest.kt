@@ -444,6 +444,40 @@ class PublicWebClientTest {
         assertNull(data["snapshotId"])
     }
 
+    @Test fun staticBodyWithDeferredNavigationAlsoDeliversTheObservedMenuOncePerHost()=runBlocking {
+        val url="https://example.org/visitor"
+        val body="""<head><script src="/menu.js"></script></head>
+            <header><div class="nav"></div></header><main><p>Opening hours</p><a href="/leaflet">Leaflet</a></main>"""
+        val web=client { _,_->response(url,body) }
+        val seenHosts=mutableSetOf<String>()
+        var rendered=0
+        val browser:com.user.localagent.compute.BrowserBackend={ _,request->
+            assertEquals(JsonPrimitive(url),request["url"])
+            rendered++
+            Json.parseToJsonElement("""{"url":"$url","text":"Screen with the menu",
+                "navigationCandidates":[{"url":"https://example.org/access","label":"Access guide"}]}""").jsonObject
+        }
+        val first=web.readToolResult("first",url,enrichNavigation=seenHosts::add,pcFallback=browser)
+        val observed=Json.parseToJsonElement(first.content).jsonObject
+        assertEquals(JsonPrimitive(true),observed["renderedNavigation"])
+        assertTrue(observed.getValue("text").jsonPrimitive.content.contains("Opening hours"))
+        assertEquals(listOf("https://example.org/access","https://example.org/leaflet"),
+            observed.getValue(PublicNavigationCandidates.KEY).jsonArray.map{it.jsonObject.getValue("url").jsonPrimitive.content})
+        val repeat=web.readToolResult("repeat",url,enrichNavigation=seenHosts::add,pcFallback=browser)
+        assertNull(Json.parseToJsonElement(repeat.content).jsonObject["renderedNavigation"])
+        assertEquals(1,rendered)
+    }
+
+    @Test fun alreadyRenderedHtmlMenuDoesNotStartAnAnonymousBrowser()=runBlocking {
+        val url="https://example.org/visitor"
+        val body="""<head><script src="/menu.js"></script></head><header>
+            <nav><a href="/access">Access guide</a></nav><nav></nav></header><main>Opening hours</main>"""
+        val web=client { _,_->response(url,body) }
+        val result=web.readToolResult("static",url,enrichNavigation={true}) { _,_->error("The menu is already public") }
+        assertEquals(VerificationState.VERIFIED,result.verification)
+        assertNull(Json.parseToJsonElement(result.content).jsonObject["renderedNavigation"])
+    }
+
     @Test fun explicitRenderingLeavesBlockedAddressesAndResponsesUnchanged()=runBlocking {
         val url="https://example.org/visitor"
         val denied=client { _,_->response(url,"<main>Access denied</main>").copy(statusCode=403) }

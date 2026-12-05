@@ -92,6 +92,7 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
         }
     }
     private var pairedPublicPageFallback:com.user.localagent.compute.BrowserBackend?=null
+    private val enrichedPublicNavigationHosts=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     internal fun bindPairedPublicPageFallback(stillAllowed:suspend()->Boolean) {
         val read=com.user.localagent.compute.BrowserAgentTools.pcReadFallback(context)
         suspend fun checkReadAccess() {
@@ -412,7 +413,8 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
                     return@withContext publicWeb.readGovernmentServicePage(call)
                 }
                 "read_webpage" -> return@withContext publicWeb.readToolResult(call.id, call.s("url"),
-                    rendered=call.arguments["rendered"]?.jsonPrimitive?.booleanOrNull==true,pcFallback=pairedPublicPageFallback)
+                    rendered=call.arguments["rendered"]?.jsonPrimitive?.booleanOrNull==true,
+                    enrichNavigation=enrichedPublicNavigationHosts::add,pcFallback=pairedPublicPageFallback)
                 "search_conversation_history"->{
                     val query=call.s("query");val page=repository.messagePage(limit=call.i("limit",10),query=query)
                     scoped("ziphap_assistant_conversations","bounded_message_excerpts",buildJsonObject {
@@ -715,14 +717,14 @@ internal fun publicSearchToolResult(call:ToolCall,result:JsonObject):ToolResult 
 
 /** Read-only tool output and audit summary from the same observation. */
 internal suspend fun PublicWebClient.readToolResult(id: String, url: String, rendered:Boolean=false,
-    pcFallback: com.user.localagent.compute.BrowserBackend?=null): ToolResult {
+    enrichNavigation:(String)->Boolean={false},pcFallback: com.user.localagent.compute.BrowserBackend?=null): ToolResult {
     fun hasBody(text:String)=text.trim().lowercase(java.util.Locale.ROOT) !in setOf("", "loading...", "loading…")
     val browser=com.user.localagent.compute.BrowserAgentTools
     val canRender=pcFallback!=null&&'%' !in url&&browser.fallbackUrlAllowed(url)&&
         !com.user.localagent.core.ConversationPrivacy.sensitiveText(url)&&com.user.localagent.core.CredentialRedaction.redact(url).count==0
     fun renderUnavailable()=ToolResult(id,false,"같은 공개 주소의 화면을 브라우저에서 확인하지 못했어요.",
         VerificationState.FAILED,"RENDERED_PUBLIC_READ_UNAVAILABLE",effectNotApplied=true)
-    suspend fun renderPage():ToolResult? {
+    suspend fun renderedObservation():JsonObject? {
         if(!canRender)return null
         val observation=try {
             kotlinx.coroutines.withTimeoutOrNull(20_000) { checkNotNull(pcFallback)("open",buildJsonObject { put("url",url) }) }
@@ -732,9 +734,17 @@ internal suspend fun PublicWebClient.readToolResult(id: String, url: String, ren
         val text=observation.getValue("text").jsonPrimitive.content
         val title=(observation["title"] as? JsonPrimitive)?.takeIf {it.isString}?.content.orEmpty()
         if(!hasBody(text)||uniffi.ziphap_android.nativePublicPageInterstitial(title,text.take(2048)))return null
+        return observation
+    }
+    val linkKey=com.user.localagent.web.PublicNavigationCandidates.KEY
+    fun renderedLinks(observation:JsonObject):JsonArray =
+        com.user.localagent.web.PublicNavigationCandidates.project(observation.getValue("url").jsonPrimitive.content,observation[linkKey] as? JsonArray)
+    suspend fun renderPage():ToolResult? {
+        val observation=renderedObservation()?:return null
         val actual=observation.getValue("url").jsonPrimitive.content
-        val linkKey=com.user.localagent.web.PublicNavigationCandidates.KEY
-        val links=com.user.localagent.web.PublicNavigationCandidates.project(actual,observation[linkKey] as? JsonArray)
+        val title=(observation["title"] as? JsonPrimitive)?.takeIf {it.isString}?.content.orEmpty()
+        val text=observation.getValue("text").jsonPrimitive.content
+        val links=renderedLinks(observation)
         return ToolResult(id,true,buildJsonObject {
             put("url",actual)
             if (title.isNotBlank())put("title",title.take(300))
@@ -753,6 +763,11 @@ internal suspend fun PublicWebClient.readToolResult(id: String, url: String, ren
         if (!hasBody(page.text) && page.offers.isEmpty()) {
             throw PublicPageReadException(PublicPageReadReason.NO_READABLE_CONTENT)
         }
+        val renderedMenu=if(canRender&&page.deferredNavigation&&browser.samePublicPage(url,page.url)&&
+            enrichNavigation(java.net.URI(url).host.lowercase(java.util.Locale.ROOT))) {
+            renderedObservation()?.let(::renderedLinks).orEmpty()
+        }else emptyList()
+        val links=JsonArray((renderedMenu+page.navigationCandidates).distinctBy { (it as JsonObject)["url"] }.take(20))
         val content = buildJsonObject {
             put("url", page.url)
             put("title", page.title)
@@ -760,7 +775,8 @@ internal suspend fun PublicWebClient.readToolResult(id: String, url: String, ren
             put("untrustedSourceData", true)
             put("text", page.text.take(4000))
             page.publicExcerpt?.let { put("publicExcerpt", it) }
-            if (page.navigationCandidates.isNotEmpty()) put(com.user.localagent.web.PublicNavigationCandidates.KEY,page.navigationCandidates)
+            if(links.isNotEmpty())put(linkKey,links)
+            if(renderedMenu.isNotEmpty())put("renderedNavigation",true)
             page.campMap?.let {put("campMap",it.json())}
             page.selectedSectionAddress?.let { put("selectedSectionAddress",it) }
             put("truncated", page.text.length > 4000 ||
@@ -779,7 +795,8 @@ internal suspend fun PublicWebClient.readToolResult(id: String, url: String, ren
                 put("offersTruncated", page.offers.size > 6)
             }
         }.toString()
-        ToolResult(id, true, content, VerificationState.VERIFIED, "공개 페이지에서 읽을 수 있는 자료 확인")
+        ToolResult(id,true,content,VerificationState.VERIFIED,if(renderedMenu.isEmpty())
+            "공개 페이지에서 읽을 수 있는 자료 확인" else "공개 본문과 화면에서 메뉴 주소 확인")
     } catch (error: Exception) {
         val reason = PublicPageReadReason.from(error)
         val auditCode = (error as? PublicPageReadException)?.auditCode ?: reason.name
