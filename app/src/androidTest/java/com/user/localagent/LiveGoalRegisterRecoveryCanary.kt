@@ -58,6 +58,9 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineGoalVerifiesAReportFromAnUnspecifiedOfficialWebSource() =
         verifyRecovery(firstFileMissing=false,publicPage=true,discoverPublicSource=true,quotePublicSource=true)
 
+    @Test fun interruptedReadCheckpointContinuesThroughRealPcAndAnswersTheOriginalGoal() =
+        verifyRecovery(firstFileMissing=false,interruptedRead=true)
+
     @Test fun pairedPcConfirmationAdvancesTheBackoffAndResumesTheOriginalGoal() =
         verifyRecovery(firstFileMissing=false, reconnectWake=ReconnectWake.SCHEDULER)
 
@@ -78,6 +81,7 @@ class LiveGoalRegisterRecoveryCanary {
         discoverPublicSource:Boolean=false,
         quotePublicSource:Boolean=false,
         reconnectWake:ReconnectWake?=null,
+        interruptedRead:Boolean=false,
     ) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
         val args=InstrumentationRegistry.getArguments()
@@ -181,28 +185,44 @@ class LiveGoalRegisterRecoveryCanary {
                 put("profileId","subscription-codex");put("provider","codex_cli");put("modelId","provider-configured")
                 put("reasoning",JsonNull);put("maxToolCalls",18);put("deadlineMs",330_000);put("cloudAuthorized",true)
             }
-            val checkpoint=RustExecutionJournal(goalJournalBinding(request,access.scopeKey).toString(),profile.toString()).use {
-                Json.parseToJsonElement(it.sealCheckpoint()).jsonObject
+            val checkpoint=RustExecutionJournal(goalJournalBinding(request,access.scopeKey).toString(),profile.toString()).use { journal ->
+                if(interruptedRead) {
+                    val call=ToolRegistry.validate(ToolCall("interrupted-fixture-read","read_project_file",
+                        buildJsonObject {put("path",file)}))
+                    journal.begin(goalJournalBinding(request,access.scopeKey).toString(),call)
+                    Json.parseToJsonElement(journal.checkpoint()).jsonObject
+                } else Json.parseToJsonElement(journal.sealCheckpoint()).jsonObject
             }
-            check(checkpoint.getValue("calls").jsonArray.isEmpty())
+            check(checkpoint.getValue("calls").jsonArray.size==if(interruptedRead)1 else 0)
             val contextJson=JsonObject(Json.parseToJsonElement(request.toJson()).jsonObject+
                 mapOf("sharedEngineState" to checkpoint,"goalActiveMs" to JsonPrimitive(1L))).toString()
-            val saved=chat.updateRun(parent.id,"paused",CloudStartupFailure(CloudStartupStage.REGISTER,PcRegistrationOffline()).code,contextJson)
-            check(goalTransientFailure(saved))
-            status("synthetic_offline_checkpoint")
+            val saved=if(interruptedRead) {
+                chat.checkpointRun(parent.id,contextJson)
+                val original=checkNotNull(chat.run(parent.id))
+                checkNotNull(chat.recoverOrphanedRun(original)).also {
+                    check(it.errorCode=="process_restarted" && !goalRunEffectsUnresolved(it,access.scopeKey))
+                    status("interrupted_read_checkpoint")
+                }
+            } else {
+                chat.updateRun(parent.id,"paused",CloudStartupFailure(CloudStartupStage.REGISTER,PcRegistrationOffline()).code,contextJson).also {
+                    check(goalTransientFailure(it))
+                    status("synthetic_offline_checkpoint")
+                }
+            }
 
             suspend fun verifyRecovery() {
                 coordinator.recoverVisibleGoal(parent.id,room.id)
-                val initial=checkNotNull(app.goalWaits.store.get(goal.id))
-                waitIds += initial.id
-                check(initial.matchesTransientParent(saved))
-                check(initial.pcRetries == 1 && initial.retryAt != null && initial.observedEvent == WakeEvent.TIME_REACHED)
-                check((initial.condition as WaitCondition.AtTime).atEpochMillis == initial.createdAt)
+                val initial=if(interruptedRead)null else checkNotNull(app.goalWaits.store.get(goal.id)).also {
+                    waitIds += it.id
+                    check(it.matchesTransientParent(saved))
+                    check(it.pcRetries == 1 && it.retryAt != null && it.observedEvent == WakeEvent.TIME_REACHED)
+                    check((it.condition as WaitCondition.AtTime).atEpochMillis == it.createdAt)
+                }
                 val work=WorkManager.getInstance(context)
                 suspend fun jobs(wait: GoalWaitRecord)=withContext(Dispatchers.IO) {
                     work.getWorkInfosForUniqueWork("goal-wait-"+wait.id).get(10,TimeUnit.SECONDS)
                 }
-                val wait = if (reconnectWake != null) {
+                val wait = if (initial==null) null else if (reconnectWake != null) {
                     val backoff = if (reconnectWake == ReconnectWake.APP_OBSERVER) initial else initial.copy(
                         id = UUID.randomUUID().toString(),
                         pcRetries = 1,
@@ -253,7 +273,7 @@ class LiveGoalRegisterRecoveryCanary {
                     coordinator.recoverVisibleGoal(parent.id, room.id)
                     initial
                 }
-                val originalJob = withTimeout(15_000L) {
+                val originalJob = if(wait==null)null else withTimeout(15_000L) {
                     var currentJobs = jobs(wait)
                     while (currentJobs.isEmpty()) {
                         delay(100)
@@ -261,7 +281,7 @@ class LiveGoalRegisterRecoveryCanary {
                     }
                     currentJobs.single().id
                 }
-                status("one_retry_registered")
+                if(wait!=null)status("one_retry_registered")
                 var lastProgress=""
                 var versionChanged=false
                 withTimeout(if(headless && !pagedQuote && !quotePublicSource)220_000L else if(headless)290_000L else 420_000L) {
@@ -420,13 +440,13 @@ class LiveGoalRegisterRecoveryCanary {
                                 completedRun=id
                             }
                         }
-                        if(discoverPublicSource && !quotePublicSource && completedRun!=null && jobs(wait).single().state==WorkInfo.State.SUCCEEDED) {
+                        if(discoverPublicSource && !quotePublicSource && completedRun!=null && jobs(checkNotNull(wait)).single().state==WorkInfo.State.SUCCEEDED) {
                             check(firstPageReadFailed && verifiedOfficialPages.isNotEmpty())
                             check(!liveGoal.completionReady && liveGoal.status!=GoalStatus.COMPLETE)
                             status("unspecified_official_web_source_answered")
                             return@withTimeout
                         }
-                        if(blindBackup && !quoteSource && completedRun!=null && jobs(wait).single().state==WorkInfo.State.SUCCEEDED) {
+                        if(blindBackup && !quoteSource && completedRun!=null && jobs(checkNotNull(wait)).single().state==WorkInfo.State.SUCCEEDED) {
                             check(missingRead && listedRoot && listedBackups)
                             check(rows.getValue(completedRun).let { file.substringAfterLast('/') in chat.assistantForRun(it.id)?.text.orEmpty() })
                             check(!liveGoal.completionReady && liveGoal.status!=GoalStatus.COMPLETE)
@@ -438,11 +458,17 @@ class LiveGoalRegisterRecoveryCanary {
                             check(chain==listOf(parent.id,completedRun))
                             val completed=requireGoalRunBinding(liveGoal,rows.getValue(completedRun))
                             check(goalCompletionProofsMatch(completed,liveGoal))
-                            val state=jobs(wait).single().state
+                            val state=wait?.let {jobs(it).single().state} ?: WorkInfo.State.SUCCEEDED
                             if(state.isFinished) {
                                 check(state==WorkInfo.State.SUCCEEDED)
-                                check(!app.goalWaits.arm(wait))
-                                check(jobs(wait).single().id==originalJob)
+                                if(wait!=null) {
+                                    check(!app.goalWaits.arm(wait))
+                                    check(jobs(wait).single().id==originalJob)
+                                } else {
+                                    check(app.goalWaits.store.get(goal.id)==null)
+                                    check(completed.goalLedger.none { it.sourceRunId==parent.id })
+                                    status("interrupted_read_goal_complete")
+                                }
                                 if(firstFileMissing){check(missingRead);status("missing_primary_backup_verified")}
                                 if(discoverBackup){check(listedBackups);status("different_tool_found_backup")}
                                 if(quoteSource){check(listedRoot);status("discovered_source_quote_goal_complete")}
