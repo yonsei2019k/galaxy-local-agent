@@ -484,6 +484,12 @@ class ProviderSupervisorTests(unittest.TestCase):
         self.assertEqual("CANCELLED", call["state"])
 
     def test_provider_stop_after_note_read_finishes_the_existing_app_observation(self):
+        self._assert_recovery_after_note_read(malformed_report=False)
+
+    def test_invalid_provider_report_after_note_read_finishes_the_existing_app_observation(self):
+        self._assert_recovery_after_note_read(malformed_report=True)
+
+    def _assert_recovery_after_note_read(self, *, malformed_report):
         fixture = bridge_fixtures.AgentBridgePlanTests()
         fixture.setUp()
         fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
@@ -506,6 +512,8 @@ class ProviderSupervisorTests(unittest.TestCase):
             attempts.append(read_recovery)
             if read_recovery is None:
                 settle("read_note", {"content": "record to compare"}, "expected order A42")
+                if malformed_report:
+                    return AgentReport("unknown", "malformed", "", 1, 1)
                 raise ProviderError("PROVIDER_FINAL_FORMAT")
             self.assertEqual(["read_screen"], read_recovery["remainingReads"])
             self.assertEqual("expected order A42", read_recovery["observedReads"][0]["result"])
@@ -520,6 +528,7 @@ class ProviderSupervisorTests(unittest.TestCase):
                 break
             threading.Event().wait(.005)
         self.assertEqual("FINISHED", state["state"])
+        self.assertIsNotNone(state["report"], state.get("errorCode"))
         self.assertEqual("A42 matches", state["report"]["answer"])
         self.assertEqual(2, len(attempts))
 

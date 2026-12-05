@@ -299,6 +299,12 @@ class AgentProviderSupervisor:
                 started = time.monotonic()
                 try:
                     result = runner(config, bootstrap, request, **kwargs)
+                    if (result.state not in {"reported_done","needs_input","partial","failed"} or
+                            type(result.answer) is not str or len(result.answer)>12000 or
+                            type(result.question) is not str or len(result.question)>300 or
+                            type(result.elapsed_ms) is not int or not 0<=result.elapsed_ms<=600000 or
+                            type(result.mcp_calls) is not int or not 0<=result.mcp_calls<=256):
+                        raise ProviderError("PROVIDER_FINAL_FORMAT")
                 except ProviderError as error:
                     # The runner has unwound its process tree. Only a terminal response failure
                     # with settled observations or a fenced final read can earn one recovery attempt.
@@ -331,12 +337,6 @@ class AgentProviderSupervisor:
                     else:
                         _event("FINALIZE_SETTLED_READS", total_calls, total_ms)
                     continue
-                if (result.state not in {"reported_done","needs_input","partial","failed"} or
-                        type(result.answer) is not str or len(result.answer)>12000 or
-                        type(result.question) is not str or len(result.question)>300 or
-                        type(result.elapsed_ms) is not int or not 0<=result.elapsed_ms<=600000 or
-                        type(result.mcp_calls) is not int or not 0<=result.mcp_calls<=256):
-                    raise ProviderError("PROVIDER_FINAL_FORMAT")
                 total_calls += result.mcp_calls
                 total_ms += result.elapsed_ms
                 if attempt == 2 or not self._supports_keyword(runner, "read_recovery", variadic=False) or revoked():
