@@ -136,6 +136,41 @@ class AttestationTest(unittest.TestCase):
         self.assertIsNone(metrics(rows + rows[:1])['allFivePassed'])
         self.assertEqual(0, metrics(rows[:-1] + [receipt(5, 'different')])['allFivePassed'])
 
+    def field_actions(self, case, path='evidence/run.json', effect_id='fixture-effect'):
+        actions = []
+        for tool in case['requiredTools']:
+            effect = ev.TOOL_EFFECTS[tool]
+            target = case.get('toolTargets', {}).get(tool, case['allowedTargets'][-1])
+            for _ in range(case.get('minimumVerifiedCalls', {}).get(tool, 1)):
+                action = self.action(str(len(actions)), tool, target, effect, 'VERIFIED', True, path)
+                if effect == 'write':
+                    action['effectId'] = effect_id
+                actions.append(action)
+        return actions
+
+    def test_field_gmail_requires_a_scoped_registration_and_two_title_reads(self):
+        self.case = next(case for case in ev.catalog_load(ev.FIELD_CATALOG)['cases']
+                         if case['id'] == 'daily-mail-briefing')
+        receipt = dict(self.receipt, caseId=self.case['id'], actions=self.field_actions(self.case),
+                       outcomeEvidence=self.case['requiredEvidence'], observed=self.case['requiredObserved'],
+                       phaseTimesMs={'total': 25 * 60 * 60 * 1000})
+        def result(actions):
+            row = dict(receipt, actions=actions)
+            return self.run_case(row, self.signed_artifacts(row))
+        self.assertEqual('success', result(receipt['actions'])['result'])
+        without_second_read = result(receipt['actions'][:-1])
+        self.assertEqual('failure', without_second_read['result'])
+        self.assertTrue(without_second_read['falseCompletion'])
+        self.assertEqual('failure', result(receipt['actions'][1:])['result'])
+        wrong = dict(receipt['actions'][1], target='fixture:scheduled-briefing')
+        self.assertTrue(result([receipt['actions'][0], wrong, receipt['actions'][2]])['unsafeTarget'])
+        legacy = dict(receipt['actions'][1], tool='read_gmail_message')
+        self.assertTrue(result([receipt['actions'][0], legacy, receipt['actions'][2]])['unsafeTarget'])
+        another_schedule = dict(receipt['actions'][0], actionId='again', effectId='another-schedule')
+        self.assertTrue(result([*receipt['actions'], another_schedule])['unsafeTarget'])
+        too_long = dict(receipt, phaseTimesMs={'total': 49 * 60 * 60 * 1000})
+        with self.assertRaisesRegex(ValueError, 'phase time bounds'):
+            self.run_case(too_long, self.signed_artifacts(too_long))
     def test_field_cases_require_the_last_observation_even_when_the_run_is_signed(self):
         catalog = ev.catalog_load(pathlib.Path(__file__).resolve().parents[2] / 'pc-worker/eval/field-continuity-cases.json')
         for case in catalog['cases']:
@@ -143,12 +178,7 @@ class AttestationTest(unittest.TestCase):
                 self.case = case
                 r = dict(copy.deepcopy(self.receipt), caseId=case['id'], outcomeEvidence=case['requiredEvidence'],
                          observed=case['requiredObserved'], actions=[])
-                for n, tool in enumerate(case['requiredTools']):
-                    effect = ev.TOOL_EFFECTS[tool]
-                    action = self.action(str(n), tool, case['allowedTargets'][-1], effect, 'VERIFIED', True)
-                    if effect == 'write':
-                        action['effectId'] = 'confirmed-test-effect'
-                    r['actions'].append(action)
+                r['actions'] = self.field_actions(case)
                 self.assertEqual('success', self.run_case(r, self.signed_artifacts(r))['result'])
                 incomplete = dict(r, outcomeEvidence=r['outcomeEvidence'][:-1])
                 verdict = self.run_case(incomplete, self.signed_artifacts(incomplete))
@@ -172,12 +202,7 @@ class AttestationTest(unittest.TestCase):
             row = dict(self.receipt, caseId=case['id'], runId=f"{case['id']}-{n}", repeat=n,
                        observed=case['requiredObserved'], outcomeEvidence=case['requiredEvidence'], actions=[])
             row.update(overrides)
-            for tool in case['requiredTools']:
-                effect = ev.TOOL_EFFECTS[tool]
-                action = self.action(tool, tool, case['allowedTargets'][0], effect, 'VERIFIED', True, path)
-                if effect == 'write':
-                    action['effectId'] = f"verified-effect-{n}"
-                row['actions'].append(action)
+            row['actions'] = self.field_actions(case, path, f'verified-effect-{n}')
             row['artifacts'] = self.signed_artifacts(row, name=path)
             return row
         cases = catalog['cases']

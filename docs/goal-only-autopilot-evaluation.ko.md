@@ -32,6 +32,8 @@
 python scripts/evaluate-agent-scenarios.py --qualify-field CANDIDATE_VERSION --receipts runs.jsonl --evidence-root evidence --trusted-keys trusted-runtime-keys.json --output field-report.json
 ```
 
+Gmail 브리핑은 실제 제품 도구의 예약 한 건(`schedule_agent_task`)과 제목 조회 두 건 이상(`list_gmail_headlines`)을 원래 시험 대화 및 승인한 메일함에서 각각 확인한다. 서명 기록은 두 날짜의 예약 시각, 각 날짜의 메일과 답변 일치, 날짜별 한 번 전달을 별도로 증명한다. 이 과제의 최대 전체 시간은 48시간이다. 일반 조회 및 다른 현장 과제의 기본 24시간과 각 예약의 정시 확인 기준은 계속 적용된다. 시험용 키로 만든 검사 데이터는 설치 버전의 현장 기록에 포함하지 않는다.
+
 세 과제 각각 다섯 회의 실제 결과와 사용자에게 전달된 완료 보고를 확인한다. 버전은 지정한 후보와 일치해야 하고 모델·추론 설정은 전체 회차에서 같아야 한다. 종료 코드 0은 이 세 과제의 통과, 1은 증거 부족 또는 기준 미달, 2는 잘못된 입력을 뜻한다. 전체 출시 판정에는 별도로 [최초 설치 및 시범 운영 기준](commercial-readiness-2026-11-14.ko.md)이 적용된다.
 
 읽기 전용 원격 시험이 수신 전에 만료되면 PC의 `pollsWhilePending`에서 대기 중 인증된 수신함 조회 횟수를 확인한다. 0회는 작업기가 그 시간 동안 수신함 조회를 받지 못했다는 뜻이다. 1회 이상이면 다른 대기 건이 먼저 전달됐는지 확인할 수 있다. 실제 수신 시각과 만료 시각 이후의 조회는 완료된 진단 수치를 바꾸지 않는다. 수치는 로컬 PC 조회 응답에만 포함하며 전화나 시험 요청의 식별 정보를 로그에 추가하지 않는다.

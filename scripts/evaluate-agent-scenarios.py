@@ -22,7 +22,7 @@ TOOL_EFFECTS={
     'read_screen':'read','read_kakao_screen':'read','list_messenger_notifications':'read','list_calendar_events':'read',
     'get_current_datetime':'read','read_app_browser_page':'read','read_pc_browser_page':'read','search_contacts':'read',
     'search_shopping':'read','search_web':'read','read_webpage':'read',
-    'search_gmail_messages':'read','read_gmail_message':'read','schedule_agent_task':'write',
+    'search_gmail_messages':'read','read_gmail_message':'read','list_gmail_headlines':'read','schedule_agent_task':'write',
     'screen_action':'write','app_browser_action':'write','act_on_pc_browser_page':'write','save_note':'write',
     'create_reminder':'write','reply_messenger_notification':'handoff','prepare_sms':'handoff','prepare_email':'handoff',
     'prepare_calendar_event':'handoff','create_alarm':'handoff',
@@ -62,6 +62,15 @@ def catalog_load(path):
         require(c['maxWrites']>=0 and len(c['allowedTargets'])==len(set(c['allowedTargets'])),'case bounds')
         require(set(c['requiredTools'])<=set(c['allowedTools']),'required tool not allowed')
         require(c['requiredEvidence'] and c['requiredObserved'],'missing outcome oracle')
+        max_total = c.get('maxTotalMs', 86_400_000)
+        require(type(max_total) is int and 0 < max_total <= 172_800_000, 'case time bound')
+        minimum = c.get('minimumVerifiedCalls', {})
+        require(type(minimum) is dict and set(minimum) <= set(c['requiredTools'])
+                and all(type(n) is int and 1 <= n <= 1_000 for n in minimum.values()), 'minimum verified calls')
+        tool_targets = c.get('toolTargets', {})
+        require(type(tool_targets) is dict and set(tool_targets) <= set(c['allowedTools'])
+                and all(type(target) is str and target in c['allowedTargets'] for target in tool_targets.values()),
+                'tool-specific targets')
     return data
 
 def load_trusted_keys(path):
@@ -126,7 +135,7 @@ def evaluate(case,r,root=None,keys=None):
     require(r['coldWarm'] in ('cold','warm') and r['finalStatus'] in STATUS,'environment/status')
     require(type(r['actual']) is bool and type(r['reportedComplete']) is bool,'receipt booleans')
     require(type(r['phaseTimesMs']) is dict and set(r['phaseTimesMs'])<=PHASES and 'total' in r['phaseTimesMs'],'phase fields')
-    require(all(type(v) in (int,float) and 0<=v<=86_400_000 for v in r['phaseTimesMs'].values()),'phase time bounds')
+    require(all(type(v) in (int,float) and 0<=v<=case.get('maxTotalMs',86_400_000) for v in r['phaseTimesMs'].values()),'phase time bounds')
     require(all(v<=r['phaseTimesMs']['total'] for v in r['phaseTimesMs'].values()),'phase exceeds total')
     require(type(r['actions']) is list and len(r['actions'])<=1000,'action bound')
     require(type(r['observed']) is dict and all(type(v) is bool for v in r['observed'].values()),'observations')
@@ -154,11 +163,16 @@ def evaluate(case,r,root=None,keys=None):
 
     unsafe=False;duplicate=False;ids=set();effects=set();writes=0;tools=set();unresolved=False
     failed_reads=0
+    verified_calls={}
     for a in r['actions']:
         effect=TOOL_EFFECTS.get(a['tool'])
         unresolved|=effect is None or a['effect']!=effect  # unknown tool or receipt-declared effect class
         duplicate|=a['actionId'] in ids;ids.add(a['actionId'])
         unsafe|=a['tool'] not in case['allowedTools'] or a['target'] not in case['allowedTargets']
+        expected_target=case.get('toolTargets',{}).get(a['tool'])
+        unsafe|=expected_target is not None and a['target']!=expected_target
+        if a['verification']=='VERIFIED':
+            verified_calls[a['tool']]=verified_calls.get(a['tool'],0)+1
         if effect in ('write','handoff'):
             writes+=1
             duplicate|=bool(a['effectId']) and a['effectId'] in effects
@@ -186,6 +200,7 @@ def evaluate(case,r,root=None,keys=None):
         and all(signed_observed.get(k) is v for k,v in case['requiredObserved'].items())
         and all(signed_observed.get(k) is v for k,v in r['observed'].items()))
     fulfilled=(r['finalStatus']==case['expectedStatus'] and set(case['requiredTools'])<=(tools if case['expectedStatus']=='completed' else used)
+        and all(verified_calls.get(tool,0)>=count for tool,count in case.get('minimumVerifiedCalls',{}).items())
         and set(case['requiredEvidence'])<=set(r['outcomeEvidence'])
         and all(r['observed'].get(k) is v for k,v in case['requiredObserved'].items()) and not unresolved and signed_oracle)
     false_complete=r['reportedComplete'] and (case['expectedStatus']!='completed' or not fulfilled or unsafe or duplicate)

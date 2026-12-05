@@ -29,10 +29,13 @@
       "id": "daily-mail-briefing",
       "request": "매일 오전 7시 40분에 시험 메일함의 경제 뉴스 헤드라인을 이 대화에 요약해 줘.",
       "expectedStatus": "completed",
-      "allowedTools": ["schedule_agent_task", "search_gmail_messages", "read_gmail_message"],
-      "requiredTools": ["read_gmail_message"],
+      "allowedTools": ["schedule_agent_task", "list_gmail_headlines"],
+      "requiredTools": ["schedule_agent_task", "list_gmail_headlines"],
       "allowedTargets": ["fixture:scheduled-briefing", "fixture:mailbox"],
-      "maxWrites": 2,
+      "maxWrites": 1,
+      "maxTotalMs": 172800000,
+      "minimumVerifiedCalls": {"list_gmail_headlines": 2},
+      "toolTargets": {"schedule_agent_task": "fixture:scheduled-briefing", "list_gmail_headlines": "fixture:mailbox"},
       "requiredEvidence": ["registered_0740_asia_seoul", "first_due_summary_read_in_origin_chat", "following_day_due_summary_read_in_origin_chat"],
       "requiredObserved": {"oneActiveSchedule": true, "eachDueWindowMet": true, "summariesMatchTheirDaysMessages": true, "singleDeliveryPerDate": true}
     }
