@@ -598,7 +598,48 @@ class ProviderSupervisorTests(unittest.TestCase):
                     self.assertEqual(expected_tools, [row["tool"] for row in evidence["phoneCalls"]])
                     self.assertEqual([], evidence["unresolvedCalls"])
 
-    def test_only_explicit_partial_requests_alternate_target_recovery(self):
+    def test_question_after_a_missing_public_source_can_take_one_alternate_read(self):
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                fixture = bridge_fixtures.AgentBridgePlanTests()
+                fixture.setUp()
+                fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
+                fixture.grant["phoneTools"] = [bridge_fixtures.note_tool() | {"name": "read_webpage"}]
+                fixture._register()
+                fixture.accept(fixture.plan(["read_webpage"]))
+                attempts = []
+
+                def observe(target, result):
+                    proposal, (status, _) = fixture.propose("read_webpage", {"content": target})
+                    self.assertEqual(202, status)
+                    _, claim = fixture.claim(proposal)
+                    _, (status, _) = fixture.post_result(proposal, claim, result)
+                    self.assertEqual(200, status)
+
+                def runner(*args, read_recovery=None, **kwargs):
+                    attempts.append(read_recovery)
+                    if read_recovery is None:
+                        observe("stored address", {"success": False, "verification": "FAILED",
+                                "effectNotApplied": True, "content": "Unavailable"})
+                        observe("navigation index" if missing else "stored address", bridge_fixtures.verified())
+                        return AgentReport("needs_input", "", "Which address should I try?", 1, 2)
+                    self.assertEqual(["read_webpage"], read_recovery["alternateTargetReads"])
+                    self.assertEqual([], read_recovery["remainingReads"])
+                    observe("replacement address", bridge_fixtures.verified("Confirmed replacement"))
+                    return AgentReport("reported_done", "Confirmed replacement", "", 1, 1)
+
+                manager = AgentProviderSupervisor(fixture.broker, object(), runner)
+                manager.launch(fixture.owner, fixture.sid, fixture.phone, fixture.owner_text)
+                for _ in range(200):
+                    state = manager.status(fixture.owner, fixture.sid, fixture.phone)
+                    if state["state"] == "FINISHED":
+                        break
+                    threading.Event().wait(.005)
+                self.assertEqual("FINISHED", state["state"])
+                self.assertEqual("reported_done" if missing else "needs_input", state["report"]["state"])
+                self.assertEqual(2 if missing else 1, len(attempts))
+
+    def test_partial_and_question_request_distinct_recovery_checks(self):
         for state in ("partial", "failed", "needs_input", "reported_done"):
             with self.subTest(state=state):
                 def runner(config, bootstrap, request, *, read_recovery=None, **kwargs):
@@ -608,7 +649,8 @@ class ProviderSupervisorTests(unittest.TestCase):
                 manager.launch(OWNER, SID, "phone", "synthetic request")
                 self.finished(manager)
                 expected = [call(OWNER, SID, "phone", before_plan=state != "reported_done",
-                                 continue_partial_reads=state == "partial")]
+                                 continue_partial_reads=state == "partial",
+                                 reconsider_public_read_question=state == "needs_input")]
                 if state in {"partial", "reported_done"}:
                     expected.append(call(OWNER, SID, "phone", finish_read_gap=True))
                 self.assertEqual(expected, bridge.read_recovery_context.call_args_list)

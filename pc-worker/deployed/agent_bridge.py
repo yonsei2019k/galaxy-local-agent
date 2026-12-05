@@ -699,7 +699,8 @@ class AgentBridge:
             return False
 
     def read_recovery_context(self, owner, session_id, capability, *, before_plan=False, settled_only=False,
-                              continue_partial_reads=False, finish_read_gap=False, browser_readback_only=False):
+                              continue_partial_reads=False, reconsider_public_read_question=False,
+                              finish_read_gap=False, browser_readback_only=False):
         """Reconsider safe reads, or finish a planned browser observation without navigating again."""
         with self._lock:
             session, _ = self._session(owner, session_id)
@@ -754,6 +755,7 @@ class AgentBridge:
             if recall_plan and (session.profile != "phone-only" or not required <= reads):
                 return None
             failed, observed, verified_tools = [], [], set()
+            unresolved_reads = set()
             for call in session.calls.values():
                 if (call.state != "COMPLETED" or call.source != "PHONE_EXECUTOR" or not call.result
                         or call.tool not in reads):
@@ -762,9 +764,11 @@ class AgentBridge:
                 if call.result["success"] and call.result["verification"] == "VERIFIED" and not call.result["effectNotApplied"]:
                     observed.append(entry | {"result": call.result["content"]})
                     verified_tools.add(call.tool)
+                    unresolved_reads.discard(call.payload_digest)
                 elif (not call.result["success"] and call.result["verification"] == "FAILED" and
                       (call.result["effectNotApplied"] or call.tool in FAILED_READS_HAVE_NO_EFFECT)):
                     failed.append(entry)
+                    unresolved_reads.add(call.payload_digest)
                 else:
                     return None
             read_only = required <= reads
@@ -791,7 +795,11 @@ class AgentBridge:
                           or session.tools[name]["inputSchema"].get("oneOf")]
             if failed:
                 alternates = [name for name in alternates if name in PUBLIC_WEB_READS] if required <= PUBLIC_WEB_READS else []
-            continue_alternate = (continue_partial_reads and before_plan and not settled_only
+            question_has_unresolved_public_read = (
+                reconsider_public_read_question and bool(unresolved_reads) and required <= PUBLIC_WEB_READS
+            )
+            continue_alternate = ((continue_partial_reads or question_has_unresolved_public_read)
+                                  and before_plan and not settled_only
                                   and read_only and not recall_plan and bool(alternates)
                                   and not out_of_calls and not session.finalize_reads_only)
             if (observed and (before_plan or settled_only)

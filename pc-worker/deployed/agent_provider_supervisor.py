@@ -354,7 +354,8 @@ class AgentProviderSupervisor:
                 else:
                     recovery = self.bridge.read_recovery_context(owner, sid, capability,
                                                                  before_plan=result.state != "reported_done",
-                                                                 continue_partial_reads=result.state == "partial")
+                                                                 continue_partial_reads=result.state == "partial",
+                                                                 reconsider_public_read_question=result.state == "needs_input")
                     if recovery is None and result.state in {"reported_done", "partial"}:
                         recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_read_gap=True)
                 if recovery is None:
