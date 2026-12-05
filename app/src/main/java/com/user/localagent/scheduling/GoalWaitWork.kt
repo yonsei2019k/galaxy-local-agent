@@ -28,6 +28,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -37,6 +38,11 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+
+internal data class PcRetryNetwork(val handle: Long, val validated: Boolean)
+
+internal fun Flow<PcRetryNetwork?>.pcRetryNetworkChanges(): Flow<PcRetryNetwork> =
+    distinctUntilChanged().filterNotNull()
 
 internal class GoalWaitWork(private val context: Context) {
     private val encrypted = ConnectionStore(context)
@@ -128,10 +134,12 @@ internal class GoalWaitWork(private val context: Context) {
     internal suspend fun observeNetworkForPcRetry() {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return
         val transport = PcTransport(context)
-        callbackFlow<Long?> {
+        callbackFlow<PcRetryNetwork?> {
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    trySend(network.networkHandle)
+                    trySend(PcRetryNetwork(
+                        network.networkHandle, capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+                    ))
                 }
 
                 override fun onLost(network: Network) {
@@ -140,7 +148,7 @@ internal class GoalWaitWork(private val context: Context) {
             }
             manager.registerDefaultNetworkCallback(callback)
             awaitClose { manager.unregisterNetworkCallback(callback) }
-        }.distinctUntilChanged().filterNotNull().collect {
+        }.pcRetryNetworkChanges().collect {
             try {
                 if (hasPendingPcRetry() && transport.available(allowDiscovery = false) != null) onPcAvailable()
             } catch (cancel: CancellationException) {
