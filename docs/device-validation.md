@@ -1,5 +1,9 @@
 # Device validation
 
+## S26 scheduled Gmail catch-up and two daily occurrences (2026-12-05)
+
+Signed candidate `304c6b20` moved a three-day-old Gmail alarm to the approved local date without creating an old or premature message. The encrypted fixture created one result on each of two simulated local dates in the same conversation. It used interrupted-run recovery on the second occurrence, retained its original answer slot, and rejected repeat delivery. Separate tests verified suppression after an account change and that WorkManager retained one future, network-constrained job through repeated rearming. Three tests passed in 0.592, 1.296, and 0.953 seconds. The official 2220 and original QA packages were restored by hash. The inbox provider and the final two actual 07:40 wall-clock deliveries were outside this test.
+
 ## S26 interrupted public read recovered across app processes (2026-12-05)
 
 Signed Android candidate `ef044115` based on 2220. The first process saved a verified synthetic public result to SQLCipher, began a second public read in the real Rust journal, and exited without saving a result for that call. A separate Android instrumentation process used production interrupted-run recovery and scope validation. It retained the first reading, omitted the unfinished read from the evidence, and accepted the bound successor for the same goal. Phase times were 0.937 and 0.666 seconds. No website, model, or external effect was executed during this fixture. The fixture was removed and the official 0.2.118 app and original QA APK were restored by hash.
