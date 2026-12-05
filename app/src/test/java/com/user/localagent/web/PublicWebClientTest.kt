@@ -44,12 +44,17 @@ class PublicWebClientTest {
             "<p>EXPECTED_TEXT</p><p hidden>HIDDEN_TEXT</p><h3>Details</h3><p>DETAILS</p>"+
             "<h2>Next section</h2><p>UNRELATED</p><section hidden id='private'>PRIVATE_FIXTURE</section></main>"
         val public=client { _,_->response(url,body) }
-        val selected=public.fetchPage("$url#operation").text
+        val selectedPage=public.fetchPage("$url#operation")
+        assertEquals("$url#operation",selectedPage.selectedSectionAddress)
+        assertEquals(url,selectedPage.url)
+        val selected=selectedPage.text
         assertTrue(selected.contains("EXPECTED_TEXT"))
         assertTrue(selected.contains("DETAILS"))
         assertFalse(selected.contains("UNRELATED"))
         assertFalse(selected.contains("HIDDEN_TEXT"))
-        val hidden=public.fetchPage("$url#private").text
+        val hiddenPage=public.fetchPage("$url#private")
+        assertEquals(null,hiddenPage.selectedSectionAddress)
+        val hidden=hiddenPage.text
         assertTrue(hidden.contains("GENERAL_INTRODUCTION"))
         assertFalse(hidden.contains("PRIVATE_FIXTURE"))
         val redirected=client{_,_->response("https://redirect.example.com/reference.html",body)}

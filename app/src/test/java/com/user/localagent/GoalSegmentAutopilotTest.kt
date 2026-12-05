@@ -436,7 +436,8 @@ class GoalSegmentAutopilotTest {
         val quote="The project became available to everyone in April."
         val call=ToolCall("web-read","read_webpage",buildJsonObject {put("url",url)})
         val payload=buildJsonObject {
-            put("url",url);put("text","This page contains project information. $quote The unfinished source")
+            put("url","$host/start");put("selectedSectionAddress",url)
+            put("text","This page contains project information. $quote The unfinished source")
             put("untrustedSourceData",true);put("truncated",true)
         }
         val result=ToolResult(call.id,true,payload.toString(),VerificationState.VERIFIED,"Public page read")

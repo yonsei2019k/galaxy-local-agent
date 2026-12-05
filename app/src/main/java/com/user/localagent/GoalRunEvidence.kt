@@ -145,11 +145,14 @@ internal fun goalOutcomeProof(call:ToolCall,result:ToolResult,allowPublicSiteQuo
     if(call.name=="read_webpage") {
         val url=(call.arguments["url"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
         val text=(actual["text"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
-        if(actual["url"]!=JsonPrimitive(url)||actual["untrustedSourceData"]!=JsonPrimitive(true)||text.isBlank()||
+        if(actual["untrustedSourceData"]!=JsonPrimitive(true)||text.isBlank()||
             ConversationPrivacy.matchKind(text)==ConversationPrivacy.MatchKind.CREDENTIAL)return null
-        val proof=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url)
-        return runCatching {proof.validate();goalOutcomeDigest(proof)}.getOrNull()
-            ?:if(allowPublicSiteQuote)publicReadQuoteProof(url,observedGoalProgress(call,result)) else null
+        if(actual["url"]==JsonPrimitive(url)) {
+            val proof=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url)
+            runCatching {proof.validate();goalOutcomeDigest(proof)}.getOrNull()?.let {return it}
+        }
+        return if(allowPublicSiteQuote && GoalPublicQuoteWitness.matchesObservedAddress(url,actual))
+            publicReadQuoteProof(url,observedGoalProgress(call,result)) else null
     }
     if(call.name!=PcBrowserToolCatalog.READ) {
         val sha=(actual["sha256"] as? JsonPrimitive)?.takeIf {it.isString}?.content

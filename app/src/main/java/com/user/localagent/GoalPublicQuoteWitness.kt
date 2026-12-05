@@ -18,12 +18,17 @@ internal object GoalPublicQuoteWitness {
         "https://"+uri.host.lowercase(Locale.ROOT)
     }.getOrNull()
 
+    fun matchesObservedAddress(url:String,payload:JsonObject):Boolean =
+        payload["url"]==JsonPrimitive(url) || url.contains('#') &&
+            payload["url"]==JsonPrimitive(url.substringBefore('#')) &&
+            payload["selectedSectionAddress"]==JsonPrimitive(url)
+
     fun capture(input:ObservedToolOutcome):JsonObject? {
         val (call,result)=input
         val url=call.arguments["url"]?.jsonPrimitive?.content?:return null
         if(origin(url)==null)return null
         val payload=runCatching {Json.parseToJsonElement(result.content).jsonObject}.getOrNull()?:return null
-        if(payload["url"]!=JsonPrimitive(url) || payload["untrustedSourceData"]!=JsonPrimitive(true))return null
+        if(!matchesObservedAddress(url,payload) || payload["untrustedSourceData"]!=JsonPrimitive(true))return null
         val body=(payload["text"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
         if(body.length !in 16..4000 || ConversationPrivacy.matchKind(body)==ConversationPrivacy.MatchKind.CREDENTIAL)return null
         val progress=observedGoalProgress(call,result)?:return null

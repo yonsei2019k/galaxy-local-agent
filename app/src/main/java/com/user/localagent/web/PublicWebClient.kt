@@ -32,7 +32,7 @@ import javax.net.ssl.SSLSocketFactory
 data class WebSearchResult(val title:String,val url:String,val snippet:String,val source:String,val fetchedAt:String,val offer:WebOffer?=null,val merchant:String?=null)
 data class WebSearchReport(val query:String,val items:List<WebSearchResult>,val fetchedAt:String,val errors:List<String>,val partial:Boolean,val requestCount:Int=0)
 data class WebOffer(val price:String?,val currency:String?,val availability:String?,val shipping:String?,val validThrough:String?,val sourceUrl:String,val fetchedAt:String,val priceSource:String="JSON-LD")
-data class WebPage(val url:String,val title:String,val text:String,val offers:List<WebOffer>,val fetchedAt:String,val untrusted:Boolean=true,val publicExcerpt:String?=null,val campMap:PublicCampMap?=null)
+data class WebPage(val url:String,val title:String,val text:String,val offers:List<WebOffer>,val fetchedAt:String,val untrusted:Boolean=true,val publicExcerpt:String?=null,val campMap:PublicCampMap?=null,val selectedSectionAddress:String?=null)
 
 data class PublicCampMap(val pageUrl:String,val imageUrl:String) {
     internal fun json()=buildJsonObject {put("mapUrl",pageUrl);put("mapImageUrl",imageUrl)}
@@ -294,6 +294,7 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
         }
         var publicExcerpt:String?=null
         var campMap:PublicCampMap?=null
+        var selectedSectionAddress:String?=null
         val text=if (type == "text/html" || type == "application/xhtml+xml") {
             val document = org.jsoup.Jsoup.parse(html)
             document.select("script, style, noscript, template, form, textarea, input, select, nav, footer, [hidden], [aria-hidden=true]").remove()
@@ -320,9 +321,12 @@ class PublicWebClient(private val transport:PublicWebTransport=PinnedPublicHttps
                     !com.user.localagent.core.ConversationPrivacy.sensitiveText(it) &&
                     com.user.localagent.core.CredentialRedaction.redact(it).count == 0 }
             }
+            if(sectionText!=null && url.substringBefore('#')==response.finalUrl.substringBefore('#')) {
+                selectedSectionAddress=url
+            }
             sectionText ?: bodyText.take(MAX_TEXT)
         } else pageText
-        return WebPage(response.finalUrl, title, text, extractOffers(html, response.finalUrl, stamp), stamp, publicExcerpt=publicExcerpt,campMap=campMap)
+        return WebPage(response.finalUrl, title, text, extractOffers(html, response.finalUrl, stamp), stamp, publicExcerpt=publicExcerpt,campMap=campMap,selectedSectionAddress=selectedSectionAddress)
     }
 
     private fun visibleSection(body:org.jsoup.nodes.Element,id:String):String? {
