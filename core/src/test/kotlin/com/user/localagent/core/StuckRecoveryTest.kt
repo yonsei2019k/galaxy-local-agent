@@ -12,6 +12,29 @@ class StuckRecoveryTest {
         assertEquals(StuckRecovery.Action.STOP,recovery.onRepeat())
         assertTrue(recovery.prompt(StuckRecovery.Action.REDIRECT,"calculate").contains("calculate"))
     }
+    @Test fun aNewVerifiedStepStartsAFreshRecoveryWhileReplayAndFailureDoNot(){
+        fun step(address:String,state:VerificationState=VerificationState.VERIFIED,unapplied:Boolean=false)=HarnessStep(
+            "read_webpage",buildJsonObject {put("url","https://example.org/$address")},
+            StepEvidence("read_webpage",state,"fixture",effectNotApplied=unapplied))
+        val recovery=StuckRecovery()
+        val first=step("first")
+        val initial=listOf(first)
+        assertEquals(StuckRecovery.Action.REMIND,recovery.onRepeat(initial))
+        assertEquals(StuckRecovery.Action.REDIRECT,recovery.onRepeat(initial))
+        val advanced=initial+step("next")
+        assertEquals(StuckRecovery.Action.REMIND,recovery.onRepeat(advanced))
+        assertEquals(StuckRecovery.Action.REDIRECT,recovery.onRepeat(advanced+step("failed",VerificationState.FAILED)))
+        assertEquals(StuckRecovery.Action.STOP,recovery.onRepeat(advanced+
+            listOf(step("not-applied",unapplied=true),step("next"))))
+    }
+    @Test fun refreshedBindingsToTheSameObservedStateAreStillTheSameProgress(){
+        fun observed(snapshot:String)=HarnessStep("screen_action",buildJsonObject {put("snapshotId",snapshot)},
+            StepEvidence("screen_action",VerificationState.VERIFIED,"fixture",progressDigest="a".repeat(64)))
+        val recovery=StuckRecovery()
+        assertEquals(StuckRecovery.Action.REMIND,recovery.onRepeat(listOf(observed("first"))))
+        assertEquals(StuckRecovery.Action.REDIRECT,recovery.onRepeat(listOf(observed("second"))))
+        assertEquals(StuckRecovery.Action.STOP,recovery.onRepeat(listOf(observed("third"))))
+    }
     @Test fun readRecoveryBlocksSameCallWithoutBanningTheNextObservedPage(){
         fun page(offset:Int)=ToolCall("page","read_note",buildJsonObject{
             put("id","note-demo");put("scope","team");put("expectedUpdatedAt","7");put("offset",offset);put("limit",100)

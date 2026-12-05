@@ -70,7 +70,18 @@ object RoundBudget {
 class StuckRecovery {
     enum class Action { REMIND, REDIRECT, STOP }
     private var repeats=0
-    fun onRepeat():Action=when(++repeats){1->Action.REMIND;2->Action.REDIRECT;else->Action.STOP}
+    private val confirmedProgress=mutableSetOf<String>()
+
+    fun onRepeat(steps:List<HarnessStep> = emptyList()):Action {
+        val verified=steps.asSequence()
+            .filter {it.evidence.state==VerificationState.VERIFIED&&!it.evidence.effectNotApplied}
+            .map {step->
+                step.evidence.progressDigest?.let {"${step.tool}:observed:$it"}?:step.repeatFingerprint
+            }
+            .toSet()
+        if(confirmedProgress.addAll(verified))repeats=0
+        return when(++repeats){1->Action.REMIND;2->Action.REDIRECT;else->Action.STOP}
+    }
     fun prompt(action:Action,tool:String):String=when(action){
         Action.REMIND->"직전과 같은 $tool 호출이라 실행하지 않았다. 이미 받은 결과를 다시 읽고, 그 결과로 답하거나 아직 확인하지 않은 다른 단계를 골라라."
         Action.REDIRECT->if(ToolReadPolicy.isReadOnly(tool))

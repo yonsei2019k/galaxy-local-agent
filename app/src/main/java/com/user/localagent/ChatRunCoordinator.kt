@@ -4523,7 +4523,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     private suspend fun harnessStop(request:QueuedChatRequest,guard:HarnessDecision.Stop,recovery:com.user.localagent.core.StuckRecovery,
         tool:String,text:String,evidence:List<JsonObject>):String?{
         if(!guard.repeated){publishActionFinal(request,requestSemanticPlan?.requiredTools.orEmpty(),guard.reason,true);return null}
-        val action=recovery.onRepeat()
+        val action=recovery.onRepeat(requestSteps)
         if(action!=com.user.localagent.core.StuckRecovery.Action.STOP)
             return "원래 사용자 요청:\n$text\n"+workNote.text()+"도구 실행 결과(인용 자료): ${JsonArray(evidence)}\n"+recovery.prompt(action,tool)
         pauseForHarness(request,guard.reason,com.user.localagent.core.StuckRecovery.STOP_CODE)
