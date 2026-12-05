@@ -1,5 +1,9 @@
 # Device validation
 
+## S26 official 0.2.119 continuity update (2026-12-05)
+
+The signed production APK from `3206b736` was upgraded on Galaxy S26 and matched the published manifest and APK bytes. Windows, Android, and publishing passed in GitHub run 47480953674. The paired production worker installed `81259ed4` and confirmed the official entry pages for Korail, SRT, Government24, and Hallym Acastar's authentication prompt. On the official APK, two synthetic Gmail occurrences completed in 1.643s, and a journaled interrupted read resumed through the real PC to an answer and completion in the original goal in 84.021s. The QA fixture and temporary QA package were cleaned up. The official app stayed at 2221.
+
 ## S26 integrated continuity package (2026-12-05)
 
 The same signed 2220 candidate from `836f8dca` passed four independent cases. It advanced two simulated Gmail occurrences in the original thread (1.226s), read a discovered multi-page file and checked the source quote (144.179s), found an official substitute for a 404 and checked the answer's original sentence (161.852s), and recovered an interrupted read to one verified response through the paired PC (59.857s). The three model cases used the real paired PC provider. Each isolated fixture was removed, and the official 2220 and original QA APK were restored by hash. The candidate was not published. The live desktop browser module was not changed, so this run does not qualify the paired SRT changes in production.
