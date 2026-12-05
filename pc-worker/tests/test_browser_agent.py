@@ -777,6 +777,42 @@ class Shapes(unittest.TestCase):
         wait.assert_called_once_with(0.25)
         self.assertEqual([target], navigations)
 
+    def test_navigation_acknowledgment_cannot_expose_previous_document(self):
+        agent = b.BrowserAgent(profile="unused")
+        agent._ensure = lambda: None
+        agent._settle = lambda: None
+        agent.page = Mock()
+        old_url = "https://example.org/previous"
+        entry = "https://forms.gle/form_fixture"
+        destination = "https://docs.google.com/forms/d/e/form_fixture/viewform"
+        frame = {"id": "main", "loaderId": "old", "url": old_url}
+        agent.page.evaluate.return_value = {
+            "url": old_url, "text": "Previous service", "title": "Previous", "elements": [], "truncated": False,
+        }
+
+        def dispatch(method, arguments, *timeout):
+            if method == "Page.getFrameTree":
+                return {"frameTree": {"frame": frame.copy()}}
+            self.assertEqual("Page.navigate", method)
+            self.assertEqual(entry, arguments["url"])
+            return {"frameId": "main", "loaderId": "expected"}
+
+        agent.page.call.side_effect = dispatch
+        self.assertEqual({"error": "PAGE_TIMEOUT", "dataOnly": True}, agent.open({"url": entry}))
+        agent.page.evaluate.assert_not_called()
+
+        with patch.object(b.time, "sleep"):
+            frame.update(loaderId="unrelated", url="https://docs.google.com/forms/d/e/other/viewform")
+            self.assertEqual("PAGE_TIMEOUT", agent.read({})["error"])
+            agent.page.evaluate.assert_not_called()
+
+        frame.update(loaderId="expected", url=destination)
+        agent.page.evaluate.return_value = {
+            "url": destination, "text": "Fixture questionnaire", "title": "Survey", "elements": [], "truncated": False,
+        }
+        self.assertEqual(destination, agent.read({})["url"])
+        self.assertEqual(1, sum(step.args[0] == "Page.navigate" for step in agent.page.call.call_args_list))
+
     def test_timeout_after_dispatch_does_not_mark_the_click_safe_to_repeat(self):
         agent = b.BrowserAgent(profile='unused')
         agent._settle = lambda: None

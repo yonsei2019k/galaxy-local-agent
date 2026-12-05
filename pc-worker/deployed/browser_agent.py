@@ -1134,15 +1134,21 @@ class BrowserAgent:
     def _late_open_committed(self):
         if self.open_error != 'PAGE_TIMEOUT' or not self.timed_out_navigation:
             return False
-        page, target, frame_id, old_loader = self.timed_out_navigation
+        page, target, frame_id, old_loader, acknowledged_loader = self.timed_out_navigation
         if self.page is not page:
             return False
         frame = self._main_frame()
+        loader = frame.get('loaderId')
         url = frame.get('url', '') + frame.get('urlFragment', '')
-        if (frame.get('id') != frame_id or not frame.get('loaderId') or frame['loaderId'] == old_loader
-                or frame.get('unreachableUrl') or not url_allowed(url) or browser_origin(url) != browser_origin(target)):
+        if (frame.get('id') != frame_id or not loader or loader == old_loader
+                or frame.get('unreachableUrl') or not url_allowed(url)):
             return False
-        if url != target:
+        # A loader returned by the original navigation also binds its server redirects.
+        # With no acknowledged loader, accept only a provably related same-origin document.
+        acknowledged = loader == acknowledged_loader
+        if not acknowledged and (not old_loader or browser_origin(url) != browser_origin(target)):
+            return False
+        if not acknowledged and url != target:
             try:
                 history = page.call('Page.getNavigationHistory', {}, 3)
                 index = history['currentIndex']
@@ -1411,15 +1417,21 @@ class BrowserAgent:
             navigation = self.page.call('Page.navigate', {'url': target})
             if navigation.get('errorText'):
                 raise BrowserError('PAGE_NAVIGATION_FAILED', 502)
+            frame_id, loader = navigation.get('frameId'), navigation.get('loaderId')
+            if frame_id and loader:
+                # A successful DevTools reply can arrive before the new document is readable.
+                self.timed_out_navigation = (self.page, target, frame_id, previous.get('loaderId'), loader)
+                self.open_error = 'PAGE_TIMEOUT'
             self._settle()
         except (TimeoutError, BrowserError) as error:
             if isinstance(error, BrowserError) and error.code != 'DEVTOOLS_TIMEOUT':
                 raise
             self.open_error = 'PAGE_TIMEOUT'
-            if previous.get('id') and previous.get('loaderId'):
-                self.timed_out_navigation = (self.page, target, previous['id'], previous['loaderId'])
+            if self.timed_out_navigation is None and previous.get('id') and previous.get('loaderId'):
+                self.timed_out_navigation = (self.page, target, previous['id'], previous['loaderId'], None)
             return self._read()
-        self.open_error = None
+        if self.timed_out_navigation is None:
+            self.open_error = None
         return self._read()
 
     def read(self, request):
