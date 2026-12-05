@@ -697,13 +697,16 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
 
     private fun refused(call:ToolCall,error:String,shown:Boolean?=null,attemptedControl:String?=null)=ToolResult(call.id,false,
         browserFailure(error,shown,attemptedControl),
-        VerificationState.FAILED,if(error=="KORAIL_LOOKUP_BLOCKED") "코레일 열차 조회 대신 서비스 이용 안내가 열렸어요."
-        else "$where 거부 · $error",effectNotApplied=true)
-
+        VerificationState.FAILED,when(error){
+            "KORAIL_LOOKUP_BLOCKED" -> "코레일 열차 조회 대신 서비스 이용 안내가 열렸어요."
+            "SRT_LOOKUP_BLOCKED" -> "SRT가 PC 자동 조회를 제한했어요."
+            else -> "$where 거부 · $error"
+        },effectNotApplied=true)
     private fun browserFailure(error:String,shown:Boolean?=null,attemptedControl:String?=null,navigationError:String?=null)=buildJsonObject {
         put("error",error)
         put("hint",hint(navigationError?.takeIf { it in setOf("EXTERNAL_POPUP","AMBIGUOUS_POPUP","POPUP_CONNECTION_LOST") } ?: error))
-        if(error=="KORAIL_LOOKUP_BLOCKED") put("officialTimetableUrl","https://www.korail.com/ticket/reserve/train-timeTable")
+        if(error in setOf("KORAIL_LOOKUP_BLOCKED","SRT_LOOKUP_BLOCKED"))
+            put("officialTimetableUrl","https://www.korail.com/ticket/reserve/train-timeTable")
         shown?.let { put("phoneBrowserVisible",it) }
         attemptedControl?.trim()?.take(60)?.takeIf(String::isNotBlank)?.let { put("attemptedControl",it) }
         navigationError?.takeIf { it in setOf("PAGE_TIMEOUT","PAGE_UNREACHABLE","HTTP_ERROR","TLS_ERROR","HTTPS_REQUIRED","NAVIGATION_BLOCKED","EXTERNAL_POPUP","AMBIGUOUS_POPUP","POPUP_CONNECTION_LOST","PAGE_CONTENT_UNAVAILABLE","HTTP_403","HTTP_404") }
@@ -721,6 +724,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
         "HTTP_403"->"사이트가 이 브라우저의 접속을 거절했어요. 공식 앱이나 사이트 연결에서 직접 열 수 있는지 확인해 주세요."
         "SEOUL_RESERVATION_ACCESS_REDIRECT"->"서울시 예약 상세 대신 접속 제한 안내가 열렸어요. 검색에서 찾은 내용까지만 확인됐어요. 공식 사이트에 공개된 다른 안내를 찾아보세요."
         "KORAIL_LOOKUP_BLOCKED"->"열차 조회 대신 코레일의 서비스 이용 안내가 열렸어요. 같은 조회를 반복하지 말고, 이용 날짜·출발역·도착역을 유지한 채 허용된 읽기 도구로 공식 시간표를 확인하세요. 실제 좌석·운임·예매 상태는 시간표에서 확인할 수 없어요."
+        "SRT_LOOKUP_BLOCKED"->"SRT가 이 브라우저의 자동 조회를 제한했어요. 같은 조회를 반복하지 마세요. 이용 날짜와 출발역·도착역을 유지하고, 허용된 공개 읽기 도구로 코레일의 통합 열차 시간표·운임 안내에서 해당 노선을 확인하세요. 실시간 잔여석과 예매 여부는 아직 확인하지 못했어요."
         "FIELD_NOT_ALLOWED","TEXT_NOT_ALLOWED"->"로그인·결제·인증은 휴대폰에서 소유자가 직접 진행해야 합니다."
         "URL_NOT_ALLOWED"->"공개 http(s) 웹페이지만 열 수 있습니다."
         "APPROVAL_MISMATCH"->"승인한 대상과 현재 페이지가 다릅니다. 다시 읽고 다시 요청하세요."

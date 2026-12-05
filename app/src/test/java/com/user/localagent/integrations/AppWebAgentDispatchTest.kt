@@ -47,6 +47,23 @@ class AppWebAgentDispatchTest {
         assertEquals(listOf("open","act"),operations)
     }
 
+    @Test fun blockedSrtLookupReportsTheRestrictionAndProvidesAnOfficialReference()=runBlocking {
+        val route="https://eticket.srail.kr/hpg/hra/01/selectScheduleList.do?pageId=TK0100000000"
+        val browser=BrowserAgentTools(PcBrowserToolCatalog,"fixture",{true}){operation,_->
+            if(operation=="open") JsonObject(snapshot(false)+("url" to JsonPrimitive(route)))
+            else buildJsonObject { put("error","SRT_LOOKUP_BLOCKED") }
+        }
+        assertTrue(browser.execute(open(route).copy(name=PcBrowserToolCatalog.OPEN)).success)
+        val result=browser.execute(click(PcBrowserToolCatalog.ACTION))
+        assertFalse(result.success)
+        assertTrue(result.effectNotApplied)
+        assertEquals("SRT가 PC 자동 조회를 제한했어요.",result.verificationSummary)
+        val body=Json.parseToJsonElement(result.content).jsonObject
+        assertEquals("https://www.korail.com/ticket/reserve/train-timeTable",
+            body.getValue("officialTimetableUrl").jsonPrimitive.content)
+        assertTrue(body.getValue("hint").jsonPrimitive.content.contains("같은 조회를 반복하지"))
+    }
+
     @Test fun verifiedPcDestinationsEarnDistinctMilestonesWithoutProvingCompletion()=runBlocking {
         val base="https://www.kairb.org"
         var page=buildJsonObject {}

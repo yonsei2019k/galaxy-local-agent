@@ -395,6 +395,27 @@ class Policy(unittest.TestCase):
         self.assertEqual(agent._observe_action('click', {'ref':'e1'}, {'label':'예약 확정', 'needsApproval':True}, None, known)['error'],
                          'ACTION_OUTCOME_UNKNOWN')
 
+    def test_srt_automated_lookup_restriction_is_not_a_result_or_transaction_receipt(self):
+        form = 'https://eticket.srail.kr/hpg/hra/01/selectScheduleList.do?pageId=TK0100000000'
+        notice = {'url': 'https://eticket.srail.kr/dynaPath/fixture?pageId=TK0101011000',
+                  'text': 'SRT 예약발매시스템 접속 제한 안내\n[자동화된 요청으로 감지되어 차단되었습니다.]',
+                  'elements': []}
+        agent = b.BrowserAgent(profile='unused')
+        agent.snapshot = {'id': 'prior'}
+        agent.pending = {'id': 'prior'}
+        agent.page = type('Page', (), {'evaluate': lambda *_args, **_kwargs: notice})()
+        agent._settle = lambda: None
+        self.assertEqual(agent._read(), {'error': 'SRT_LOOKUP_BLOCKED', 'dataOnly': True})
+        self.assertIsNone(agent.snapshot)
+        self.assertIsNone(agent.pending)
+        control = {'tag': 'input', 'label': '조회하기', 'needsApproval': False}
+        self.assertEqual(agent._observe_action('click', {}, control, None, form)['error'],
+                         'SRT_LOOKUP_BLOCKED')
+        self.assertEqual(agent._observe_action('click', {}, control, None, form.replace('TK0100000000', 'other'))['error'],
+                         'ACTION_OUTCOME_UNKNOWN')
+        self.assertEqual(agent._observe_action('click', {}, {**control, 'needsApproval': True}, None, form)['error'],
+                         'ACTION_OUTCOME_UNKNOWN')
+
     def test_only_unchanged_same_origin_link_target_proves_navigation_readback(self):
         from copy import deepcopy
         start = 'https://example.org/index'

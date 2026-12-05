@@ -1217,6 +1217,12 @@ class BrowserAgent:
             self.snapshot = None
             self.pending = None
             return {'error': 'KORAIL_LOOKUP_BLOCKED', 'dataOnly': True}
+        if (origin == 'https://eticket.srail.kr' and
+                'SRT 예약발매시스템 접속 제한 안내' in value.get('text', '') and
+                '자동화된 요청으로 감지되어 차단되었습니다' in value.get('text', '')):
+            self.snapshot = None
+            self.pending = None
+            return {'error': 'SRT_LOOKUP_BLOCKED', 'dataOnly': True}
         if not elements and not value.get('text', '').strip():
             self.snapshot = None
             self.pending = None
@@ -1616,6 +1622,12 @@ class BrowserAgent:
             search = previous_url == 'https://www.korail.com/ticket/search/general' and action == 'click' and (
                 element and element.get('label') == '열차 조회' and not element.get('needsApproval'))
             if search:
+                return result
+            return {'error': 'ACTION_OUTCOME_UNKNOWN', 'dataOnly': True}
+        if error == 'SRT_LOOKUP_BLOCKED':
+            if (previous_url == 'https://eticket.srail.kr/hpg/hra/01/selectScheduleList.do?pageId=TK0100000000'
+                    and action == 'click' and element and element.get('tag') == 'input'
+                    and element.get('label') == '조회하기' and element.get('needsApproval') is False):
                 return result
             return {'error': 'ACTION_OUTCOME_UNKNOWN', 'dataOnly': True}
         if error or result.get('blocked'):
