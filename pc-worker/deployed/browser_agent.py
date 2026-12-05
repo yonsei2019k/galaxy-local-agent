@@ -106,6 +106,7 @@ class _Socket:
         parts = urllib.parse.urlsplit(url)
         if parts.hostname != '127.0.0.1': raise BrowserError('DEVTOOLS_NOT_LOOPBACK', 500)
         self.sock = socket.create_connection((parts.hostname, parts.port), timeout=timeout)
+        self.message = bytearray()
         try:
             self._handshake(parts)
         except Exception:
@@ -124,14 +125,12 @@ class _Socket:
         if b' 101 ' not in head.split(b'\r\n', 1)[0]: raise BrowserError('DEVTOOLS_HANDSHAKE', 502)
         self.buffer = head.split(b'\r\n\r\n', 1)[1]
 
-    def _read(self, n):
+    def _peek(self, n):
         while len(self.buffer) < n:
             chunk = self.sock.recv(65536)
             if not chunk: raise BrowserError('DEVTOOLS_CLOSED', 502)
             self.buffer += chunk
-        data, self.buffer = self.buffer[:n], self.buffer[n:]
-        return data
-
+        return self.buffer[:n]
     def send(self, text, opcode=1):
         payload = text.encode('utf-8') if isinstance(text, str) else text
         header = bytes([0x80 | opcode])
@@ -141,22 +140,37 @@ class _Socket:
         self.sock.sendall(header + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
 
     def recv(self):
-        message = b''
         while True:
-            b1, b2 = self._read(2)
+            b1, b2 = self._peek(2)
             opcode, n = b1 & 0x0F, b2 & 0x7F
-            if n == 126: n = struct.unpack('>H', self._read(2))[0]
-            elif n == 127: n = struct.unpack('>Q', self._read(8))[0]
+            offset = 2
+            if n == 126:
+                offset = 4
+                n = struct.unpack_from('>H', self._peek(offset), 2)[0]
+            elif n == 127:
+                offset = 10
+                n = struct.unpack_from('>Q', self._peek(offset), 2)[0]
             if n > 32 * 1024 * 1024: raise BrowserError('DEVTOOLS_FRAME', 502)
-            mask = self._read(4) if b2 & 0x80 else None
-            data = self._read(n)
+            if b2 & 0x80:
+                mask = self._peek(offset + 4)[offset:]
+                offset += 4
+            else:
+                mask = None
+            # Commit a frame only when complete. A receive timeout can occur between any two bytes.
+            end = offset + n
+            data = self._peek(end)[offset:]
+            self.buffer = self.buffer[end:]
             if mask: data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
             if opcode == 8: raise BrowserError('DEVTOOLS_CLOSED', 502)
             if opcode == 9: self.send(data, 10); continue
             if opcode == 10: continue
-            message += data
-            if b1 & 0x80: return message.decode('utf-8', 'replace')
-
+            if len(self.message) + len(data) > 32 * 1024 * 1024:
+                raise BrowserError('DEVTOOLS_FRAME', 502)
+            self.message.extend(data)
+            if b1 & 0x80:
+                text = self.message.decode('utf-8', 'replace')
+                self.message.clear()
+                return text
     def close(self):
         try: self.sock.close()
         except OSError: pass
@@ -283,9 +297,14 @@ class _Page:
         self.next_id += 1; ident = self.next_id
         self.ws.send(json.dumps({'id': ident, 'method': method, 'params': params or {}}))
         deadline = time.monotonic() + timeout
-        self.ws.sock.settimeout(timeout)
         while time.monotonic() < deadline:
-            message = json.loads(self.ws.recv())
+            remaining = deadline - time.monotonic()
+            if remaining <= 0: break
+            self.ws.sock.settimeout(remaining)
+            try:
+                message = json.loads(self.ws.recv())
+            except TimeoutError as error:
+                raise BrowserError('DEVTOOLS_TIMEOUT', 504) from error
             if message.get('method') == 'Page.javascriptDialogOpening':
                 event = message.get('params', {})
                 classroom = (getattr(self, 'hallym_classroom_frame', None) is not None and
@@ -1028,7 +1047,9 @@ class BrowserAgent:
         time.sleep(0.6)
         while time.monotonic() < deadline:
             try:
-                if self.page.evaluate('document.readyState', timeout=5) == 'complete': break
+                remaining = deadline - time.monotonic()
+                if remaining <= 0: break
+                if self.page.evaluate('document.readyState', timeout=min(5, remaining)) == 'complete': break
             except BrowserError: pass
             time.sleep(0.4)
         time.sleep(0.4)

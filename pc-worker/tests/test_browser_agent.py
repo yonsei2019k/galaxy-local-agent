@@ -560,6 +560,55 @@ class Policy(unittest.TestCase):
         self.assertNotEqual(same, b.signature('https://b.com/', elements))
 
 
+class DevToolsReceiveRecovery(unittest.TestCase):
+    def test_read_timeout_keeps_partial_frame_and_skips_the_late_reply(self):
+        from unittest.mock import Mock
+
+        socket = b._Socket.__new__(b._Socket)
+        socket.buffer = b''
+        socket.message = bytearray()
+        socket.sock = Mock()
+        first = b'{"id":1,"result":{"value":"old"}}'
+        second = b'{"id":2,"result":{"value":"ready"}}'
+        socket.sock.recv.side_effect = [
+            bytes([0x81, 126, 0]), TimeoutError(),
+            bytes([len(first)]) + first + bytes([0x81, len(second)]) + second,
+        ]
+        page = b._Page.__new__(b._Page)
+        page.next_id = 0
+        page.ws = socket
+        with self.assertRaisesRegex(b.BrowserError, 'DEVTOOLS_TIMEOUT'):
+            page.call('Runtime.evaluate', {'expression': 'document.readyState'}, timeout=1)
+        self.assertEqual(page.call('Runtime.evaluate', {'expression': 'document.readyState'}, timeout=1),
+                         {'value': 'ready'})
+        self.assertEqual(socket.buffer, b'')
+        self.assertEqual(socket.sock.sendall.call_count, 2)
+
+    def test_receive_preserves_a_message_split_between_frames_after_a_timeout(self):
+        from unittest.mock import Mock
+
+        socket = b._Socket.__new__(b._Socket)
+        socket.buffer = b''
+        socket.message = bytearray()
+        socket.sock = Mock()
+        socket.sock.recv.side_effect = [b'\x01\x03abc\x80', TimeoutError(), b'\x03def']
+        with self.assertRaises(TimeoutError):
+            socket.recv()
+        self.assertEqual(socket.recv(), 'abcdef')
+        self.assertEqual(socket.buffer, b'')
+
+    def test_page_settling_rechecks_readiness_after_a_receive_timeout(self):
+        from unittest.mock import Mock, patch
+
+        agent = b.BrowserAgent(profile='unused')
+        agent.page = Mock()
+        agent.page.evaluate.side_effect = [b.BrowserError('DEVTOOLS_TIMEOUT', 504), 'complete']
+        with patch.object(b.time, 'sleep'):
+            agent._settle(timeout=5)
+        self.assertEqual(agent.page.evaluate.call_count, 2)
+        self.assertTrue(all(call.args == ('document.readyState',) and 0 < call.kwargs['timeout'] <= 5
+                            for call in agent.page.evaluate.call_args_list))
+
 class Shapes(unittest.TestCase):
     def test_failed_browser_handshake_releases_the_socket(self):
         for failure in (b'', b'HTTP/1.1 404 Not Found\r\n\r\n', TimeoutError()):
