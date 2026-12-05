@@ -228,9 +228,14 @@ object TaskHarness {
             return HarnessDecision.Stop(ScreenControlToolCatalog.APPROVED_SNAPSHOT_CHANGED_NOTICE)
         if(steps.size>=goal.stepBudget)return HarnessDecision.Stop("작업 단계 예산에 도달했습니다.")
         val safeRead=readOnly(call.name)
-        if(!safeRead&&steps.any {it.evidence.state in setOf(VerificationState.FAILED,VerificationState.UNVERIFIED)&&!readOnly(it.tool)&&
-                !rejectedBeforeEffect(it)&&!screenReobserved(it,reobservedScreenSteps)})
-            return HarnessDecision.Stop("이전 변경 작업의 결과가 확인되지 않았습니다. 먼저 대상 상태를 조회하고 중복 변경을 피해야 합니다.")
+        if(!safeRead&&steps.withIndex().any {(index,step)->
+            step.evidence.state in setOf(VerificationState.FAILED,VerificationState.UNVERIFIED)&&!readOnly(step.tool)&&
+                !rejectedBeforeEffect(step)&&!screenReobserved(step,reobservedScreenSteps)&&
+                !canReopenBrowser(step,call.name,call.arguments)&&steps.drop(index+1).none {later->
+                    later.evidence.state==VerificationState.VERIFIED&&!later.evidence.effectNotApplied&&
+                        canReopenBrowser(step,later.tool,later.arguments)
+                }
+        })return HarnessDecision.Stop("이전 변경 작업의 결과가 확인되지 않았습니다. 먼저 대상 상태를 조회하고 중복 변경을 피해야 합니다.")
         if(goal.requiredTools.isEmpty()&&!safeRead)return HarnessDecision.Stop("확인된 사용자 작업 목표에 포함되지 않은 변경·외부 행동입니다.")
         if(call.name !in goal.requiredTools&&!safeRead)return HarnessDecision.Stop("요청한 목표에 포함되지 않은 변경·외부 행동입니다.")
         val proposed=HarnessStep(call,StepEvidence(call.name,VerificationState.UNVERIFIED,"실행 전 검사"))
@@ -306,9 +311,22 @@ object TaskHarness {
         }
         return null
     }
+    private fun canReopenBrowser(failed:HarnessStep,tool:String,arguments:JsonObject):Boolean {
+        if(tool!=failed.tool||tool !in setOf(PcBrowserToolCatalog.OPEN,AppBrowserToolCatalog.OPEN)||
+            failed.evidence.state!=VerificationState.FAILED||!failed.evidence.effectNotApplied||
+            failed.evidence.summary.substringAfterLast(" · ") !in setOf(
+                "PAGE_UNREACHABLE","PAGE_TIMEOUT","PAGE_NAVIGATION_FAILED","PAGE_UNREADABLE",
+                "PAGE_CONTENT_UNAVAILABLE","HTTP_ERROR","HTTP_404","HTTP_500","HTTP_502","HTTP_503","HTTP_504"
+            ))return false
+        val original=(failed.arguments["url"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return false
+        val alternate=(arguments["url"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return false
+        return BrowserNavigationRule.sameSiteLink(original,alternate)
+    }
+
     private fun recoveredBrowserOpen(step:HarnessStep,later:HarnessStep):Boolean =
-        step.tool==PcBrowserToolCatalog.OPEN&&step.evidence.effectNotApplied&&!later.evidence.effectNotApplied&&
-            listOf(step,later).all { (it.arguments["url"] as? JsonPrimitive)?.content?.let(WebAgentPolicy::urlAllowed)==true }
+        !later.evidence.effectNotApplied&&(canReopenBrowser(step,later.tool,later.arguments)||
+            step.tool==PcBrowserToolCatalog.OPEN&&step.evidence.effectNotApplied&&
+                listOf(step,later).all { (it.arguments["url"] as? JsonPrimitive)?.content?.let(WebAgentPolicy::urlAllowed)==true })
 
     private fun readOnly(name:String)=ToolReadPolicy.isReadOnly(name)
     private fun directText(raw:String):String {

@@ -29,6 +29,27 @@ class TaskHarnessTest {
         assertTrue(TaskHarness.beforeStep(goal,listOf(timedOut,timedOut),call) is HarnessDecision.Stop)
     }
 
+    @Test fun aKnownNavigationFailureCanBeRecoveredThroughAnotherPageInTheSameBrowser(){
+        for(open in listOf(PcBrowserToolCatalog.OPEN,AppBrowserToolCatalog.OPEN)){
+            val goal=TaskGoal("사이트 정보 확인 뒤 메모 저장",listOf("사이트 확인 후 저장"),requiredTools=setOf(open,"save_note"))
+            val original=arguments("{"url":"https://example.org/old"}")
+            val alternate=call(open,"{"url":"https://example.org/new"}")
+            val save=call("save_note","{"content":"확인한 내용"}")
+            fun failed(summary:String,noEffect:Boolean)=HarnessStep(open,original,
+                StepEvidence(open,VerificationState.FAILED,summary,effectNotApplied=noEffect))
+            val failure=failed(if(open==PcBrowserToolCatalog.OPEN)"브라우저 거부 · HTTP_500" else "브라우저 거부 · HTTP_404",true)
+            assertTrue(TaskHarness.beforeStep(goal,listOf(failure),alternate) is HarnessDecision.Advance)
+            assertTrue(TaskHarness.beforeStep(goal,listOf(failure),save) is HarnessDecision.Stop)
+            val external=call(open,"{"url":"https://other.example.org/new"}")
+            assertTrue(TaskHarness.beforeStep(goal,listOf(failure),external) is HarnessDecision.Stop)
+            assertTrue(TaskHarness.beforeStep(goal,listOf(failed("브라우저 거부 · HTTP_404",false)),alternate) is HarnessDecision.Stop)
+            assertTrue(TaskHarness.beforeStep(goal,listOf(failed("PC_BROWSER_AUTH_REQUIRED",true)),alternate) is HarnessDecision.Stop)
+            val reopened=HarnessStep(alternate,StepEvidence(open,VerificationState.VERIFIED,"대체 페이지 확인"))
+            assertTrue(TaskHarness.beforeStep(goal,listOf(failure,reopened),save) is HarnessDecision.Advance)
+            assertTrue(finish(goal,failure,reopened,step("save_note")) is HarnessDecision.Finish)
+        }
+    }
+
     @Test fun unrelatedVerifiedReadCannotCompleteNoteWrite(){
         val goal=TaskHarness.inferGoal("내일 우유 사기 메모 저장해줘")
         assertEquals(setOf("save_note"),goal.requiredTools)
