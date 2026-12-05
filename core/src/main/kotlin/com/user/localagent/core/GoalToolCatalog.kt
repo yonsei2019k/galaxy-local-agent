@@ -207,6 +207,7 @@ object GoalToolCatalog {
                         "BROWSER_PDF_SOURCE uses the owner's exact HTTPS URL and criterion 브라우저에서 「exact URL」 PDF 원본 저장. " +
                         "PROJECT_FILE uses an exact relative path and criterion 프로젝트 파일 「exact path」 저장 확인. " +
                         "PROJECT_FILE_READ uses the owner's exact relative path and criterion 프로젝트 파일 「exact path」 내용 읽기 확인, verified by a complete read_project_file result. " +
+                        "PROJECT_FILE_QUOTE covers only reporting a source chosen within the owner's project scope. Use target . and the exact owner criterion 현재 프로젝트에서 찾은 파일의 경로와 원문 한 줄을 답변에 포함, or use a relative directory and 프로젝트 폴더 「directory」에서 찾은 파일의 경로와 원문 한 줄을 답변에 포함. Include the relative file path in backticks and a full non-sensitive source line on its own line in the final answer. Keep any requirement to find the latest or a particular file as a separate criterion. " +
                         "PUBLIC_PAGE_READ uses the owner's exact public HTTPS URL without query or fragment and criterion 공개 페이지 「exact URL」 본문 읽기 확인, verified by reading the exact page body.")
                 put("items",buildJsonObject {
                     put("type","object");put("additionalProperties",false)

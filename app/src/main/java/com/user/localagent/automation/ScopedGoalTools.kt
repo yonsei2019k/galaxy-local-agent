@@ -65,6 +65,9 @@ class ScopedGoalTools(private val scope:ChatAccessScope,private val store:GoalTo
                     else if(proof.kind==GoalProofKind.PROJECT_FILE_READ)
                         draft.criteria[index].text==proof.projectFileReadCriterion() &&
                             Regex("""(?<![\p{L}\p{N}._/\\-])"""+Regex.escape(proof.target)+"""(?![\p{L}\p{N}._/\\-])""").containsMatchIn(ownerInstruction)
+                    else if(proof.kind==GoalProofKind.PROJECT_FILE_QUOTE)
+                        draft.criteria[index].text==proof.projectFileQuoteCriterion() &&
+                            ownerInstruction.lineSequence().any {it.trim()==draft.criteria[index].text}
                     else if(proof.kind==GoalProofKind.PROJECT_FILE)
                         draft.criteria[index].text==proof.projectFileCriterion()&&proof.target in ownerInstruction
                     else proof.target in ownerInstruction

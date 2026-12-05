@@ -1,15 +1,25 @@
 package com.user.localagent.automation
 
 import com.user.localagent.core.GoalToolCatalog
+import com.user.localagent.core.GoalCriterionStatus
+import com.user.localagent.core.GoalDefinition
+import com.user.localagent.core.GoalProofKind
 import com.user.localagent.core.ToolResult
 import kotlinx.serialization.json.*
 
 /** Goal identity/version and complete visible IDs survive; never reapply the generic1100 cap. */
 object GoalModelContext {
+    fun reportHint(goal:GoalDefinition?):String =
+        if(goal?.criteria.orEmpty().any {it.status==GoalCriterionStatus.PENDING &&
+                    it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})
+            " For PROJECT_FILE_QUOTE, read an in-scope file. Include its exact relative path in backticks and one complete non-sensitive source line (16–400 characters) on its own line in the final answer. The host verifies the delivered quote. Do not call verify_goal_criterion for this criterion."
+        else ""
+
     /** Keep execution IDs and audit history in the host journal across arbitrarily many segments. */
     fun snapshot(goal:com.user.localagent.core.GoalDefinition):JsonObject {
         val fields=goal.toJson()
         return buildJsonObject {
+            reportHint(goal).takeIf {it.isNotEmpty()}?.let {put("reportHint",it.trim())}
             for((key,value) in fields){
                 when(key){
                     "linkedRunIds"->put("linkedRunCount",goal.linkedRunIds.size)

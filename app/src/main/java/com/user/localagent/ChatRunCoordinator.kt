@@ -1326,7 +1326,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         requireCapturedGoalAuthority(request)
         val unknown=goalRunEffectsUnresolved(parent,access.scopeKey)
         if(!unknown)check(app.workspaceFor(request.projectId).bindingFingerprint()==request.workspaceBinding)
-        if(!unknown)goal=reconcileAnsweredExactReads(access,goal,parent,request)
+        if(!unknown)goal=reconcileAnsweredReadCriteria(access,goal,parent,request)
         if(pendingGoalStops.containsKey(threadId))return@withLock
         when(val decision=goalRestartDecision(parent,goal,access.scopeKey,System.currentTimeMillis(),
             unknown,useNativeBudget=true)) {
@@ -1424,7 +1424,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     check(thread.activeBranchId==request.branchId&&thread.projectId==request.projectId&&
                         app.workspaceFor(request.projectId).bindingFingerprint()==request.workspaceBinding)
                     val unknown=goalRunEffectsUnresolved(parent,access.scopeKey)
-                    if(!unknown)goal=reconcileAnsweredExactReads(access,goal,parent,stored)
+                    if(!unknown)goal=reconcileAnsweredReadCriteria(access,goal,parent,stored)
                     if((goalStopEpochs[request.threadId]?:0L)!=worker.admittedGoalStopEpoch||
                         pendingGoalStops.containsKey(request.threadId))return@withLock
                     goalSegmentDecision(parent,goal,access.scopeKey,System.currentTimeMillis(),unknown,useNativeBudget=true)
@@ -1464,11 +1464,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     }
 
     /** The caller holds goalMutation and has checked the native checkpoint and current scope. */
-    private suspend fun reconcileAnsweredExactReads(access:com.user.localagent.data.ChatAccessScope,
+    private suspend fun reconcileAnsweredReadCriteria(access:com.user.localagent.data.ChatAccessScope,
         goal:GoalDefinition,parent:ChatRunRecord,request:QueuedChatRequest):GoalDefinition {
         if(parent.status!="completed"||parent.errorCode!=null)return goal
-        val amended=reconcileExactReadCriteria(request,goal)
-        if(amended==goal)return goal
+        val exact=reconcileExactReadCriteria(request,goal)
+        if(exact==goal && goal.criteria.none {it.status==GoalCriterionStatus.PENDING &&
+                    it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})return goal
         val receipt=Json.parseToJsonElement(parent.contextJson).jsonObject["externalAgentReceipt"] as? JsonObject?:return goal
         if(receipt["sessionClosed"]!=JsonPrimitive(true)||receipt["toolFreeAnswer"]!=JsonPrimitive(false))return goal
         val chat=app.repository.chat
@@ -1476,6 +1477,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val answer=chat.assistantForRun(parent.id)
         if(answer?.text.isNullOrBlank()||chat.run(parent.id)!=parent||pendingGoalStops.containsKey(access.threadId)||
             (goalStopEpochs[access.threadId]?:0L)!=epoch)return goal
+        val amended=reconcileReportedProjectQuotes(request,exact,checkNotNull(answer).text)
+        if(amended==goal)return goal
         val saved=goals.saveGuarded(access,amended)
         if(selectedThreadId.value==access.threadId)goalState.value=saved
         return saved
@@ -2606,7 +2609,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
                     check(app.repository.chat.project(request.projectId)?.revision==storedContext.projectRevision)
             },onLaunchRequest=onLaunchRequest,
             officePersona=officePersona+" "+AssistantPolicy.PUBLIC_ASSISTANT_ANSWER+wrapUp+(if(request.goalSegment!=null)
-                " This run is one segment of a saved goal. Plan get_goal and read_goal_progress when needed. Continue from host-recorded results, verify the exact current target, and include verify_goal_criterion for a typed proof. Consider a different authorized read after a known no-effect failure. Do not repeat confirmed writes." else if(request.formReplyId!=null)
+                " This run is one segment of a saved goal. Plan get_goal and read_goal_progress when needed. Continue from host-recorded results, verify the exact current target, and include verify_goal_criterion for a typed proof. Consider a different authorized read after a known no-effect failure. Do not repeat confirmed writes."+com.user.localagent.automation.GoalModelContext.reportHint(request.goal) else if(request.formReplyId!=null)
                 " This is the owner's reply to the preceding question about the open form. Start with read_pc_browser_page on the existing session. Follow the original request using the supplied answers. Check selected options by their question group, ask only for missing facts, and verify the site's submission receipt before reporting completion."
                 else if(authRead==null&&request.allowTools&&request.officeStage==null&&request.mode in setOf("act","debug"))
                 " When the user asks you to carry out a multi-step task that needs a wait or later resumption, use create_goal and start_goal before doing the business steps in this run. Create a new draft only if there is no saved goal. Preserve the original task, all constraints, and every required approval." else "")+if(authRead!=null)

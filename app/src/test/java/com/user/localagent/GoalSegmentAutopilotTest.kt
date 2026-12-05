@@ -325,6 +325,53 @@ class GoalSegmentAutopilotTest {
         assertEquals(edited,reconcileExactReadCriteria(readRequest,edited))
     }
 
+    @Test fun aDiscoveredProjectSourceProvesItsReportOnlyAfterTheExactQuoteIsDelivered() {
+        val path="backups/round-two/result.txt"
+        val quote="The confirmation code is ALPHA-711."
+        val call=ToolCall("file-read","read_project_file",buildJsonObject {put("path",path)})
+        val payload=buildJsonObject {
+            put("path",path);put("text",quote);put("sha256",goalDigest(quote));put("truncated",false)
+        }
+        val result=ToolResult(call.id,true,payload.toString(),VerificationState.VERIFIED,"Read")
+        val step=HarnessStep(call,StepEvidence(call.name,result.verification,"Read",
+            progressDigest=observedGoalProgress(call,result),auditId="observed-read",outcomeProof=goalOutcomeProof(call,result)))
+        val proof=GoalProofTarget(GoalProofKind.PROJECT_FILE_QUOTE,"backups")
+        val criterion=GoalCriterion("quote",proof.projectFileQuoteCriterion(),proofTarget=proof)
+        val goal=goal().copy(criteria=listOf(criterion))
+        val captured=request(listOf(step)).copy(goal=goal,goalSegment=segment(goal),
+            goalWorkObservations=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",ObservedToolOutcome(call,result)))
+        val answer="확인한 파일은 `$path`예요.\n\n> $quote"
+
+        assertFalse(goalCriterionMatches(criterion,step))
+        assertEquals(goal,reconcileReportedProjectQuotes(captured,goal,"`$path` 읽었어요."))
+        assertEquals(goal,reconcileReportedProjectQuotes(captured,goal,quote))
+        assertEquals(goal,reconcileReportedProjectQuotes(captured,goal,answer.replace("711","712")))
+        assertEquals(goal,reconcileReportedProjectQuotes(captured.copy(goalWorkObservations=JsonArray(emptyList())),goal,answer))
+        val refreshed=GoalWorkContext.capture(JsonArray(emptyList()),"different-run",ObservedToolOutcome(call,result))
+        assertTrue(runCatching {captured.copy(goalWorkObservations=refreshed)}.isFailure)
+        val changed=payload+("text" to JsonPrimitive("A different confirmation code."))
+        val substituted=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",
+            ObservedToolOutcome(call,result.copy(content=JsonObject(changed).toString())))
+        assertEquals(goal,reconcileReportedProjectQuotes(captured.copy(goalWorkObservations=substituted),goal,answer))
+
+        val otherFolder=proof.copy(target="back")
+        val outOfScope=goal.copy(criteria=listOf(criterion.copy(text=otherFolder.projectFileQuoteCriterion(),proofTarget=otherFolder)))
+        val outsideRequest=captured.copy(goal=outOfScope,goalSegment=segment(outOfScope))
+        assertEquals(outOfScope,reconcileReportedProjectQuotes(outsideRequest,outOfScope,answer))
+
+        val settled=reconcileReportedProjectQuotes(captured,goal,answer)
+        assertEquals(listOf("tool-run:observed-read"),settled.criteria.single().evidence)
+        assertEquals(GoalSegmentDecision.Complete,decide(captured,status="completed",errorCode=null,goal=settled))
+
+        val newest=GoalCriterion("newest","가장 최근 파일인지 확인")
+        val broaderGoal=goal.copy(criteria=goal.criteria+newest)
+        val broaderRequest=captured.copy(goal=broaderGoal,goalSegment=segment(broaderGoal))
+        val broaderResult=reconcileReportedProjectQuotes(broaderRequest,broaderGoal,answer)
+        assertEquals(GoalCriterionStatus.VERIFIED,broaderResult.criteria.first().status)
+        assertEquals(newest,broaderResult.criteria.last())
+        assertFalse(goalCompletionProofsMatch(broaderRequest,broaderResult))
+    }
+
     @Test fun publicPageProofRequiresTheExactObservedBodyAndDoesNotProveItsAnalysis() {
         val url="https://go.dev/doc/faq"
         val target=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url)

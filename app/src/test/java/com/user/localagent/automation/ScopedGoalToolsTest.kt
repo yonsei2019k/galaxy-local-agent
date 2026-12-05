@@ -59,6 +59,23 @@ class ScopedGoalToolsTest {
             assertEquals(expected,store.value!!.criteria.single().proofTarget)
         }
     }
+    @Test fun discoveredSourceReportProofPreservesTheOwnersExplicitDirectory()=runBlocking {
+        val requested=GoalProofTarget(GoalProofKind.PROJECT_FILE_QUOTE,"approved/revisions")
+        val instruction="자료를 찾아 얘기해 주세요.\n${requested.projectFileQuoteCriterion()}"
+        for(proposed in listOf(requested,requested.copy(target="approved"),requested.copy(target="."))) {
+            val store=MemoryStore(scope)
+            val tools=ScopedGoalTools(scope,store,{GoalToolCatalog.names},"caller",
+                GoalToolLifecycle {error("lifecycle must not run")},ownerInstruction=instruction)
+            tools.execute(ToolCall("quote-goal",GoalToolCatalog.CREATE,buildJsonObject {
+                put("outcome","원문을 보고")
+                put("criteria",buildJsonArray {add(proposed.projectFileQuoteCriterion())})
+                put("proofTargets",buildJsonArray {add(buildJsonObject {
+                    put("criterionIndex",0);put("kind",proposed.kind.name);put("target",proposed.target)
+                })})
+            }))
+            assertEquals(proposed.takeIf {it==requested},store.value!!.criteria.single().proofTarget)
+        }
+    }
     @Test fun publicPageReadProofRequiresTheExplicitOwnerUrl()=runBlocking {
         val proof=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,"https://go.dev/doc/faq")
         val create=ToolCall("page-goal",GoalToolCatalog.CREATE,buildJsonObject {

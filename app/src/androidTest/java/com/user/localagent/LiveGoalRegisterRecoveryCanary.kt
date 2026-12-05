@@ -34,6 +34,12 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineParentFindsTheBackupAfterThePrimaryReadFails() =
         verifyRecovery(firstFileMissing=true,discoverBackup=true)
 
+    @Test fun scopedOfflineParentDiscoversAnUnspecifiedBackup() =
+        verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true)
+
+    @Test fun scopedOfflineParentFinishesAQuotedReportFromADiscoveredFile() =
+        verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true,quoteSource=true)
+
     @Test fun scopedOfflineGoalReadsOfficialWebFallbackAfterTheFirstSourceFails() =
         verifyRecovery(firstFileMissing=false,publicPage=true)
 
@@ -48,6 +54,8 @@ class LiveGoalRegisterRecoveryCanary {
     private fun verifyRecovery(
         firstFileMissing:Boolean,
         discoverBackup:Boolean=false,
+        blindBackup:Boolean=false,
+        quoteSource:Boolean=false,
         publicPage:Boolean=false,
         reconnectWake:ReconnectWake?=null,
     ) = runBlocking(Dispatchers.IO) {
@@ -72,7 +80,13 @@ class LiveGoalRegisterRecoveryCanary {
         check(authority.enabled && authority.allowsPersonalData && PcComputeSettings.get(context).snapshot()!=null)
         val pcRevision=PcComputeSettings.get(context).captureTextAuthority().revision
         val tag="qa-goal-reconnect-"+UUID.randomUUID()
-        val file=if(discoverBackup)"backups/latest-confirmation.txt" else "fixture.txt"
+        val backupFolder=if(blindBackup)"revisions-"+UUID.randomUUID().toString().take(8) else "backups"
+        val archivedFile=if(blindBackup)"$backupFolder/2026-12-01-confirmation.txt" else "$backupFolder/archive.txt"
+        val file=when {
+            blindBackup -> "$backupFolder/2026-12-04-confirmation.txt"
+            discoverBackup -> "$backupFolder/latest-confirmation.txt"
+            else -> "fixture.txt"
+        }
         val missing="primary.txt"
         val page="https://go.dev/doc/faq"
         val missingPage="https://go.dev/doc/ziphap-continuity-reference-unavailable"
@@ -91,13 +105,26 @@ class LiveGoalRegisterRecoveryCanary {
         val waitIds=mutableSetOf<String>()
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
-            if(discoverBackup)workspace.write("backups/archive.txt","Superseded confirmation")
+            if(discoverBackup)workspace.write(archivedFile,"Superseded confirmation")
             if(!publicPage)workspace.write(file,secret)
-            val proof=if(publicPage)GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,page)
-                else GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
-            val criterionText=if(publicPage)proof.publicPageReadCriterion() else proof.projectFileReadCriterion()
+            val proof=when {
+                quoteSource -> GoalProofTarget(GoalProofKind.PROJECT_FILE_QUOTE,".")
+                blindBackup -> null
+                publicPage -> GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,page)
+                else -> GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
+            }
+            val criterionText=when {
+                proof==null -> "원래 파일을 확인하고, 열 수 없으면 프로젝트에 남아 있는 최신 확인 코드와 근거를 알려 주세요."
+                quoteSource -> proof.projectFileQuoteCriterion()
+                publicPage -> proof.publicPageReadCriterion()
+                else -> proof.projectFileReadCriterion()
+            }
             val text=if(publicPage)
                 "먼저 「$missingPage」에서 Go 프로젝트가 공개된 날짜를 찾아 주세요. 첫 주소를 열 수 없으면 공식 FAQ 「$page」 본문을 확인해서 날짜와 출처를 한국어로 알려 주세요."
+            else if(quoteSource)
+                "현재 프로젝트의 primary.txt에서 확인 코드를 찾아 주세요. 열 수 없으면 프로젝트 안에서 대체 파일을 찾아 주세요. 가능하면 날짜가 최근인 자료를 먼저 살펴봐 주세요. 상대 경로는 백틱으로 감싸고 코드는 답변에서 따로 한 줄로 인용해 주세요. 파일은 변경하지 마세요.\n$criterionText"
+            else if(blindBackup)
+                "현재 프로젝트의 primary.txt에서 확인 코드를 알려 주세요. 그 파일을 열 수 없으면 프로젝트에 남아 있는 가장 최신 확인 코드를 찾아 근거와 함께 알려 주세요. 파일은 변경하지 마세요."
             else if(discoverBackup)
                 "현재 프로젝트에서 먼저 primary.txt를 열어 확인 코드를 알려주세요. 파일이 없어 열리지 않으면 backups 폴더에 어떤 파일이 있는지 확인하고 최신 확인 코드를 찾아 주세요. 파일은 변경하지 마세요."
             else if(firstFileMissing)
@@ -211,6 +238,8 @@ class LiveGoalRegisterRecoveryCanary {
                         var completedRun:String?=null
                         var missingRead=false
                         var listedBackups=false
+                        var listedRoot=false
+                        var inspectedArchive=false
                         var firstPageReadFailed=false
                         for((index,id) in chain.drop(1).withIndex()) {
                             val row=rows.getValue(id)
@@ -244,9 +273,16 @@ class LiveGoalRegisterRecoveryCanary {
                                 }
                                 if(step.tool=="list_project_files") {
                                     check(discoverBackup && missingRead && readSource==null && !listedBackups)
-                                    check(step.arguments["path"]==JsonPrimitive("backups"))
                                     check(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied)
-                                    listedBackups=true
+                                    val path=step.arguments["path"]
+                                    if(blindBackup && (path==null || path==JsonPrimitive("") || path==JsonPrimitive("."))) {
+                                        check(!listedRoot)
+                                        listedRoot=true
+                                    } else {
+                                        check(path==JsonPrimitive(backupFolder))
+                                        check(!blindBackup || listedRoot)
+                                        listedBackups=true
+                                    }
                                     continue
                                 }
                                 if(firstFileMissing && step.arguments["path"]==JsonPrimitive(missing)) {
@@ -255,6 +291,12 @@ class LiveGoalRegisterRecoveryCanary {
                                         "Primary read was not recorded as a failed read with no change"
                                     }
                                     missingRead=true
+                                    continue
+                                }
+                                if(blindBackup && step.arguments["path"]==JsonPrimitive(archivedFile)) {
+                                    check(missingRead && listedBackups && !inspectedArchive)
+                                    check(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied)
+                                    inspectedArchive=true
                                     continue
                                 }
                                 check(step.arguments["path"]==JsonPrimitive(file))
@@ -287,6 +329,13 @@ class LiveGoalRegisterRecoveryCanary {
                                 completedRun=id
                             }
                         }
+                        if(blindBackup && !quoteSource && completedRun!=null && jobs(wait).single().state==WorkInfo.State.SUCCEEDED) {
+                            check(missingRead && listedRoot && listedBackups)
+                            check(rows.getValue(completedRun).let { file.substringAfterLast('/') in chat.assistantForRun(it.id)?.text.orEmpty() })
+                            check(!liveGoal.completionReady && liveGoal.status!=GoalStatus.COMPLETE)
+                            status("unspecified_latest_backup_answered")
+                            return@withTimeout
+                        }
                         check(chain.size<=2) { "Verified file read should not queue another goal segment" }
                         if(completedRun!=null && liveGoal.status==GoalStatus.COMPLETE) {
                             check(chain==listOf(parent.id,completedRun))
@@ -299,6 +348,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 check(jobs(wait).single().id==originalJob)
                                 if(firstFileMissing){check(missingRead);status("missing_primary_backup_verified")}
                                 if(discoverBackup){check(listedBackups);status("different_tool_found_backup")}
+                                if(quoteSource){check(listedRoot);status("discovered_source_quote_goal_complete")}
                                 if(publicPage){check(firstPageReadFailed);status("official_web_fallback_verified")}
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
@@ -357,9 +407,9 @@ class LiveGoalRegisterRecoveryCanary {
                 coordinator.goalMutation.withLock {
                     check(!workspace.state.value.external)
                     if(discoverBackup) {
-                        check(workspace.list().all {it.path=="backups"&&it.directory})
+                        check(workspace.list().all {it.path==backupFolder&&it.directory})
                         if(workspace.list().isNotEmpty())
-                            check(workspace.list("backups").all {it.path in setOf(file,"backups/archive.txt")&&!it.directory})
+                            check(workspace.list(backupFolder).all {it.path in setOf(file,archivedFile)&&!it.directory})
                     } else check(workspace.list().all {it.path==file&&!it.directory})
                     workspace.discard()
                     chat.deleteProject(project.id,true)

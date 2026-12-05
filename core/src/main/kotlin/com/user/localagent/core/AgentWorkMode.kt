@@ -76,7 +76,7 @@ enum class GoalStatus {
 }
 
 @Serializable
-enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, PROJECT_FILE_READ, PUBLIC_PAGE_READ, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED }
+enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, PROJECT_FILE_READ, PUBLIC_PAGE_READ, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED, PROJECT_FILE_QUOTE }
 
 @Serializable
 data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
@@ -102,6 +102,12 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
     fun projectFileReadCriterion():String {
         require(kind==GoalProofKind.PROJECT_FILE_READ)
         return "프로젝트 파일 「$target」 내용 읽기 확인"
+    }
+
+    fun projectFileQuoteCriterion():String {
+        require(kind==GoalProofKind.PROJECT_FILE_QUOTE)
+        return if(target==".") "현재 프로젝트에서 찾은 파일의 경로와 원문 한 줄을 답변에 포함"
+            else "프로젝트 폴더 「$target」에서 찾은 파일의 경로와 원문 한 줄을 답변에 포함"
     }
 
     fun connectorCriterion():String {
@@ -186,6 +192,7 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
                 require(url.rawQuery==null&&url.rawFragment==null)
             }
             GoalProofKind.PROJECT_FILE,GoalProofKind.PROJECT_FILE_READ->require(ProjectPaths.segments(target).joinToString("/")==target)
+            GoalProofKind.PROJECT_FILE_QUOTE->require(target=="."||ProjectPaths.segments(target).joinToString("/")==target)
             GoalProofKind.KAIRB_COMPLETED_COURSE->require(target.length in 1..240&&target==target.trim()&&target.none(Char::isISOControl))
         }
         val maxTarget=if(kind==GoalProofKind.PDF_EMAIL_DRAFT && connectorFields().size==3)570 else 500
