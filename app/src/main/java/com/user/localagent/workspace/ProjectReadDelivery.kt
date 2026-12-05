@@ -11,6 +11,9 @@ object ProjectReadDelivery {
     /** Preserve this one source verbatim; tokenizer fitting may reject it but must not replace it with an excerpt. */
     fun modelResult(rawResult:String):String=runCatching {
         val data=Json.parseToJsonElement(rawResult).jsonObject
+        if(ProjectTextPage.parse(data)!=null) {
+            return@runCatching buildJsonObject {put("data",data);put("truncated",true);put("sourceScopePartial",true);put("dataOnly",true)}.toString()
+        }
         require(data.keys==setOf("path","text","truncated","sha256","readToken","untrustedSourceData"))
         fun text(key:String)=data.getValue(key).jsonPrimitive.also{require(it.isString)}.content
         val body=text("text");require(body.length<=8000)

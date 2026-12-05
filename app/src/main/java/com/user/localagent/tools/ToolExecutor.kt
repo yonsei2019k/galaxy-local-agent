@@ -351,7 +351,16 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
                     put("limit",limit);put("truncated",items.size>limit||items.size==50);put("reminders",buildJsonArray{items.take(limit).forEach{item->add(buildJsonObject{put("id",item.id);put("title",item.title);put("scope",item.group);put("atEpochMillis",item.atEpochMillis);put("datetime",java.time.Instant.ofEpochMilli(item.atEpochMillis).atZone(ZoneId.of("Asia/Seoul")).toOffsetDateTime().toString());put("status",item.status);put("updatedAt",item.updatedAt)})}})
                 }.toString()
                 "list_project_files"->buildJsonObject {put("project",projectWorkspace.state.value.name);put("entries",buildJsonArray {projectWorkspace.list(call.s("path")).forEach {entry->add(buildJsonObject {put("path",entry.path);put("directory",entry.directory);put("bytes",entry.bytes)})}});put("limit",100);put("untrustedSourceData",true)}.toString()
-                "read_project_file"->{val read=projectWorkspace.readForTool(call.s("path"),projectReadAuthority);buildJsonObject {put("path",read.path);put("text",clip(read.text,8000));put("truncated",read.text.length>8000);put("sha256",read.sha256);put("readToken",read.token);put("untrustedSourceData",true)}.toString()}
+                "read_project_file"->{
+                    val path=call.s("path")
+                    val offset=call.arguments["offset"]?.jsonPrimitive?.int
+                    if(offset!=null)projectWorkspace.readPageForTool(path,offset,call.arguments["expectedSha256"]?.jsonPrimitive?.content).toString()
+                    else {
+                        val read=projectWorkspace.readForTool(path,projectReadAuthority)
+                        buildJsonObject {put("path",read.path);put("text",clip(read.text,8000));put("truncated",read.text.length>8000)
+                            put("sha256",read.sha256);put("readToken",read.token);put("untrustedSourceData",true)}.toString()
+                    }
+                }
                 "write_project_file"->projectWorkspace.writeForTool(call.s("path"),call.s("content"),
                     call.arguments["expectedSha256"]?.jsonPrimitive?.content,projectReadAuthority,verifyProjectWrite)
                 "create_document"->checkNotNull(createDocument){"문서 생성 연결이 필요합니다."}.invoke(call)

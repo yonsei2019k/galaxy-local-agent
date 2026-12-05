@@ -2,6 +2,7 @@ package com.user.localagent
 
 import com.user.localagent.core.ConversationPrivacy
 import com.user.localagent.core.ObservedToolOutcome
+import com.user.localagent.workspace.ProjectTextPage
 import kotlinx.serialization.json.*
 
 /** Local-only fingerprints of complete lines delivered by the verified project file read. */
@@ -16,10 +17,15 @@ internal object GoalProjectQuoteWitness {
         val payload=runCatching {Json.parseToJsonElement(result.content).jsonObject}.getOrNull()?:return null
         val text=(payload["text"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
         if(text.length !in MIN_LINE..MAX_TEXT || payload["path"]!=call.arguments["path"] ||
-            payload["truncated"]!=JsonPrimitive(false) || payload["sha256"]!=JsonPrimitive(goalDigest(text)) ||
             ConversationPrivacy.matchKind(text)==ConversationPrivacy.MatchKind.CREDENTIAL)return null
+        val completeLines=if("offset" in call.arguments) {
+            (ProjectTextPage.parse(payload,call)?:return null).wholeLines()
+        } else {
+            if(payload["truncated"]!=JsonPrimitive(false) || payload["sha256"]!=JsonPrimitive(goalDigest(text)))return null
+            text.lineSequence()
+        }
         val progress=observedGoalProgress(call,result)?:return null
-        val lines=text.lineSequence().map(String::trim).filter(::isEligibleLine).map(::goalDigest).toSet()
+        val lines=completeLines.map(String::trim).filter(::isEligibleLine).map(::goalDigest).toSet()
         if(lines.isEmpty())return null
         return buildJsonObject {
             put("readProgress",progress)

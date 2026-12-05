@@ -108,7 +108,10 @@ internal object ChatReadbackEvidence {
             "read_note"->{put("id",text("id"));put("scope",text("scope"));put("expectedUpdatedAt",text("expectedUpdatedAt"))}
             "search_notes"->{put("query",text("query"));put("scope",text("scope").takeIf{it.isNotBlank()}.orEmpty());put("limit",integer("limit",5).coerceIn(1,5))}
             "list_reminders"->{put("scope",text("scope"));put("limit",integer("limit",20));put("includeCompleted",call.arguments["includeCompleted"]?.let{(it as? JsonPrimitive)?.takeIf{!it.isString}?.booleanOrNull?:error("Invalid host argument")}?:false)}
-            "read_project_file"->{val path=text("path");put("path",ProjectPaths.segments(path).joinToString("/"))}
+            "read_project_file"->{
+                val path=text("path");put("path",ProjectPaths.segments(path).joinToString("/"))
+                if("offset" in call.arguments){put("offset",integer("offset",0));put("expectedSha256",text("expectedSha256"))}
+            }
         }
     }
 

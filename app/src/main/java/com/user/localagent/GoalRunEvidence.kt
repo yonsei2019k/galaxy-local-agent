@@ -1,6 +1,7 @@
 package com.user.localagent
 
 import com.user.localagent.core.*
+import com.user.localagent.workspace.ProjectTextPage
 import kotlinx.serialization.json.*
 import java.security.MessageDigest
 
@@ -91,6 +92,13 @@ internal fun observedGoalProgress(call:ToolCall,result:ToolResult):String? {
         }
         call.name=="read_project_file" -> {
             val file=payload?:return null
+            if("offset" in call.arguments){
+                val page=ProjectTextPage.parse(file,call)?:return null
+                return goalDigest(goalCanonical(buildJsonArray {
+                    add(file.getValue("path"));add(file.getValue("sha256"));add(JsonPrimitive(page.offset))
+                    add(file.getValue("textSha256"));add(JsonPrimitive(page.firstLineComplete));add(JsonPrimitive(page.lastLineComplete))
+                }))
+            }
             val path=file["path"] as? JsonPrimitive?:return null
             val sha=file["sha256"] as? JsonPrimitive?:return null
             val truncated=file["truncated"] as? JsonPrimitive?:return null
@@ -128,6 +136,10 @@ internal fun goalOutcomeProof(call:ToolCall,result:ToolResult):String? {
     if(result.id!=call.id||!result.success||result.effectNotApplied||result.verification!=VerificationState.VERIFIED)return null
     if(!goalCriterionEvidenceTool(call.name)||result.content.length>40_000)return null
     val actual=runCatching {Json.parseToJsonElement(result.content).jsonObject}.getOrNull()?:return null
+    if(call.name=="read_project_file" && "offset" in call.arguments) {
+        if(ProjectTextPage.parse(actual,call)==null)return null
+        return pagedProjectReadProof(call.arguments,observedGoalProgress(call,result))
+    }
     connectorGoalProof(call,actual)?.let {return goalOutcomeDigest(it)}
     if(call.name=="read_webpage") {
         val url=(call.arguments["url"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
@@ -238,8 +250,15 @@ private fun projectQuotePath(criterion:GoalCriterion,step:HarnessStep):String? {
     val path=(step.arguments["path"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
     if(target.target!="." && !path.startsWith(target.target+"/"))return null
     val exact=runCatching {GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,path).validate()}.getOrNull()?:return null
+    if("offset" in step.arguments) {
+        val expected=pagedProjectReadProof(step.arguments,step.evidence.progressDigest)?:return null
+        return path.takeIf {step.evidence.outcomeProof==expected}
+    }
     return path.takeIf {step.evidence.outcomeProof==goalOutcomeDigest(exact)}
 }
+
+private fun pagedProjectReadProof(arguments:JsonObject,progress:String?):String? =
+    progress?.let {goalDigest("project-quote-page-v1\n"+goalCanonical(arguments)+"\n"+it)}
 
 /** Only the delivered answer can establish that the read was reported. The model cannot mark it via verify_goal_criterion. */
 internal fun reconcileReportedProjectQuotes(request:QueuedChatRequest,goal:GoalDefinition,answer:String):GoalDefinition {

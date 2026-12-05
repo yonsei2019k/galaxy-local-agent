@@ -391,6 +391,20 @@ class GoalSegmentAutopilotTest {
             assertNull(unproven.single().jsonObject["projectQuote"])
             assertEquals(goal,reconcileReportedProjectQuotes(longRequest.copy(goalWorkObservations=unproven),goal,answer))
         }
+
+        val largeBody="x".repeat(3_500)+"Fragment still inside a long line\n"+quote
+        val page=com.user.localagent.workspace.ProjectTextPage.slice(largeBody,3_500)
+        val pageCall=call.copy(arguments=JsonObject(call.arguments+mapOf(
+            "offset" to JsonPrimitive(page.offset),"expectedSha256" to JsonPrimitive(goalDigest(largeBody)))))
+        val pageResult=result.copy(content=page.receipt(path,goalDigest(largeBody)).toString())
+        val pageStep=HarnessStep(pageCall,step.evidence.copy(progressDigest=observedGoalProgress(pageCall,pageResult),
+            outcomeProof=goalOutcomeProof(pageCall,pageResult)))
+        val paged=captured.copy(previousSteps=listOf(pageStep),goalWorkObservations=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",
+            ObservedToolOutcome(pageCall,pageResult),captureProjectQuote=true))
+        assertTrue(goalCompletionProofsMatch(paged,reconcileReportedProjectQuotes(paged,goal,answer)))
+        assertEquals(goal,reconcileReportedProjectQuotes(paged,goal,"`$path`\n\n> Fragment still inside a long line"))
+        val exact=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,path)
+        assertFalse(goalCriterionMatches(criterion.copy(text=exact.projectFileReadCriterion(),proofTarget=exact),pageStep))
     }
 
     @Test fun publicPageProofRequiresTheExactObservedBodyAndDoesNotProveItsAnalysis() {

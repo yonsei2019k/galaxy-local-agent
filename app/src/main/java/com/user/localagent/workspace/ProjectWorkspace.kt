@@ -146,6 +146,15 @@ class ProjectWorkspace(context:Context,private val workspaceId:String="default")
         reads[readKey(reader,path)]=ReadEvidence(hash,false,bindingUnlocked(),token)
         ProjectToolRead(path,content,hash,token)
     }}}
+    internal suspend fun readPageForTool(path:String,offset:Int,expectedSha256:String?):JsonObject =
+        withContext(Dispatchers.IO) {operation.withLock {WorkspaceMutationLocks.withBinding(mutationBindingUnlocked()) {
+            val content=readUnlocked(ProjectPaths.segments(path))
+            val digest=sha256(content)
+            require(expectedSha256==null && offset==0 || expectedSha256==digest) {
+                "파일이 바뀌었어요. 처음부터 다시 읽고 같은 버전에서 확인해 주세요."
+            }
+            ProjectTextPage.slice(content,offset).receipt(path,digest)
+        }}}
     suspend fun acceptToolReadContext(reader:String,delivered:List<DeliveredProjectRead>)=withContext(Dispatchers.IO){operation.withLock{
         require(reader!=ownerReader&&reader.isNotBlank())
         reads.keys.filter{it.first==reader}.forEach{key->reads[key]?.let{reads[key]=it.copy(complete=false)}}

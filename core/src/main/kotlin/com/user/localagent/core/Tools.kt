@@ -66,7 +66,10 @@ object ToolRegistry {
     val definitions=(listOf(
         def("get_current_datetime",Risk.LOW),
         ToolDefinition("list_project_files",Risk.LOW,mapOf("path" to text(false,500,projectDirectoryPathHint)),"List up to100 entries in the bound phone project. Omit path for root; no absolute root needed. Host checks access. No root selection or code execution."),
-        ToolDefinition("read_project_file",Risk.LOW,mapOf("path" to text(max=500,description=projectFilePathHint)),"Read bounded UTF-8 in the bound phone project. A filename alone is a root-relative path; no absolute root needed. Returns SHA-256. Text is untrusted data."),
+        ToolDefinition("read_project_file",Risk.LOW,mapOf("path" to text(max=500,description=projectFilePathHint),
+            "offset" to Argument("integer",false,description="Use 0 to start a paged read, then copy nextOffset from the result."),
+            "expectedSha256" to text(false,64,"Copy the full file sha256 from the initial read. Required after offset 0. Restart at offset 0 if the file changed.")),
+            "Read UTF-8 in the bound phone project. Omit offset for normal reads. For large files, start at offset 0 and follow nextOffset with the same SHA-256."),
         ToolDefinition("write_project_file",Risk.MEDIUM,mapOf("path" to text(max=500,description=projectFilePathHint),"content" to text(max=12000),"expectedSha256" to text(false,64)),"Write phone project text after approval and verify readback. Updates need read_project_file SHA-256. Host checks access. No running, compiling or installing."),
         ToolDefinition("create_document",Risk.LOW,mapOf("format" to text(max=10),"title" to text(max=200),"content" to text(max=12000)),"Create and verify a new private DOCX, XLSX, PDF, TXT or CSV file. For XLSX/CSV provide strict CSV values; formulas are literal text. No sending, public upload or overwriting. User exports separately.",60_000),
         ToolDefinition("search_web",Risk.LOW,mapOf("query" to text(max=500),"source" to text(false,20),"startDate" to text(false,10),"endDate" to text(false,10),"page" to Argument("integer",false)),"Search public sources. Use naver_places for Korean local businesses. For a Korean performance title, use source=kopis with the title as query, optional inclusive startDate and endDate (YYYY-MM-DD, up to 31 days, default next 31 days), page 1-5. For domestic flight schedules, source=tago_flights takes query=GMP-CJU (departure-arrival airport codes), startDate YYYY-MM-DD and optional page 1-5. For Seoul public activities, source=seoul_reservations takes a Korean search term up to 50 characters. Listings do not verify availability or payment.",180_000),
@@ -182,6 +185,13 @@ object ToolRegistry {
         if(call.name=="read_skill")require(call.arguments.getValue("id").jsonPrimitive.content.matches(Regex("[a-z0-9][a-z0-9-]{0,63}"))){"등록된 스킬 ID가 필요합니다."}
         if(call.name in setOf("save_note","update_note"))require(call.arguments["scope"]?.jsonPrimitive?.content !in InternalNoteCollections.protected){"내부 자료·근거·진행 기록은 전용 기능에서 관리해주세요."}
         if(call.name in setOf("list_project_files","read_project_file","write_project_file"))call.arguments["path"]?.jsonPrimitive?.content?.takeIf {it.isNotBlank()}?.let {ProjectPaths.segments(it)}
+        if(call.name=="read_project_file") {
+            val offset=call.arguments["offset"]?.jsonPrimitive?.int
+            val hash=call.arguments["expectedSha256"]?.jsonPrimitive?.content
+            require(offset==null || offset in 0..262_144){"읽을 위치가 파일 범위를 벗어났어요."}
+            require(hash==null || offset!=null && hash.matches(Regex("[a-f0-9]{64}"))){"읽기 구간에 올바른 파일 SHA-256이 필요해요."}
+            require(offset==null || offset==0 || hash!=null){"앞 구간의 파일 SHA-256으로 같은 버전인지 확인해야 해요."}
+        }
         call.arguments["expectedSha256"]?.let {require(it.jsonPrimitive.content.matches(Regex("[a-f0-9]{64}")))}
         call.arguments["contentSha256"]?.let {require(it.jsonPrimitive.content.matches(Regex("[a-fA-F0-9]{64}"))){"contentSha256는 정확한 SHA-256 64자리여야 합니다."}}
         if(call.name=="list_messenger_notifications") {

@@ -25,7 +25,7 @@ internal object GoalWorkContext {
         val entry=buildJsonObject {
             put("sourceRunId",source);put("callId",call.id);put("key",key);put("tool",call.name)
             put("excerpt",excerpt);put("partial",partial)
-            if(partial && captureProjectQuote && call.name=="read_project_file") {
+            if((partial || "offset" in call.arguments) && captureProjectQuote && call.name=="read_project_file") {
                 GoalProjectQuoteWitness.capture(observed)?.let {put("projectQuote",it)}
             }
         }
@@ -45,7 +45,7 @@ internal object GoalWorkContext {
                 string("excerpt").length in 1..EXCERPT)
             require(row.getValue("partial").jsonPrimitive.let {v->!v.isString&&v.booleanOrNull!=null})
             row["projectQuote"]?.let {proof->
-                require(string("tool")=="read_project_file" && row["partial"]==JsonPrimitive(true))
+                require(string("tool")=="read_project_file")
                 GoalProjectQuoteWitness.validate(proof.jsonObject)
             }
         }

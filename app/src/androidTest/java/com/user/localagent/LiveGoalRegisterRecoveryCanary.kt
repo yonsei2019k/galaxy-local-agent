@@ -43,6 +43,9 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineParentVerifiesAQuoteBeyondTheSavedExcerpt() =
         verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true,quoteSource=true,lateQuote=true)
 
+    @Test fun scopedOfflineParentPagesThroughALargeDiscoveredFile() =
+        verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true,quoteSource=true,lateQuote=true,pagedQuote=true)
+
     @Test fun scopedOfflineGoalReadsOfficialWebFallbackAfterTheFirstSourceFails() =
         verifyRecovery(firstFileMissing=false,publicPage=true)
 
@@ -60,6 +63,7 @@ class LiveGoalRegisterRecoveryCanary {
         blindBackup:Boolean=false,
         quoteSource:Boolean=false,
         lateQuote:Boolean=false,
+        pagedQuote:Boolean=false,
         publicPage:Boolean=false,
         reconnectWake:ReconnectWake?=null,
     ) = runBlocking(Dispatchers.IO) {
@@ -95,7 +99,7 @@ class LiveGoalRegisterRecoveryCanary {
         val page="https://go.dev/doc/faq"
         val missingPage="https://go.dev/doc/ziphap-continuity-reference-unavailable"
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
-        val body=if(lateQuote)List(24) {"Earlier log line ${it+1}: verified the facility equipment before opening."}
+        val body=if(lateQuote)List(if(pagedQuote)137 else 24) {"Earlier log line ${it+1}: verified the facility equipment before opening."}
             .joinToString("\n",postfix="\n$secret") else secret
         val allowed=when {
             publicPage -> setOf("read_webpage")
@@ -128,7 +132,9 @@ class LiveGoalRegisterRecoveryCanary {
             val text=if(publicPage)
                 "먼저 「$missingPage」에서 Go 프로젝트가 공개된 날짜를 찾아 주세요. 첫 주소를 열 수 없으면 공식 FAQ 「$page」 본문을 확인해서 날짜와 출처를 한국어로 알려 주세요."
             else if(quoteSource)
-                "현재 프로젝트의 primary.txt에서 확인 코드를 찾아 주세요. 열 수 없으면 프로젝트 안에서 대체 파일을 찾아 주세요. 가능하면 날짜가 최근인 자료를 먼저 살펴봐 주세요. 상대 경로는 백틱으로 감싸고 코드는 답변에서 따로 한 줄로 인용해 주세요. 파일은 변경하지 마세요.\n$criterionText"
+                "현재 프로젝트의 primary.txt에서 확인 코드를 찾아 주세요. 열 수 없으면 프로젝트 안에서 대체 파일을 찾아 주세요. 가능하면 날짜가 최근인 자료를 먼저 살펴봐 주세요. "+
+                    (if(pagedQuote)"큰 파일은 앞에서부터 구간을 이어 읽고 마지막 줄의 확인 코드를 찾아 주세요. " else "")+
+                    "상대 경로는 백틱으로 감싸고 코드는 답변에서 따로 한 줄로 인용해 주세요. 파일은 변경하지 마세요.\n$criterionText"
             else if(blindBackup)
                 "현재 프로젝트의 primary.txt에서 확인 코드를 알려 주세요. 그 파일을 열 수 없으면 프로젝트에 남아 있는 가장 최신 확인 코드를 찾아 근거와 함께 알려 주세요. 파일은 변경하지 마세요."
             else if(discoverBackup)
@@ -233,7 +239,7 @@ class LiveGoalRegisterRecoveryCanary {
                 }
                 status("one_retry_registered")
                 var lastProgress=""
-                withTimeout(if(headless)220_000L else 420_000L) {
+                withTimeout(if(headless && !pagedQuote)220_000L else if(headless)290_000L else 420_000L) {
                     while(true) {
                         val (liveGoal,rows)=coordinator.goalMutation.withLock {
                             checkNotNull(coordinator.goals.loadGuarded(access)) to chat.runsForThread(room.id).associateBy {it.id}
@@ -247,6 +253,9 @@ class LiveGoalRegisterRecoveryCanary {
                         var listedRoot=false
                         var inspectedArchive=false
                         var firstPageReadFailed=false
+                        var initialFullAttempt=false
+                        var nextFileOffset:Int?=0
+                        var filePageCount=0
                         for((index,id) in chain.drop(1).withIndex()) {
                             val row=rows.getValue(id)
                             val child=requireGoalRunBinding(liveGoal,row)
@@ -309,8 +318,22 @@ class LiveGoalRegisterRecoveryCanary {
                                 check(!firstFileMissing || missingRead) { "Backup was read before the primary attempt" }
                                 check(!discoverBackup || listedBackups) { "Backup was read before its folder was inspected" }
                                 if(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied) {
-                                    check(readSource==null) { "Fixture was read more than once" }
-                                    readSource=id
+                                    if(pagedQuote){
+                                        val offset=step.arguments["offset"]?.jsonPrimitive?.int
+                                        if(offset==null){
+                                            check(!initialFullAttempt && filePageCount==0 && step.evidence.outcomeProof==null)
+                                            initialFullAttempt=true
+                                        } else {
+                                            check(offset==nextFileOffset && step.evidence.outcomeProof!=null)
+                                            if(offset>0)check(step.arguments["expectedSha256"]==JsonPrimitive(goalDigest(body)))
+                                            nextFileOffset=com.user.localagent.workspace.ProjectTextPage.slice(body,offset).nextOffset
+                                            filePageCount++
+                                            if(nextFileOffset==null)readSource=id
+                                        }
+                                    } else {
+                                        check(readSource==null) { "Fixture was read more than once" }
+                                        readSource=id
+                                    }
                                 } else check(step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied) {
                                     "Uncertain read attempt in fixture goal"
                                 }
@@ -359,6 +382,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 if(discoverBackup){check(listedBackups);status("different_tool_found_backup")}
                                 if(quoteSource){check(listedRoot);status("discovered_source_quote_goal_complete")}
                                 if(lateQuote)status("late_source_quote_goal_complete")
+                                if(pagedQuote){check(filePageCount>=3);status("all_project_pages_verified")}
                                 if(publicPage){check(firstPageReadFailed);status("official_web_fallback_verified")}
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
