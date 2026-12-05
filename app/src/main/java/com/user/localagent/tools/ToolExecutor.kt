@@ -373,10 +373,11 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
                             "kopis" -> "공연 일정"
                             "tago_flights" -> "국내선 운항 일정"
                             "seoul_reservations" -> "site:yeyak.seoul.go.kr 서울시 공공서비스예약"
+                            "published_rail" -> "site:www.srail.or.kr 열차운임 시간표"
                             else -> null
                         }
                         val fallback=if(officialSubject!=null) {
-                            val query=listOf(call.s("query"),officialSubject,call.s("startDate"),call.s("endDate"))
+                            val query=listOf(call.s("query"),officialSubject,call.s("startDate"),call.s("endDate"),call.s("startTime"))
                                 .filter(String::isNotBlank).joinToString(" ")
                             call.copy(arguments=buildJsonObject {put("query",query)})
                         }else call

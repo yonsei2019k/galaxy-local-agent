@@ -296,7 +296,13 @@ class ServerAgentAdapterTests(unittest.TestCase):
                         self.assertEqual(limits,[])
 
     def test_public_search_dispatches_only_paired_requests_without_delegated_headers(self):
-        for api in ("naver", "kopis", "tago_flights", "seoul_reservations"):
+        tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
+        registry = next(node for node in tree.body if isinstance(node, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "PUBLIC_SEARCH" for target in node.targets))
+        registered = {key.value for key in registry.value.keys}
+        for api in ("naver", "kopis", "tago_flights", "seoul_reservations",
+                    "tago-flights", "seoul-reservations", "published-rail"):
+            self.assertIn("/v1/public-search/" + api, registered)
             for authorized, header, status in ((False, None, 401), (True, "X-ZipHap-Agent-Capability", 403),
                                              (True, "X-ZipHap-Phone-Capability", 403), (True, None, 200)):
                 with self.subTest(api=api, authorized=authorized, header=header):

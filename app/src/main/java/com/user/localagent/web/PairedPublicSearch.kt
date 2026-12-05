@@ -15,7 +15,7 @@ internal class PairedPublicSearch(
         val store = call.arguments["store"]?.jsonPrimitive?.content
         val source = call.arguments["source"]?.jsonPrimitive?.content
         val kind = when {
-            call.name == "search_web" && source in setOf("kopis", "tago_flights", "seoul_reservations") -> requireNotNull(source)
+            call.name == "search_web" && source in setOf("kopis", "tago_flights", "seoul_reservations", "published_rail") -> requireNotNull(source)
             call.name == "search_web" && call.arguments["source"]?.jsonPrimitive?.content == "naver_places" -> "local"
             call.name == "search_shopping" && (store == null || store == "naver") -> "shop"
             else -> return null
@@ -34,18 +34,20 @@ internal class PairedPublicSearch(
             "kopis" -> "kopisPublicSearch"
             "tago_flights" -> "tagoPublicSearch"
             "seoul_reservations" -> "seoulReservationSearch"
+            "published_rail" -> "publishedRailSearch"
             else -> "naverPublicSearch"
         }
         if (transport.lastHealth?.get(healthKey) != JsonPrimitive(true)) return null
         check(allowed(call.name)) { "검색 연결 권한이 변경됐어요." }
         val body = buildJsonObject {
             if (endpoint != "naver") {
-                for (key in listOf("startDate", "endDate", "page")) call.arguments[key]?.let { put(key, it) }
+                for (key in listOf("startDate", "endDate", "startTime", "page")) call.arguments[key]?.let { put(key, it) }
             } else put("kind", kind)
             put("query", call.arguments.getValue("query"))
         }
         val result = try {
-            transport.json(config, "/v1/public-search/$endpoint", "POST", body, 6500)
+            val path = "/v1/public-search/${endpoint.replace('_', '-')}"
+            transport.json(config, path, "POST", body, if (endpoint == "published_rail") 16_000 else 6500)
         } catch (cancel: CancellationException) {
             throw cancel
         } catch (_: Exception) {

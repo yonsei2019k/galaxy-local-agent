@@ -72,7 +72,7 @@ object ToolRegistry {
             "Read UTF-8 in the bound phone project. Omit offset for normal reads. For large files, start at offset 0 and follow nextOffset with the same SHA-256."),
         ToolDefinition("write_project_file",Risk.MEDIUM,mapOf("path" to text(max=500,description=projectFilePathHint),"content" to text(max=12000),"expectedSha256" to text(false,64)),"Write phone project text after approval and verify readback. Updates need read_project_file SHA-256. Host checks access. No running, compiling or installing."),
         ToolDefinition("create_document",Risk.LOW,mapOf("format" to text(max=10),"title" to text(max=200),"content" to text(max=12000)),"Create and verify a new private DOCX, XLSX, PDF, TXT or CSV file. For XLSX/CSV provide strict CSV values; formulas are literal text. No sending, public upload or overwriting. User exports separately.",60_000),
-        ToolDefinition("search_web",Risk.LOW,mapOf("query" to text(max=500),"source" to text(false,20),"startDate" to text(false,10),"endDate" to text(false,10),"page" to Argument("integer",false)),"Search public sources. Use naver_places for Korean local businesses. For a Korean performance title, use source=kopis with the title as query, optional inclusive startDate and endDate (YYYY-MM-DD, up to 31 days, default next 31 days), page 1-5. For domestic flight schedules, source=tago_flights takes query=GMP-CJU (departure-arrival airport codes), startDate YYYY-MM-DD and optional page 1-5. For Seoul public activities, source=seoul_reservations takes a Korean search term up to 50 characters. Listings do not verify availability or payment.",180_000),
+        ToolDefinition("search_web",Risk.LOW,mapOf("query" to text(max=500),"source" to text(false,20),"startDate" to text(false,10),"endDate" to text(false,10),"startTime" to text(false,5),"page" to Argument("integer",false)),"Search public sources. Use naver_places for Korean local businesses. For a Korean performance title, use source=kopis with the title as query, optional inclusive startDate and endDate (YYYY-MM-DD, up to 31 days, default next 31 days), page 1-5. For domestic flight schedules, source=tago_flights takes query=GMP-CJU (departure-arrival airport codes), startDate YYYY-MM-DD and optional page 1-5. For Seoul public activities, source=seoul_reservations takes a Korean search term up to 50 characters. For published Korean rail times, use source=published_rail with query=서울-부산, startDate YYYY-MM-DD, optional startTime HH:mm and page 1-5. Station names must match the timetable. Workbook rows do not confirm date-specific operation, fares, seats or purchases.",180_000),
         ToolDefinition("search_shopping",Risk.LOW,mapOf("query" to text(max=500),"store" to text(false,30)),"Look up public product links and observed prices. Never infer live stock, option equivalence, shipping-inclusive price or global lowest price without source evidence.",180_000),
         ToolDefinition("save_browser_pdf",Risk.LOW,mapOf("snapshotId" to text(max=64),"ref" to text(max=64),
             "certificateCourse" to text(false,240,"Exact KAIRB course and year verification requires this and certificateYear on PC."),
@@ -208,9 +208,19 @@ object ToolRegistry {
         if(call.name=="search_web"){
             val args=call.arguments
             val source=args["source"]?.jsonPrimitive?.content
-            require(source==null||source in setOf("naver_places","kopis","tago_flights","seoul_reservations")){"지원하는 공개 검색 출처가 아닙니다."}
+            require(source==null||source in setOf("naver_places","kopis","tago_flights","seoul_reservations","published_rail")){"지원하는 공개 검색 출처가 아닙니다."}
             if(source=="seoul_reservations") require(args.getValue("query").jsonPrimitive.content.trim().length in 1..50)
-            if(source=="tago_flights"){
+            require(source=="published_rail" || "startTime" !in args)
+            if(source=="published_rail"){
+                val stations = args.getValue("query").jsonPrimitive.content
+                require(stations.matches(Regex("[가-힣0-9]{1,16}-[가-힣0-9]{1,16}")))
+                val (from, to) = stations.split("-").map { it.removeSuffix("역") }
+                require(from.isNotEmpty() && to.isNotEmpty() && from != to)
+                require("startDate" in args && "endDate" !in args)
+                java.time.LocalDate.parse(args.getValue("startDate").jsonPrimitive.content)
+                args["startTime"]?.let { require(it.jsonPrimitive.content.matches(Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]"))) }
+                args["page"]?.let { require(it.jsonPrimitive.int in 1..5) }
+            }else if(source=="tago_flights"){
                 require(args.getValue("query").jsonPrimitive.content.matches(Regex("(?:[A-Z]{3}|NAARK[A-Z]{2})-(?:[A-Z]{3}|NAARK[A-Z]{2})")))
                 require("startDate" in args && "endDate" !in args)
                 java.time.LocalDate.parse(args.getValue("startDate").jsonPrimitive.content)

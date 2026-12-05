@@ -395,6 +395,15 @@ class Policy(unittest.TestCase):
         self.assertEqual(agent._observe_action('click', {'ref':'e1'}, {'label':'예약 확정', 'needsApproval':True}, None, known)['error'],
                          'ACTION_OUTCOME_UNKNOWN')
 
+    def test_korail_network_notice_cannot_be_verified_as_a_timetable(self):
+        page = {'url': 'https://www.korail.com/ticket/reserve/train-timeTable',
+                'text': '서비스 이용 안내\n권장 브라우저\n네이버 클라우드 서비스 연결 확인', 'title': 'Korail timetable', 'elements': [], 'truncated': False}
+        agent = b.BrowserAgent(profile='unused')
+        agent._rendered_snapshot = lambda: page
+        self.assertEqual(agent._read(), {'error':'KORAIL_LOOKUP_BLOCKED', 'dataOnly':True})
+        page['text'] = '고속열차 시간표\n시행일 기준'
+        self.assertEqual(page['text'], agent._read()['text'])
+
     def test_srt_automated_lookup_restriction_is_not_a_result_or_transaction_receipt(self):
         form = 'https://eticket.srail.kr/hpg/hra/01/selectScheduleList.do?pageId=TK0100000000'
         notice = {'url': 'https://eticket.srail.kr/dynaPath/fixture?pageId=TK0101011000',

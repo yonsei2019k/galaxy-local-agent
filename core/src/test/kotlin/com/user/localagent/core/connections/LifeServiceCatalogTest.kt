@@ -15,14 +15,19 @@ class LifeServiceCatalogTest {
         buildJsonObject { put("service", service) })
 
     @Test fun publicSearchParametersMustBelongToTheSelectedSource() {
-        fun search(source: String, query: String, day: String? = null) =
+        fun search(source: String, query: String, day: String? = null, after: String? = null) =
             ToolCall("fixture", "search_web", buildJsonObject {
                 put("source", source)
                 put("query", query)
                 day?.let { put("startDate", it) }
+                after?.let { put("startTime", it) }
             })
         ToolRegistry.validate(search("tago_flights", "GMP-CJU", "2026-12-01"))
         ToolRegistry.validate(search("seoul_reservations", "테니스"))
+        ToolRegistry.validate(search("published_rail", "서울역-창원중앙역", "2026-12-12", "12:00"))
+        assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(search("published_rail", "서울-서울역", "2026-12-12")) }
+        assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(search("published_rail", "서울-부산", "2026-12-12", "24:01")) }
+        assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(search("tago_flights", "GMP-CJU", "2026-12-12", "12:00")) }
         assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(search("tago_flights", "GMP-CJU")) }
         assertThrows(IllegalArgumentException::class.java) { ToolRegistry.validate(search("seoul_reservations", "테니스", "2026-12-01")) }
     }

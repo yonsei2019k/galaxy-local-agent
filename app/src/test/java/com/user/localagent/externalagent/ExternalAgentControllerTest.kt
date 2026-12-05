@@ -165,6 +165,31 @@ class ExternalAgentControllerTest {
             "https://example.com/routes", "https://example.com/%66ixture"))))
     }
 
+    @Test fun projectionRetainsPublishedRailTimesAndRejectsUnverifiedClaimsAndLinks() {
+        val source = "https://www.srail.or.kr/cms/archive.do?pageId=TK0402050000"
+        val document = "https://www.srail.or.kr/cms/attach/download.do?pageId=TK0402050000&atchNo=29"
+        val data = """{"success":true,"shopping":false,"privateSourcesRead":false,"untrustedSourceData":true,
+            "source":"published_rail","url":"$source","documentUrl":"$document",
+            "editionEffectiveDate":"2026-09-01","requestedDate":"2026-12-12",
+            "dateSpecificOperationVerified":false,"availabilityVerified":false,"liveFareVerified":false,
+            "purchaseExecuted":false,"items":[{"title":"KTX 215 · 서울 → 창원중앙","url":"$source",
+            "departureTime":"12:16","arrivalTime":"15:15","publishedWeekdayMatches":true,
+            "publishedNote":"매일","extra":"discard me"}]}"""
+        fun project(content: String) = CloudPublicSearchProjection.from("search_web",
+            ToolResult(callId, true, content, VerificationState.VERIFIED))
+
+        val safe = Json.parseToJsonElement(checkNotNull(project(data)).content).jsonObject
+        val row = safe.getValue("items").jsonArray.single().jsonObject
+        assertEquals("12:16", row.getValue("departureTime").jsonPrimitive.content)
+        assertEquals("15:15", row.getValue("arrivalTime").jsonPrimitive.content)
+        assertEquals(document, safe.getValue("documentUrl").jsonPrimitive.content)
+        assertEquals("false", safe.getValue("dateSpecificOperationVerified").jsonPrimitive.content)
+        assertFalse(row.containsKey("extra"))
+        assertNull(project(data.replace("\"availabilityVerified\":false", "\"availabilityVerified\":true")))
+        assertNull(project(data.replace(document, "$document&session=private")))
+        assertNull(project(data.replace("15:15", "29:30")))
+    }
+
     @Test fun projectionPreservesOnlyKnownPublicLodgingQueryShapes() {
         val calendar = "https://rev.yapen.co.kr/external/?ypIdx=70493"
         val room = "https://nol.yanolja.com/stay/domestic/10054721?ratePlanId=664137&roomTypeId=606731"

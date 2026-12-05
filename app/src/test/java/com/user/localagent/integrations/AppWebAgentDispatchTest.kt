@@ -13,6 +13,7 @@ import com.user.localagent.core.VerificationState
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.addJsonObject
@@ -43,6 +44,11 @@ class AppWebAgentDispatchTest {
         assertEquals(VerificationState.FAILED,result.verification)
         val body=Json.parseToJsonElement(result.content).jsonObject
         assertEquals("https://www.korail.com/ticket/reserve/train-timeTable",body.getValue("officialTimetableUrl").jsonPrimitive.content)
+        assertEquals(JsonArray(listOf(
+            JsonPrimitive("https://www.srail.or.kr/cms/archive.do?pageId=TK0402050000"),
+            JsonPrimitive("https://info.korail.com/info/contents.do?key=857")
+        )), body["officialTimetableAlternatives"])
+        assertEquals(JsonPrimitive(false), body["liveAvailabilityVerified"])
         assertTrue(body.getValue("hint").jsonPrimitive.content.contains("좌석·운임·예매 상태"))
         assertEquals(listOf("open","act"),operations)
     }

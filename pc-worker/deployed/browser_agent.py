@@ -1239,8 +1239,13 @@ class BrowserAgent:
             self.snapshot = None
             self.pending = None
             return {'error': f'HTTP_{http_status}', 'dataOnly': True}
-        if (browser_origin(value['url']) == 'https://www.korail.com' and
-                re.search(r'(?mi)^\s*CODE\s*:\s*-4003\s*$', value.get('text', ''))):
+        visible_text = value.get('text', '')
+        korail_network_notice = (
+            path in ('/ticket/search/general', '/ticket/reserve/train-timetable')
+            and all(marker in visible_text for marker in ('서비스 이용 안내', '권장 브라우저', '네이버 클라우드 서비스'))
+        )
+        if origin == 'https://www.korail.com' and (
+                korail_network_notice or re.search(r'(?mi)^\s*CODE\s*:\s*-4003\s*$', visible_text)):
             self.snapshot = None
             self.pending = None
             return {'error': 'KORAIL_LOOKUP_BLOCKED', 'dataOnly': True}

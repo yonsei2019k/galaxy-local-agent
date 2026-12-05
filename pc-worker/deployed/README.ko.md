@@ -53,4 +53,6 @@ Codex·Claude의 기존 휴대폰 MCP에서 `search_web(source="naver_places")`�
 
 `travel_public_search.py`를 작업기의 `server.py`와 함께 설치한다. `search_web(source="tago_flights", query="GMP-CJU", startDate="2026-12-01")`는 작업기 환경의 `TAGO_SERVICE_KEY`(공공데이터포털의 디코딩된 키)로 해당 날짜의 편명, 공항, 예정 시각을 조회한다. 할인·잔여 좌석·발권은 항공사에서 확인한다. [국토교통부 TAGO](https://www.data.go.kr/data/15098526/openapi.do)
 
+`published_rail.py`도 `server.py`와 함께 설치한다. `search_web(source="published_rail", query="서울-창원중앙", startDate="2026-12-12", startTime="12:00")`는 SR 공식 공개 통합 시간표에서 해당 날짜에 적용되는 판과 직통 열차의 시각을 읽는다. API 키가 필요 없다. 적용 판의 게시 시각표와 요일 표기까지 반환하며, 당일 변경 운행·실시간 운임·좌석은 예매처에서 조회한다.
+
 `search_web(source="seoul_reservations", query="테니스")`는 키 없이 서울시 공식 통합 검색의 첫 화면에서 최대 5개 항목을 읽는다. 결과의 상세 주소에서 시설별 조건과 예약 가능 여부를 확인한다. `open_url`의 `service=srt_booking`, `seoul_reservations`, `silson24`는 공식 사이트를 휴대폰에서 연다. 실손 청구는 사이트에서 가입자의 인증·계약 선택·서류 확인·전송이 필요하다. [서울 공공서비스예약](https://yeyak.seoul.go.kr/web/main.do) · [SR 승차권](https://eticket.srail.kr/hpg/hra/01/selectScheduleList.do?pageId=TK0100000000) · [금융위원회 실손24 안내](https://fsc.go.kr/po010103/85456)

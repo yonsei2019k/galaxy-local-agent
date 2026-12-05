@@ -116,6 +116,7 @@ internal object ObservedResultCards {
 
     private fun search(body: JsonObject, shopping: Boolean): JsonObject? {
         if (!body.flag("success") || body["privateSourcesRead"] != JsonPrimitive(false)) return null
+        val publishedRail = body["source"] == JsonPrimitive("published_rail")
         return card(if (shopping) "shopping" else "web", body.rows("items") { item ->
             val title = item.string("title") ?: return@rows null
             val link = publicLink(item.string("url")) ?: return@rows null
@@ -124,9 +125,14 @@ internal object ObservedResultCards {
                 val currency = item.string("currency")
                 val amount = if (price != null && currency != null) "$price $currency" else null
                 listOfNotNull(amount, item.string("merchant"), link.host).joinToString(" · ")
+            } else if (publishedRail) {
+                val departure = item.string("departureTime") ?: return@rows null
+                val arrival = item.string("arrivalTime") ?: return@rows null
+                val arrivalDay = if (item["arrivalDayOffset"] == JsonPrimitive(1)) "다음 날 " else ""
+                "$departure 출발 · $arrivalDay$arrival 도착 · 게시 시간표"
             } else link.host
             row(title, detail, item.string("snippet"), link = link.toASCIIString())
-        }, body.flag("partial"))
+        }, publishedRail || body.flag("partial"))
     }
 
     private fun publicPage(body: JsonObject): JsonObject? {
