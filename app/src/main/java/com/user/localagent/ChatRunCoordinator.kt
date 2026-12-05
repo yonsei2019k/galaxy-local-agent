@@ -5862,7 +5862,12 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             }
             requestSteps+=HarnessStep(call,if(activeRequest?.goalSegment!=null)
                 evidence.copy(progressDigest=observedGoalProgress(call,observed),observationDigest=goalObservationDigest(call,observed),auditId=auditId,
-                    outcomeProof=auditId?.let {verifiedDraftProof?:goalOutcomeProof(call,observed)})
+                    outcomeProof=auditId?.let {
+                        verifiedDraftProof?:goalOutcomeProof(call,observed,
+                            allowPublicSiteQuote=activeRequest?.goal?.criteria.orEmpty().any {
+                                it.proofTarget?.kind==GoalProofKind.PUBLIC_SITE_QUOTE
+                            })
+                    })
                 else if(BrowserAuthContinuation.isNavigationReceipt(call.name,observed.verificationSummary))
                     evidence.copy(progressDigest=observedGoalProgress(call,observed)) else evidence)
             auditOk=recordOutcomeSafely(call.name,observed.success,"${observed.verification.name} · ${observed.verificationSummary}",auditAlreadyStored=recorded)

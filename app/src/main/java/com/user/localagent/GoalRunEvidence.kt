@@ -133,7 +133,7 @@ internal fun goalProgressKey(step:HarnessStep):String? {
     return null
 }
 
-internal fun goalOutcomeProof(call:ToolCall,result:ToolResult):String? {
+internal fun goalOutcomeProof(call:ToolCall,result:ToolResult,allowPublicSiteQuote:Boolean=false):String? {
     if(result.id!=call.id||!result.success||result.effectNotApplied||result.verification!=VerificationState.VERIFIED)return null
     if(!goalCriterionEvidenceTool(call.name)||result.content.length>40_000)return null
     val actual=runCatching {Json.parseToJsonElement(result.content).jsonObject}.getOrNull()?:return null
@@ -149,7 +149,7 @@ internal fun goalOutcomeProof(call:ToolCall,result:ToolResult):String? {
             ConversationPrivacy.matchKind(text)==ConversationPrivacy.MatchKind.CREDENTIAL)return null
         val proof=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url)
         return runCatching {proof.validate();goalOutcomeDigest(proof)}.getOrNull()
-            ?:publicReadQuoteProof(url,observedGoalProgress(call,result))
+            ?:if(allowPublicSiteQuote)publicReadQuoteProof(url,observedGoalProgress(call,result)) else null
     }
     if(call.name!=PcBrowserToolCatalog.READ) {
         val sha=(actual["sha256"] as? JsonPrimitive)?.takeIf {it.isString}?.content

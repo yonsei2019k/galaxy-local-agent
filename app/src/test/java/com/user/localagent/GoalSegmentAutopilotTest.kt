@@ -441,7 +441,7 @@ class GoalSegmentAutopilotTest {
         }
         val result=ToolResult(call.id,true,payload.toString(),VerificationState.VERIFIED,"Public page read")
         val step=HarnessStep(call,StepEvidence(call.name,result.verification,"Read",
-            progressDigest=observedGoalProgress(call,result),auditId="web-read",outcomeProof=goalOutcomeProof(call,result)))
+            progressDigest=observedGoalProgress(call,result),auditId="web-read",outcomeProof=goalOutcomeProof(call,result,allowPublicSiteQuote=true)))
         val proof=GoalProofTarget(GoalProofKind.PUBLIC_SITE_QUOTE,host).validate()
         val criterion=GoalCriterion("report",proof.publicSiteQuoteCriterion(),proofTarget=proof)
         val goal=goal().copy(criteria=listOf(criterion))
