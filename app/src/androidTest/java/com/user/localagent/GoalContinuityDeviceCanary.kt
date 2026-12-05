@@ -107,7 +107,11 @@ class GoalContinuityDeviceCanary {
         marker.writeText(processIdentity())
     }
 
-    @Test fun seedSettledPublicCheckpoint() = runBlocking(Dispatchers.IO) {
+    @Test fun seedSettledPublicCheckpoint() = seedPublicCheckpoint(unfinished = false)
+
+    @Test fun seedInterruptedPublicRead() = seedPublicCheckpoint(unfinished = true)
+
+    private fun seedPublicCheckpoint(unfinished: Boolean) = runBlocking(Dispatchers.IO) {
         check(!context.getDatabasePath(databaseName).exists() && marker.createNewFile())
         val db = openFixture()
         try {
@@ -143,6 +147,7 @@ class GoalContinuityDeviceCanary {
                         put("url", "https://example.org/$source")
                     }))
                     assertTrue(recorder.begin(call))
+                    if (unfinished && source == "unavailable") break
                     val result = if (source == "first") ToolResult(call.id, true, "First synthetic source contents",
                         VerificationState.VERIFIED, "Public body verified")
                     else ToolResult(call.id, false, "Synthetic access failure", VerificationState.FAILED,
@@ -154,7 +159,7 @@ class GoalContinuityDeviceCanary {
                             ObservedToolOutcome(call, result)))
                     recorder.finish(result)
                 }
-                repo.chat.updateRun(run.id, "paused", PARTIAL_SETTLED_CHECKPOINT, checkpoint(recorder.sealCheckpoint()))
+                if (!unfinished) repo.chat.updateRun(run.id, "paused", PARTIAL_SETTLED_CHECKPOINT, checkpoint(recorder.sealCheckpoint()))
             }
         } finally {
             db.close()
@@ -194,9 +199,42 @@ class GoalContinuityDeviceCanary {
         }
     }
 
+    @Test fun verifyInterruptedPublicReadAfterProcessRestart() = runBlocking(Dispatchers.IO) {
+        check(marker.isFile && context.getDatabasePath(databaseName).isFile)
+        assertNotEquals(marker.readText(), processIdentity())
+        val db = openFixture()
+        try {
+            val repo = LocalRepository(db)
+            assertEquals(1, repo.chat.recoverInterruptedRuns())
+            val parent = checkNotNull(repo.chat.run("c090-public-partial"))
+            assertEquals("process_restarted", parent.errorCode)
+            val access = repo.chat.accessScope(parent.threadId)
+            val goal = checkNotNull(ChatGoalStore(repo).loadGuarded(access))
+            val captured = QueuedChatRequest.fromJson(parent.contextJson)
+            assertEquals(JsonPrimitive("First synthetic source contents"),
+                GoalWorkContext.forPrompt(captured.goalWorkObservations, 1050).single().jsonObject["excerpt"])
+            val unresolved = goalRunEffectsUnresolved(parent, access.scopeKey)
+            assertFalse(unresolved)
+            val now = System.currentTimeMillis()
+            val decision = goalRestartDecision(parent, goal, access.scopeKey, now, unresolved, true)
+                as GoalSegmentDecision.Continue
+            assertEquals(parent.id, decision.binding.parentRunId)
+            assertEquals(1, decision.binding.consumedToolCalls)
+            assertEquals(JsonPrimitive("https://example.org/first"), decision.ledger.single().step.arguments["url"])
+            assertEquals(VerificationState.VERIFIED, decision.ledger.single().step.evidence.state)
+            val child = captured.copy(runId = "restarted-public-child", userMessageId = "restarted-public-user",
+                goal = goal.copy(linkedRunIds = listOf(parent.id,"restarted-public-child")),
+                goalSegment = decision.binding, goalLedger = decision.ledger, previousSteps = emptyList())
+            requireGoalLaunchBinding(child,child.goal,parent,false,now,true)
+        } finally {
+            db.close()
+            cleanFixture()
+        }
+    }
+
     private suspend fun seedParent(repo: LocalRepository, kind: String) {
         val project = repo.chat.createProject("Synthetic $kind", ProjectSettings(useOwnerMemory = false,
-            disabledTools = ToolRegistry.definitions.keys - "read_note"))
+            disabledTools = ToolRegistry.definitions.keys - if (kind == "resolved") "read_note" else "save_note"))
         val room = repo.chat.createThread(project.id, "Synthetic $kind")
         val access = repo.chat.accessScope(room.id)
         val user = repo.chat.addMessage(room.id, room.activeBranchId, "user", "Read the synthetic fixture note")
@@ -217,7 +255,10 @@ class GoalContinuityDeviceCanary {
         repo.chat.startRun(run.id)
         val clock = GoalActiveClock()
         val binding = goalJournalBinding(request, access.scopeKey).toString()
-        val call = ToolRegistry.validate(ToolCall("read-fixture", "read_note", buildJsonObject {
+        val call = if (kind == "inflight") ToolRegistry.validate(ToolCall("write-fixture", "save_note", buildJsonObject {
+            put("title", "C090 unconfirmed write")
+            put("content", "The test does not execute this write.")
+        })) else ToolRegistry.validate(ToolCall("read-fixture", "read_note", buildJsonObject {
             put("id", note.id)
             put("scope", note.collection)
             put("expectedUpdatedAt", note.updatedAt.toString())

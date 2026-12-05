@@ -126,9 +126,16 @@ internal fun goalNativeEffectsUnresolved(row:com.user.localagent.data.ChatRunRec
     check(savedApproval==null||approval!=null||localApproval||settledApproval)
     val settledControl=controlCall?.takeIf {raw is JsonObject&&goalParentRestarted(row)&&
         raw["inFlight"]==JsonPrimitive(it.first)&&raw["inFlightTool"]==JsonPrimitive(it.second)}
-    val nonDispatched=approval?:settledControl
+    // A proven read contract can lose its result at process death without leaving a mutation to reconcile.
+    val interruptedRead=if(raw is JsonObject&&goalParentRestarted(row)&&request.goalSegment!=null&&request.allowTools) {
+        val callId=(raw["inFlight"] as? JsonPrimitive)?.takeIf {it.isString}?.content
+        val tool=(raw["inFlightTool"] as? JsonPrimitive)?.takeIf {it.isString}?.content
+        if(callId!=null&&tool!=null&&com.user.localagent.core.ToolInterruptionPolicy.hasNoMutation(tool))
+            callId to tool else null
+    } else null
+    val resolvedPending=approval?:settledControl?:interruptedRead
     context["localGoalJournal"]?.let {
-        check(it==localGoalJournal(scopeKey,false,false)||(approval!=null||localApproval)&&it==localGoalJournal(scopeKey,true,false))
+        check(it==localGoalJournal(scopeKey,false,false)||(approval!=null||localApproval||interruptedRead!=null)&&it==localGoalJournal(scopeKey,true,false))
     }
     if(raw==null||raw is JsonNull) {
         !goalAdmissionProvesNoDispatch(row,request,context,scopeKey)&&
@@ -140,7 +147,8 @@ internal fun goalNativeEffectsUnresolved(row:com.user.localagent.data.ChatRunRec
         fun boolean(key:String)=native.getValue(key).jsonPrimitive.let{check(!it.isString);it.boolean}
         check(!boolean("uncertain")&&(!requireClosed||boolean("closed")||savedApproval!=null&&(approval!=null||localApproval||settledApproval)||
             row.status=="interrupted"&&row.errorCode=="process_restarted"))
-        check(nonDispatched!=null||native.getValue("inFlight") is JsonNull&&native.getValue("inFlightTool") is JsonNull)
+        check(interruptedRead==null||!boolean("closed"))
+        check(resolvedPending!=null||native.getValue("inFlight") is JsonNull&&native.getValue("inFlightTool") is JsonNull)
         val binding=native.getValue("binding").jsonObject
         check(binding==goalJournalBinding(request,scopeKey)) // The same function writes cloud-revision and local null-revision bindings.
         val calls=native.getValue("calls").jsonArray.map {it.jsonPrimitive.let {v->check(v.isString);v.content}}
@@ -166,10 +174,10 @@ internal fun goalNativeEffectsUnresolved(row:com.user.localagent.data.ChatRunRec
                 else->error("unresolved native event")
             }
         }
-        if(nonDispatched!=null) {
+        if(resolvedPending!=null) {
             val last=events.last().jsonObject.getValue("kind").jsonObject
-            check(last["type"]==JsonPrimitive("tool_started")&&last["effect_id"]==JsonPrimitive(nonDispatched.first)&&
-                pending.remove(nonDispatched.first)==nonDispatched.second&&finished.add(nonDispatched.first))
+            check(last["type"]==JsonPrimitive("tool_started")&&last["effect_id"]==JsonPrimitive(resolvedPending.first)&&
+                pending.remove(resolvedPending.first)==resolvedPending.second&&finished.add(resolvedPending.first))
         }
         check(pending.isEmpty()&&finished==calls.toSet())
         false

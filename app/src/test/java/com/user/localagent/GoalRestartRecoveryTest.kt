@@ -20,10 +20,11 @@ class GoalRestartRecoveryTest {
     private val step=HarnessStep(call,StepEvidence(call.name,VerificationState.VERIFIED,read.verificationSummary))
 
     /** finish=false leaves the call in flight, as at a process death during the effect. */
-    private fun checkpoint(finish:Boolean=true,seal:Boolean=false):String = runBlocking {
+    private fun checkpoint(finish:Boolean=true,seal:Boolean=false,another:ToolCall?=null):String = runBlocking {
         var stored:String?=null
         val effects=GoalEffectRecorder(FakeGoalExecutionJournal(goalJournalBinding(request,"scope").toString()),{goalJournalBinding(request,"scope").toString()},{stored=it})
         check(effects.begin(call));if(finish)effects.finish(read)
+        if(another!=null)check(effects.begin(another))
         if(seal)stored=effects.sealCheckpoint()
         checkNotNull(stored)
     }
@@ -93,8 +94,39 @@ class GoalRestartRecoveryTest {
         requireGoalLaunchBinding(child,child.goal,parent,false,started+200) // Queue and drain re-validate with the same rule.
         assertTrue(restart(parent) is GoalSegmentDecision.Continue)
     }
-    @Test fun aRestartedParentWithAnInFlightCallStaysAnUnknownEffect() {
-        val parent=row(checkpoint(finish=false))
+    @Test fun aRestartedPublicReadCanContinueWithOnlyPreviouslyVerifiedEvidence() {
+        val page=ToolCall("public-read","read_webpage",buildJsonObject {put("url","https://example.org/docs")})
+        val parent=row(checkpoint(another=page))
+        assertFalse(goalRunEffectsUnresolved(parent,"scope"))
+        val next=restart(parent) as GoalSegmentDecision.Continue
+        assertEquals(listOf("search_notes"),next.ledger.map {it.step.tool})
+        assertEquals(1,next.binding.consumedToolCalls)
+        val child=request.copy(runId="run-s",userMessageId="user-s",
+            goal=goal.copy(linkedRunIds=listOf("run-r","run-s")),goalSegment=next.binding,goalLedger=next.ledger)
+        requireGoalLaunchBinding(child,child.goal,parent,false,started+200)
+        assertTrue(goalRunEffectsUnresolved(parent,"other-scope"))
+        assertTrue(goalRunEffectsUnresolved(parent.copy(errorCode="request_failed_before_finalization"),"scope"))
+    }
+
+    @Test fun localPendingReadMustMatchTheNativeJournalAndCannotClearUncertainty() {
+        val page=ToolCall("public-read","read_webpage",buildJsonObject {put("url","https://example.org/docs")})
+        val parent=row(checkpoint(another=page))
+        val context=Json.parseToJsonElement(parent.contextJson).jsonObject
+        val local=buildJsonObject {put("scopeKey","scope");put("pending",true);put("uncertain",false)}
+        fun withJournal(localJournal:JsonObject, native:JsonElement?)=parent.copy(contextJson=JsonObject(
+            (context-"sharedEngineState")+("localGoalJournal" to localJournal)+
+                (native?.let {mapOf("sharedEngineState" to it)}?:emptyMap())).toString())
+        val native=context.getValue("sharedEngineState").jsonObject
+        assertFalse(goalRunEffectsUnresolved(withJournal(local,native),"scope"))
+        assertTrue(goalRunEffectsUnresolved(withJournal(local,null),"scope"))
+        assertTrue(goalRunEffectsUnresolved(withJournal(local,JsonObject(native+
+            ("inFlightTool" to JsonPrimitive("search_notes")))),"scope"))
+        assertTrue(goalRunEffectsUnresolved(withJournal(JsonObject(local+("uncertain" to JsonPrimitive(true))),native),"scope"))
+    }
+
+    @Test fun aRestartedParentWithAnInFlightWriteStaysAnUnknownEffect() {
+        val write=ToolCall("write","save_note",buildJsonObject {put("title","Fixture");put("text","Fixture")})
+        val parent=row(checkpoint(another=write))
         assertTrue(goalRunEffectsUnresolved(parent,"scope"))
         assertEquals(GoalSegmentDecision.Pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT),decide(parent))
         assertEquals(GoalSegmentDecision.Pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT),restart(parent))
