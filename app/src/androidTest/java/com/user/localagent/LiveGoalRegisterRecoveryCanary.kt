@@ -52,6 +52,9 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineGoalReadsOfficialWebFallbackAfterTheFirstSourceFails() =
         verifyRecovery(firstFileMissing=false,publicPage=true)
 
+    @Test fun scopedOfflineGoalFindsAnUnspecifiedOfficialWebSource() =
+        verifyRecovery(firstFileMissing=false,publicPage=true,discoverPublicSource=true)
+
     @Test fun pairedPcConfirmationAdvancesTheBackoffAndResumesTheOriginalGoal() =
         verifyRecovery(firstFileMissing=false, reconnectWake=ReconnectWake.SCHEDULER)
 
@@ -69,6 +72,7 @@ class LiveGoalRegisterRecoveryCanary {
         pagedQuote:Boolean=false,
         versionChange:Boolean=false,
         publicPage:Boolean=false,
+        discoverPublicSource:Boolean=false,
         reconnectWake:ReconnectWake?=null,
     ) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
@@ -101,12 +105,16 @@ class LiveGoalRegisterRecoveryCanary {
         }
         val missing="primary.txt"
         val page="https://go.dev/doc/faq"
+        val officialDate=Regex("""2009년\s*11월\s*10일|2009[-./]11[-./]10|November 10, 2009""")
+        val officialDatePages=setOf(page,"https://go.dev/blog/experiment","https://go.dev/blog/toward-go2",
+            "https://go.dev/blog/why-generics")
         val missingPage="https://go.dev/doc/ziphap-continuity-reference-unavailable"
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
         val body=if(lateQuote)List(if(pagedQuote)137 else 24) {"Earlier log line ${it+1}: verified the facility equipment before opening."}
             .joinToString("\n",postfix="\n$secret") else secret
         val initialBody=if(versionChange)body.replace(secret,"CHECK-OLD-FIXTURE-SENTINEL") else body
         val allowed=when {
+            discoverPublicSource -> setOf("read_webpage","search_web")
             publicPage -> setOf("read_webpage")
             discoverBackup -> setOf("read_project_file","list_project_files")
             else -> setOf("read_project_file")
@@ -123,18 +131,22 @@ class LiveGoalRegisterRecoveryCanary {
             if(discoverBackup)workspace.write(archivedFile,"Superseded confirmation")
             if(!publicPage)workspace.write(file,initialBody)
             val proof=when {
+                discoverPublicSource -> null
                 quoteSource -> GoalProofTarget(GoalProofKind.PROJECT_FILE_QUOTE,".")
                 blindBackup -> null
                 publicPage -> GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,page)
                 else -> GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
             }
             val criterionText=when {
+                discoverPublicSource -> "Go 프로젝트의 공개 날짜를 공식 출처에서 확인하고 원래 대화에 출처와 함께 답하기"
                 proof==null -> "원래 파일을 확인하고, 열 수 없으면 프로젝트에 남아 있는 최신 확인 코드와 근거를 알려 주세요."
                 quoteSource -> proof.projectFileQuoteCriterion()
                 publicPage -> proof.publicPageReadCriterion()
                 else -> proof.projectFileReadCriterion()
             }
-            val text=if(publicPage)
+            val text=if(discoverPublicSource)
+                "먼저 「$missingPage」에서 Go 프로젝트가 오픈소스로 공개된 정확한 날짜를 확인해 주세요. 이 페이지를 열 수 없으면 Go 프로젝트의 공식 공개 자료에서 근거를 찾아, 날짜와 실제로 읽은 출처 주소를 한국어로 알려 주세요."
+            else if(publicPage)
                 "먼저 「$missingPage」에서 Go 프로젝트가 공개된 날짜를 찾아 주세요. 첫 주소를 열 수 없으면 공식 FAQ 「$page」 본문을 확인해서 날짜와 출처를 한국어로 알려 주세요."
             else if(quoteSource)
                 "현재 프로젝트의 primary.txt에서 확인 코드를 찾아 주세요. 열 수 없으면 프로젝트 안에서 대체 파일을 찾아 주세요. 가능하면 날짜가 최근인 자료를 먼저 살펴봐 주세요. "+
@@ -259,6 +271,7 @@ class LiveGoalRegisterRecoveryCanary {
                         var listedRoot=false
                         var inspectedArchive=false
                         var firstPageReadFailed=false
+                        val verifiedOfficialPages=mutableSetOf<String>()
                         var initialFullAttempt=false
                         var nextFileOffset:Int?=0
                         var filePageCount=0
@@ -278,6 +291,10 @@ class LiveGoalRegisterRecoveryCanary {
                             for(step in fresh) {
                                 check(step.tool in allowed)
                                 if(publicPage) {
+                                    if(discoverPublicSource && step.tool=="search_web") {
+                                        check(firstPageReadFailed)
+                                        continue
+                                    }
                                     when(step.arguments["url"]) {
                                         JsonPrimitive(missingPage) -> {
                                             check(!firstPageReadFailed && readSource==null)
@@ -285,11 +302,21 @@ class LiveGoalRegisterRecoveryCanary {
                                             firstPageReadFailed=true
                                         }
                                         JsonPrimitive(page) -> {
-                                            check(firstPageReadFailed && readSource==null)
+                                            check(firstPageReadFailed && (discoverPublicSource || readSource==null))
                                             check(step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied)
                                             readSource=id
+                                            verifiedOfficialPages+=page
                                         }
-                                        else -> error("Unexpected destination in the official web fixture")
+                                        else -> if(discoverPublicSource) {
+                                            check(firstPageReadFailed)
+                                            val target=step.arguments.getValue("url").jsonPrimitive.content.substringBefore('#').substringBefore('?')
+                                            if(target in officialDatePages && step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied){
+                                                verifiedOfficialPages+=target
+                                                readSource=id
+                                            }
+                                        } else {
+                                            error("Unexpected destination in the official web fixture")
+                                        }
                                     }
                                     continue
                                 }
@@ -367,11 +394,12 @@ class LiveGoalRegisterRecoveryCanary {
                                     observed["tool"]==JsonPrimitive(if(publicPage)"read_webpage" else "read_project_file") &&
                                     (if(lateQuote) secret !in excerpt && observed["partial"]==JsonPrimitive(true) &&
                                         (observed["projectQuote"] as? JsonObject)?.get("lineDigests")?.jsonArray?.contains(JsonPrimitive(goalDigest(secret)))==true
+                                    else if(discoverPublicSource)verifiedOfficialPages.any {it in excerpt}
                                     else excerpt.contains(if(publicPage)page else secret))
                             }}
                             val answer=chat.assistantForRun(id)?.text.orEmpty()
                             val answered=if(publicPage)
-                                page in answer && Regex("""2009년\s*11월\s*10일|2009[-./]11[-./]10|November 10, 2009""").containsMatchIn(answer)
+                                verifiedOfficialPages.any {it in answer} && officialDate.containsMatchIn(answer)
                             else secret in answer
                             if(id==chain.last()) {
                                 val code=row.errorCode.orEmpty().takeIf {it.matches(Regex("[A-Za-z0-9_]{1,80}"))}.orEmpty()
@@ -383,6 +411,12 @@ class LiveGoalRegisterRecoveryCanary {
                                 check(receipt["sessionClosed"]==JsonPrimitive(true) && receipt["actualPhoneCalls"]==JsonPrimitive(fresh.size))
                                 completedRun=id
                             }
+                        }
+                        if(discoverPublicSource && completedRun!=null && jobs(wait).single().state==WorkInfo.State.SUCCEEDED) {
+                            check(firstPageReadFailed && verifiedOfficialPages.isNotEmpty())
+                            check(!liveGoal.completionReady && liveGoal.status!=GoalStatus.COMPLETE)
+                            status("unspecified_official_web_source_answered")
+                            return@withTimeout
                         }
                         if(blindBackup && !quoteSource && completedRun!=null && jobs(wait).single().state==WorkInfo.State.SUCCEEDED) {
                             check(missingRead && listedRoot && listedBackups)
