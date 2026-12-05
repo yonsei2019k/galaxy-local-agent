@@ -20,13 +20,15 @@ class TaskHarnessTest {
         assertTrue(finish(goal,failed("patch_note"),step("read_note")) is HarnessDecision.Stop)
     }
     @Test fun aReadThatReturnedNothingBeforeItsDeadlineGetsOneRetry(){
-        val goal=TaskGoal("현재 시각 조회",listOf("실제 시각 조회"),requiredTools=setOf("get_current_datetime"))
-        val call=call("get_current_datetime")
-        val failure=ToolInterruptionPolicy.timedOut(call)
-        val timedOut=HarnessStep(call,AnalysisCompletionEvidence.fromResult(call,failure))
-        assertTrue(TaskHarness.beforeStep(goal,listOf(timedOut),call) is HarnessDecision.Advance)
-        assertTrue(finish(goal,timedOut,step(call.name)) is HarnessDecision.Finish)
-        assertTrue(TaskHarness.beforeStep(goal,listOf(timedOut,timedOut),call) is HarnessDecision.Stop)
+        for(tool in listOf("get_current_datetime",ScreenControlToolCatalog.READ)){
+            val goal=TaskGoal("상태 조회",listOf("실제 상태를 조회한다"),requiredTools=setOf(tool))
+            val call=call(tool)
+            val failure=ToolInterruptionPolicy.timedOut(call)
+            val timedOut=HarnessStep(call,AnalysisCompletionEvidence.fromResult(call,failure))
+            assertTrue(TaskHarness.beforeStep(goal,listOf(timedOut),call) is HarnessDecision.Advance)
+            assertTrue(finish(goal,timedOut,step(call.name)) is HarnessDecision.Finish)
+            assertTrue(TaskHarness.beforeStep(goal,listOf(timedOut,timedOut),call) is HarnessDecision.Stop)
+        }
     }
 
     @Test fun aKnownNavigationFailureCanBeRecoveredThroughAnotherPageInTheSameBrowser(){
