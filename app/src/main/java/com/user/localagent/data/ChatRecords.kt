@@ -726,6 +726,16 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
                 return@withTransaction DailyReadDispatch(existing?.id, plan.atEpochMillis)
             }
             if (at < expectedDueAt) return@withTransaction DailyReadDispatch(early=true)
+            if (plan.gmail != null) {
+                // A relative Gmail query reads today's inbox view. Re-anchor stale alarms before
+                // creating a message so yesterday's alarm cannot deliver a second brief today.
+                val today = daily.timeOnCurrentDate(at)
+                if (today > expectedDueAt) {
+                    val currentDay = plan.copy(atEpochMillis=today)
+                    dao.run(series.copy(contextJson=Json.encodeToString(currentDay), updatedAt=now()))
+                    return@withTransaction DailyReadDispatch(nextDueAt=today)
+                }
+            }
             val nextDueAt = daily.nextAfter(at)
             val unfinished = plan.lastDailyOccurrenceAt?.let { dao.run(ScheduledReadPolicy.occurrenceId(seriesId, it)) }
                 ?.takeIf { it.status in setOf("queued", "running", "waiting_approval") }

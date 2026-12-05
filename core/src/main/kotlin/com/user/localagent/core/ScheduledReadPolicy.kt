@@ -32,6 +32,12 @@ data class DailyReadSchedule(val time: String, val zoneId: String) {
         ZoneId.of(zoneId)
     }
 
+    fun timeOnCurrentDate(epochMillis: Long): Long {
+        val zone = ZoneId.of(zoneId)
+        val date = Instant.ofEpochMilli(epochMillis).atZone(zone).toLocalDate()
+        return date.atTime(LocalTime.parse(time)).atZone(zone).toInstant().toEpochMilli()
+    }
+
     fun nextAfter(epochMillis: Long): Long {
         val now = Instant.ofEpochMilli(epochMillis)
         val zone = ZoneId.of(zoneId)

@@ -124,6 +124,17 @@ class ScheduledReadPolicyTest {
             daily.nextAfter(Instant.parse("2026-11-04T23:20:00Z").toEpochMilli()))
     }
 
+    @Test fun catchupUsesTodayInTheApprovedZoneWithoutInventingAnEarlierMorning() {
+        val daily = DailyReadSchedule("07:40", "Asia/Seoul")
+        val morning = Instant.parse("2035-07-21T22:40:00Z").toEpochMilli()
+        assertEquals(morning, daily.timeOnCurrentDate(morning - 5 * 60_000))
+        assertEquals(morning, daily.timeOnCurrentDate(morning + 5 * 60_000))
+        val overlap = DailyReadSchedule("01:30", "America/New_York")
+        val laterRepeatedTime = Instant.parse("2026-11-01T06:30:00Z").toEpochMilli()
+        assertEquals(Instant.parse("2026-11-01T05:30:00Z").toEpochMilli(),
+            overlap.timeOnCurrentDate(laterRepeatedTime))
+    }
+
     @Test fun dailyReadKeepsLegacyIdentityAndRejectsMismatchedFirstOffset() {
         fun call(first: String, zone: String) = ToolCall("daily", ScheduledReadToolCatalog.CREATE, buildJsonObject {
             put("title", "Clock")
