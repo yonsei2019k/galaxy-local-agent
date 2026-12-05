@@ -1,5 +1,9 @@
 # Device validation
 
+## S26 integrated continuity package (2026-12-05)
+
+The same signed 2220 candidate from `836f8dca` passed four independent cases. It advanced two simulated Gmail occurrences in the original thread (1.226s), read a discovered multi-page file and checked the source quote (144.179s), found an official substitute for a 404 and checked the answer's original sentence (161.852s), and recovered an interrupted read to one verified response through the paired PC (59.857s). The three model cases used the real paired PC provider. Each isolated fixture was removed, and the official 2220 and original QA APK were restored by hash. The candidate was not published. The live desktop browser module was not changed, so this run does not qualify the paired SRT changes in production.
+
 ## S26 scheduled Gmail catch-up and two daily occurrences (2026-12-05)
 
 Signed candidate `304c6b20` moved a three-day-old Gmail alarm to the approved local date without creating an old or premature message. The encrypted fixture created one result on each of two simulated local dates in the same conversation. It used interrupted-run recovery on the second occurrence, retained its original answer slot, and rejected repeat delivery. Separate tests verified suppression after an account change and that WorkManager retained one future, network-constrained job through repeated rearming. Three tests passed in 0.592, 1.296, and 0.953 seconds. The official 2220 and original QA packages were restored by hash. The inbox provider and the final two actual 07:40 wall-clock deliveries were outside this test.
