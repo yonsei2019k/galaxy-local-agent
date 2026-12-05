@@ -162,6 +162,9 @@ const observedFixtures = Object.fromEntries(Object.entries(observedRows).map(([k
   ] },
 ]));
 
+const stayRequest = '강원 동해안에서 1월 금~일 2박 가족 숙소를 찾아줘. 가성비가 좋은 곳으로 부탁해.'
+const stayPlan = '가족이 묵을 수 있는 객실을 찾고, 인원 추가비까지 포함해 2박 총액을 비교해 드릴게요.'
+
 module.exports = {
   ...observedFixtures,
   progressVerified: live([anchored(task('r-known', 'running', '강의 계속 보기', '', fixtureResults ? {
@@ -172,6 +175,11 @@ module.exports = {
   chatLong: chatLong(),
   mixedLong: mixedLong(),
   taskRunning: live([anchored(task('r1', 'running', '자료 정리', '문서를 읽는 중입니다', { evidence }))], { messages: [u] }),
+  conversationalWork: live([anchored(task('stay-work', 'running', stayRequest, '개인 기억 검색 · 하는 중', {
+    liveReport: { goal: '동해안 가족 숙소 비교', plan: [stayRequest, stayPlan], updates: [
+      { id: 'recall', label: '개인 기억 검색 · 하는 중', detail: '', state: 'running' },
+    ] },
+  }))], { messages: [user('u1', stayRequest)] }),
   taskPaused: { ...base, messages: [u], tasks: [anchored(task('r2', 'paused', '자료 정리', '사용자 확인을 기다립니다'))] },
   taskWaitingGoal: { ...base, messages: [u], tasks: [anchored(task('r3', 'waiting_goal', '매일 점검', '내일 오전에 다시 확인합니다', { canCancel: true }))] },
   taskFailed: { ...base, messages: [u], tasks: [anchored(task('r4', 'failed', '자료 정리', '파일을 열지 못했습니다', { evidence }))] },

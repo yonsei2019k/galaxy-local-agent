@@ -7,7 +7,7 @@ import { useCharacter } from '../character/useCharacter'
 import { situationForPhase } from '../character/useCharacterMood'
 import { workPresentation } from './workPresentation'
 import { runReport, type ReportEntry } from './runReport'
-import { sameWorkCopy } from './workCopy'
+import { sameWorkCopy, workHeading, workPlanCopy } from './workCopy'
 import { MeasuredProgress } from './WorkCard'
 
 const stateLabels = {
@@ -45,28 +45,31 @@ export function ReportStep({ row }: { row: ReportEntry }) {
  * the work's title in bold, one grey line (state, time, the latest step or the plan), a progress bar while it runs
  * and a small "자세히" text button. The detail sheet owns the complete, dated timeline.
  */
-export function LiveWorkTranscript({ task, answer, onOpen }: {
-  task: Task; answer?: ConversationMessage; onOpen(id: string): void
+export function LiveWorkTranscript({ task, answer, request = '', onOpen }: {
+  task: Task; answer?: ConversationMessage; request?: string; onOpen(id: string): void
 }) {
   const [character] = useCharacter()
   const report = runReport(task, answer)
   const live = task.phase === 'running' || task.phase === 'queued'
   const latest = report.latest
+  const heading = workHeading(task, request)
+  const opening = live ? workPlanCopy(task.liveReport?.goal ?? '', report.plan, request, heading)
+    .filter(line => ![latest?.label, latest?.detail].some(update => update && sameWorkCopy(line, update)))
+    .slice(0, latest ? 1 : 2) : []
   const summary = report.detail
-  const usefulDetail = summary && ![report.goal, latest?.label, latest?.detail, answer?.text].some(line => line && sameWorkCopy(line, summary))
-  const showGoal = !!task.liveReport?.goal && !report.plan.some(line => sameWorkCopy(line, report.goal))
+  const usefulDetail = summary && ![request, heading, report.goal, ...opening, latest?.label, latest?.detail, answer?.text]
+    .some(line => line && sameWorkCopy(line, summary))
   return (
     <section className={`live-work work-card--${workPresentation(task).tone}`} id={`work-${task.id}`} tabIndex={-1} aria-label={`${characterName(character)} 작업 보고`}>
       <div className="live-work-face"><Character choice={character} situation={situationForPhase(task.phase)} size={CHARACTER_SIZE.workCard} decorative /></div>
       <div className="live-work-body">
-        <strong className="live-work-title" dir="auto">{withStickers(task.label || '작업')}</strong>
+        <strong className="live-work-title" dir="auto">{withStickers(heading)}</strong>
+        {opening.length > 0 && <div className="live-work-plan report-preview">
+          {opening.map(line => <p key={line} dir="auto">{line}</p>)}
+        </div>}
         <div className="live-work-summary">
           <span className="report-state">{report.outcome}</span><ReportTime at={task.finishedAt ?? task.startedAt} />
         </div>
-        {showGoal && <div className="report-preview"><span className="live-work-label">목표</span><p dir="auto">{report.goal}</p></div>}
-        {live && !latest && report.plan.length > 0 && <div className="live-work-plan report-preview">
-          <span className="live-work-label">계획</span><p dir="auto">{report.plan[0]}</p>
-        </div>}
         {usefulDetail && (!live || !latest) && <p className="report-detail" dir="auto">{summary}</p>}
         {latest && <ol className="live-work-updates" aria-label="최근 작업"><ReportStep row={latest} /></ol>}
         {task.progress ? <MeasuredProgress progress={task.progress} />

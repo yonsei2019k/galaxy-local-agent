@@ -128,6 +128,7 @@ function measure(workCards) {
 // expect: 렌더되어야 하는 .message 수와 가장 바깥 카드 수. 첫 실행 결과를 스크린샷으로 확인해 정한 값.
 const expectations = {
   progressVerified: { messages: 1, cards: 1 },
+  conversationalWork: { messages: 1, cards: 1 },
   ...Object.fromEntries(Object.keys(fixtures).filter(name => name.startsWith('observed_'))
     .map(name => [name, { messages: 2, cards: 0 }])),
   empty: { messages: 0, cards: 0 }, chatShort: { messages: 2, cards: 0 }, chatLong: { messages: 20, cards: 0 },
@@ -216,6 +217,15 @@ for (const [name, snapshot] of Object.entries(fixtures)) {
         }
         if (!customDist && name.startsWith('observed_')) {
           assert.equal(await page.locator('.observed-results--' + name.slice(9)).count(), 1);
+        }
+        if (!customDist && name === 'conversationalWork') {
+          const card = page.locator('#work-stay-work');
+          assert.equal(await card.locator('.live-work-title').innerText(), '동해안 가족 숙소 비교');
+          const opening = card.locator('.live-work-plan p');
+          assert.equal(await opening.count(), 1);
+          assert.match(await opening.innerText(), /인원 추가비까지/);
+          assert.doesNotMatch(await card.innerText(), /가성비가 좋은 곳|개인 기억 검색/);
+          assert.equal(await opening.evaluate(el => el.scrollHeight <= el.clientHeight + 1), true);
         }
         if (!customDist && name === 'progressVerified') {
           const bar = page.getByRole('progressbar', { name: '기록한 강의' });

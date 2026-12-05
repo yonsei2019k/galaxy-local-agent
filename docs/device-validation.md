@@ -1,5 +1,13 @@
 # Device validation
 
+## S26 official 0.2.123 domestic flight recovery (2026-12-05)
+
+GitHub run 47511890039 signed and published source `bee764ad` as 2225. The S26 install matched the official certificate and file hash. On the paired production PC, TAGO was unconfigured and the official airport schedule route was active.
+
+The same synthetic public request asked for two Gimpo-to-Jeju published departure and arrival times on 2026-12-12. The 2224 control returned a partial response after 181.211 seconds without a domestic schedule call or a matching row. With 2225 the original conversation completed in 60.570 seconds, with one official schedule call and two exact carrier, departure and arrival combinations. The reply cited the source and said actual operation, live fares and seats were unverified. The first automated phrase check missed the wording of that last sentence. The original control, unchanged live reply, and corrected evaluation were compared and retained in the ignored release evidence. Booking and payment were outside this test.
+
+The same installed 2225 build was tested separately against an older SR timetable published as HWP. In 108.432 seconds it returned the official file URL and its effective date and said train times remained unverified. The result was partial. The original QA APK was restored and checked by hash after both scenarios.
+
 ## S26 official 0.2.119 continuity update (2026-12-05)
 
 The signed production APK from `3206b736` was upgraded on Galaxy S26 and matched the published manifest and APK bytes. Windows, Android, and publishing passed in GitHub run 47480953674. The paired production worker installed `81259ed4` and confirmed the official entry pages for Korail, SRT, Government24, and Hallym Acastar's authentication prompt. On the official APK, two synthetic Gmail occurrences completed in 1.643s, and a journaled interrupted read resumed through the real PC to an answer and completion in the original goal in 84.021s. The QA fixture and temporary QA package were cleaned up. The official app stayed at 2221.

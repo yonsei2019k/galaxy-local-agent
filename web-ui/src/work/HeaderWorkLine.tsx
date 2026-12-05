@@ -4,12 +4,14 @@ import { Clay } from '../icons/Clay'
 import { withStickers, withoutEmoji } from '../icons/Sticker'
 import { workPresentation } from './workPresentation'
 import { useWorkDuration, workHistory } from './workHistory'
+import { workHeading } from './workCopy'
 
 /** The one-line summary of the current work: "label · state · 외 N개". */
 function currentWorkText(snapshot: Snapshot | null) {
   const { active, recent } = workHistory(snapshot)
   const current = active[0]
-  const detail = current && [current.label || '작업', workPresentation(current).title,
+  const request = current?.messageId ? snapshot?.messages.find(item => item.role === 'user' && item.id === current.messageId)?.text : undefined
+  const detail = current && [workHeading(current, request), workPresentation(current).title,
     active.length > 1 ? `외 ${active.length - 1}개` : null].filter(Boolean).join(' · ')
   return { active, recent, current, detail }
 }

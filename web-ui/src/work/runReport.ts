@@ -1,6 +1,6 @@
 import type { ConversationMessage, Evidence, LiveWorkReport, Task } from '../bridge'
 import { workPresentation } from './workPresentation'
-import { planLines, sameWorkCopy, workCopy, workUpdate, workUpdates } from './workCopy'
+import { planLines, publicWorkDetail, sameWorkCopy, workUpdate, workUpdates } from './workCopy'
 
 export type ReportEntry = LiveWorkReport['updates'][number]
 
@@ -51,7 +51,7 @@ export function runReport(task: Task, answer?: ConversationMessage) {
   const confirmed = task.phase === 'completed' && (!bound?.runStatus || bound.runStatus.phase === 'completed') &&
     (task.goalVerified || verifiedReceipt)
   const outcome = confirmed ? '작업 완료' : workPresentation(task).title
-  const detail = workCopy(task.detail)
+  const detail = publicWorkDetail(task.detail)
   const hasWork = !!(live?.goal?.trim() || plan.length || updates.length || receipt || task.progress || task.goalVerified ||
     bound?.resultCards?.some(card => card.rows.length > 0) || task.historyHasEarlier ||
     additionalEvidence.some(item => item.kind !== undefined))

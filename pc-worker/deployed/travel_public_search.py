@@ -79,7 +79,9 @@ def flights(body, request=fetch):
         return 502, {"error": "DOMESTIC_FLIGHT_SCHEDULE_UNAVAILABLE"}
     return result(rows[(page - 1) * 5:page * 5], query, source="airport_public_schedule",
                   departureDate=day, page=page, more=page < 5 and len(rows) > page * 5,
-                  dateSpecificOperationVerified=False, liveFareVerified=False)
+                  departureAirport=dep_iata, arrivalAirport=arr_iata,
+                  dateSpecificOperationVerified=False, liveFareVerified=False,
+                  shopping=False, privateSourcesRead=False)
 
 
 def tago_flight_rows(dep, arr, date, page, request):

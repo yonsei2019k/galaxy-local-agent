@@ -55,6 +55,33 @@ describe('live work in the conversation', () => {
   const plan = ['원래 링크를 열고, 막히면 공식 문서를 찾아볼게요.']
   const task = { ...running().tasks[0], messageId: user.id }
 
+  it('answers with the plan once and adds meaningful progress in the same card', () => {
+    mount()
+    const text = '강원도 동해안 1월 금요일부터 일요일까지 우리 가족이 묵을 가성비 좋은 숙소를 찾아줘'
+    const intro = '가족이 묵을 수 있는 객실을 찾아 인원 추가비까지 포함한 2박 총액을 비교해 드릴게요.'
+    const request = { ...user, text }
+    const recall = { id: 'recall', label: '개인 기억 검색 · 하는 중', detail: '', state: 'running' } as const
+    const progress = { id: 'search', label: '공개 웹 검색 · 하는 중', detail: '예약 가능한 숙소를 확인하고 있어요.', state: 'running' } as const
+    const report = { goal: '동해안 가족 숙소 비교', plan: [text, intro, intro], updates: [recall] }
+    const active = { ...task, label: text, detail: '개인 기억 검색 · 하는 중', liveReport: report }
+    snapshot(running({ messages: [request], tasks: [active] }))
+    const card = host.querySelector('#work-run-a')!
+    expect(card.querySelector('.live-work-title')?.textContent).toBe(report.goal)
+    expect(card.querySelector('.live-work-plan')?.textContent).toBe(intro)
+    expect(card.textContent).not.toContain(text)
+    expect(card.textContent).not.toContain('개인 기억 검색')
+    expect(host.querySelector('.header-work')?.textContent).not.toContain(text)
+
+    snapshot(running({ messages: [request], tasks: [{ ...active, liveReport: { ...report, updates: [recall, progress] } }] }))
+    expect(host.querySelector('#work-run-a')).toBe(card)
+    expect(card.textContent).toContain('관련 자료를 찾아보고 있어요.')
+    expect(card.textContent).not.toContain('웹에서 찾아봤어요')
+    expect(card.querySelector('.live-work-plan')?.textContent).toBe(intro)
+    click('자세히')
+    expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(intro)
+    expect(host.querySelector('dialog')?.textContent).not.toContain(text)
+  })
+
   it('keeps the plan and obstacle before the answer and restores the report in the original room', () => {
     mount()
     snapshot(running({ messages: [user], tasks: [{ ...task, liveReport: { plan, updates: [] } }] }))
@@ -178,7 +205,7 @@ describe('live work in the conversation', () => {
     snapshot(running({ messages: [user], tasks: [withReport] }))
     const report = () => host.querySelector('#work-run-a')!
     expect(report().querySelector('li')?.textContent).toContain('확인 중')
-    expect(report().querySelector('.live-work-plan')).toBeNull()
+    expect(report().querySelector('.live-work-plan')?.textContent).toContain(withReport.liveReport.plan[0])
     click('자세히')
     expect(host.querySelector('dialog [aria-label="작업 계획"]')?.textContent).toContain(withReport.liveReport.plan[0])
     act(() => host.querySelector<HTMLButtonElement>('dialog .sheet-close')!.click())

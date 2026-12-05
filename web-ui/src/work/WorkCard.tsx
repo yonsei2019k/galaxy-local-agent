@@ -8,7 +8,7 @@ import { useCharacter } from '../character/useCharacter'
 import { situationForPhase } from '../character/useCharacterMood'
 import { detailLine, workPresentation } from './workPresentation'
 import { useWorkDuration } from './workHistory'
-import { sameWorkCopy, workCopy } from './workCopy'
+import { publicWorkDetail, sameWorkCopy, workHeading } from './workCopy'
 
 export function MeasuredProgress({ progress }: { progress: RunProgress }) {
   const lecture = progress.unit === 'lecture'
@@ -29,11 +29,12 @@ export function MeasuredProgress({ progress }: { progress: RunProgress }) {
  * a bold title, one grey line, and an ink bar while it runs. Everything comes from the structured task record;
  * nothing is read out of model text. The run reports no amount done, so the bar is indeterminate.
  */
-export function WorkCard({ task, onOpen }: { task: Task; onOpen(taskId: string): void }) {
+export function WorkCard({ task, request = '', onOpen }: { task: Task; request?: string; onOpen(taskId: string): void }) {
   const [character] = useCharacter()
   const presentation = workPresentation(task)
-  const detail = workCopy(task.detail ?? '')
-  const line = sameWorkCopy(detail, presentation.title) ? '' : detailLine(detail)
+  const detail = publicWorkDetail(task.detail ?? '')
+  const heading = workHeading(task, request)
+  const line = [request, heading, presentation.title].some(value => sameWorkCopy(detail, value)) ? '' : detailLine(detail)
   const elapsed = useWorkDuration(task)
   const progress = task.progress
   const previous = useRef(task.phase)
@@ -49,7 +50,7 @@ export function WorkCard({ task, onOpen }: { task: Task; onOpen(taskId: string):
         <Character choice={character} situation={situationForPhase(task.phase)} size={CHARACTER_SIZE.workCard} decorative />
       </span>
       <span className="work-text">
-        <span className="work-title" dir="auto">{withStickers(task.label || '작업')}</span>
+        <span className="work-title" dir="auto">{withStickers(heading)}</span>
         <span className="work-meta">
           <span className="work-state">{presentation.title}</span>
           {elapsed && <span className="work-duration"> · {elapsed}</span>}

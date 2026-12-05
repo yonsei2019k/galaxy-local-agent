@@ -190,6 +190,41 @@ class ExternalAgentControllerTest {
         assertNull(project(data.replace("15:15", "29:30")))
     }
 
+    @Test fun airportProjectionKeepsPublishedTimesWithoutForwardingHiddenFields() {
+        val url = "https://www.airport.co.kr/gimpo/cms/frCon/index.do?MENU_ID=1060&CONTENTS_NO=2"
+        val data = """{"success":true,"publicNote":"test@example.org","shopping":false,"privateSourcesRead":false,
+            "untrustedSourceData":true,"source":"airport_public_schedule","departureDate":"2026-12-12",
+            "departureAirport":"GMP","arrivalAirport":"CJU","dateSpecificOperationVerified":false,
+            "availabilityVerified":false,"liveFareVerified":false,"purchaseExecuted":false,"items":[
+            {"url":"$url","title":"AB123","departureAirport":"GMP","arrivalAirport":"CJU",
+            "departureTime":"23:50","arrivalTime":"01:05","publishedFrom":"2026-10-25",
+            "publishedThrough":"2027-03-01","arrivalDayOffset":99,"untrustedNote":"omit"}]}"""
+        fun observation(content: String) = ToolResult(callId, true, content, VerificationState.VERIFIED)
+        fun project(content: String) = CloudPublicSearchProjection.from("search_web", observation(content))
+
+        val safe = Json.parseToJsonElement(checkNotNull(project(data)).content).jsonObject
+        val row = safe.getValue("items").jsonArray.single().jsonObject
+        assertEquals(JsonPrimitive("AB123"), row["title"])
+        assertEquals(JsonPrimitive("23:50"), row["departureTime"])
+        assertEquals(JsonPrimitive(1), row["arrivalDayOffset"])
+        assertEquals(JsonPrimitive(false), safe["dateSpecificOperationVerified"])
+        assertFalse(safe.containsKey("publicNote"))
+        assertFalse(row.containsKey("untrustedNote"))
+        val proposal = ExternalAgentProposal(callId, 1, "search_web", buildJsonObject {}, "a".repeat(64), "binding", 3)
+        val execution = PhoneAgentExecution(callId, "binding", 3, proposal, observation(data))
+        val report = CloudPublicSearchProjection.partialSources(listOf(execution, execution)).single()
+        assertTrue(report.contains("AB123 · 23:50 출발, 다음 날 01:05 도착"))
+        assertTrue(report.contains("실시간 운임과 잔여 좌석은 확인하지 못했어요"))
+        assertTrue(report.contains(url))
+        assertFalse(report.contains("test@example.org"))
+        val withheld = PhoneAgentExecution(callId, "binding", 3, proposal, observation(data), withheldFromCloud = true)
+        assertTrue(CloudPublicSearchProjection.partialSources(listOf(withheld)).isEmpty())
+        assertNull(project(data.replace(url, "$url&session=secret")))
+        assertNull(project(data.replace("2027-03-01", "2026-11-30")))
+        assertNull(project(data.replace("\"arrivalAirport\":\"CJU\",\n            \"departureTime", "\"arrivalAirport\":\"PUS\",\n            \"departureTime")))
+        assertNull(project(data.replace("\"liveFareVerified\":false", "\"liveFareVerified\":true")))
+    }
+
     @Test fun projectionPreservesOnlyKnownPublicLodgingQueryShapes() {
         val calendar = "https://rev.yapen.co.kr/external/?ypIdx=70493"
         val room = "https://nol.yanolja.com/stay/domestic/10054721?ratePlanId=664137&roomTypeId=606731"

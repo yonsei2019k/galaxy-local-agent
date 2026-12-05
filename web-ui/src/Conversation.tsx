@@ -39,7 +39,7 @@ import { LiveWorkTranscript } from './work/LiveWorkTranscript'
 import { websiteWorkFor, workHistory } from './work/workHistory'
 import { taskPhase, workPresentation } from './work/workPresentation'
 import { runReport } from './work/runReport'
-import { reportLines, sameWorkCopy, workCopy } from './work/workCopy'
+import { publicWorkDetail, reportLines, sameWorkCopy, workCopy, workHeading } from './work/workCopy'
 import { QuickJobs } from './QuickJobs'
 
 export { taskPhase }
@@ -382,6 +382,8 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const mood = useCharacterMood(snapshot)
   const messages = snapshot?.ready ? snapshot.messages.filter(item => item.text.trim() || item.executionReport?.length || (item.role === 'assistant' && (item.receipt || item.resultCards?.length)) || statusCardFor(item)) : []
   const answerById = new Map(messages.filter(item => item.role === 'assistant').map(item => [item.id, item]))
+  const requestById = new Map(messages.filter(item => item.role === 'user').map(item => [item.id, item.text]))
+  const requestFor = (task: Task) => task.messageId ? requestById.get(task.messageId) : undefined
   const answerFor = (task: Task) => task.assistantMessageId ? answerById.get(task.assistantMessageId) : undefined
   let latestAnswerId: string | undefined
   for (const item of messages) if (item.role === 'assistant' && item.text.trim()) latestAnswerId = item.id
@@ -405,10 +407,9 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   const guide = enabled && snapshot?.showOfficeGuide === true
   const showGuideInTranscript = guide && !archivedPage && !snapshot?.inlineLogin && !website?.inputHeight && !approval && !payment
   const activeTask = liveTasks.find(task => task.id === snapshot?.activeRunId) ?? liveTasks[0]
-  const visibleUserIds = new Set(messages.filter(item => item.role === 'user').map(item => item.id))
-  const websiteAnchor = website?.messageId && visibleUserIds.has(website.messageId) ? website.messageId : null
-  const approvalAnchor = approval?.messageId && visibleUserIds.has(approval.messageId) ? approval.messageId : null
-  const paymentAnchor = payment?.messageId && visibleUserIds.has(payment.messageId) ? payment.messageId : null
+  const websiteAnchor = website?.messageId && requestById.has(website.messageId) ? website.messageId : null
+  const approvalAnchor = approval?.messageId && requestById.has(approval.messageId) ? approval.messageId : null
+  const paymentAnchor = payment?.messageId && requestById.has(payment.messageId) ? payment.messageId : null
   const paymentCard = payment && <BookingPaymentCard payment={payment} enabled={enabled} onAction={onBookingPayment} />
   const approvalCard = approval && <article className="task-card approval-input-slot"
     data-native-approval-slot={approval.id} aria-label="작업 확인이 필요해요" />
@@ -418,8 +419,8 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   function renderWork(task: Task) {
     if (task.phase === 'clarification_record') return <div key={task.id} className="conversation-date">추가 질문이 있었어요</div>
     return task.liveReport || task.goalVerified || task.evidence?.some(row => row.state && row.kind)
-      ? <LiveWorkTranscript key={task.id} task={task} answer={answerFor(task)} onOpen={openRunDetails} />
-      : <WorkCard key={task.id} task={task} onOpen={openRunDetails} />
+      ? <LiveWorkTranscript key={task.id} task={task} answer={answerFor(task)} request={requestFor(task)} onOpen={openRunDetails} />
+      : <WorkCard key={task.id} task={task} request={requestFor(task)} onOpen={openRunDetails} />
   }
   const websiteCard = website && (website.inputHeight ?
     <>
@@ -446,7 +447,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
   for (const task of reportTasks) {
     const answer = answerFor(task)
     if (answer && (task.liveReport || task.evidence?.some(row => row.state && row.kind))) workByAnswer.set(answer.id, task)
-    const hasRequest = !!task.messageId && visibleUserIds.has(task.messageId)
+    const hasRequest = !!task.messageId && requestById.has(task.messageId)
     const id = hasRequest ? task.messageId : answer?.id
     if (!id) continue
     const group = hasRequest ? cardsByMessage : cardsBeforeAnswer
@@ -465,7 +466,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
     ? [...history.active, ...history.recent].find(task => task.id === openWorkId) ?? null : null
   const announcement = websiteWork
     ? [websiteWork.label, websiteWork.detail].filter(Boolean).join(': ')
-    : activeTask ? [activeTask.label, activeTask.detail].filter(Boolean).join(': ') : ''
+    : activeTask ? [workHeading(activeTask, requestFor(activeTask)), publicWorkDetail(activeTask.detail)].filter(Boolean).join(' · ') : ''
   const loading = connected && !snapshot?.ready
   const staff = snapshot?.singleConversation ? undefined : snapshot?.staffRooms?.find(room => room.id === snapshot.threadId)?.title
 
@@ -482,7 +483,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
       for (const task of snapshot.tasks) {
         if (isLiveTaskPhase(task.phase)) seenWorking.current.add(task.id)
         else if (task.phase === 'handed_off') seenWorking.current.delete(task.id)
-        else if (endedPhases.has(task.phase) && seenWorking.current.delete(task.id)) phrases.push(`${task.label || '작업'} ${workPresentation(task).title}`)
+        else if (endedPhases.has(task.phase) && seenWorking.current.delete(task.id)) phrases.push(`${workHeading(task, requestFor(task))} ${workPresentation(task).title}`)
       }
     }
     const text = phrases.length > 1 ? `작업 ${phrases.length}개가 끝났어요: ${phrases.join(', ')}` : phrases[0] ?? ''
@@ -659,7 +660,7 @@ export function Conversation({ snapshot, connected, enabled, onCopy, onFiles, on
           </div>
         )}
       </main>
-      <WorkSheet task={sheetTask} history={history} enabled={enabled}
+      <WorkSheet task={sheetTask} history={history} enabled={enabled} requestFor={requestFor}
         answer={sheetTask ? answerFor(sheetTask) : undefined} onLoadEarlier={onEarlierWork} onReadFullMessage={onReadFullMessage}
         steps={sheetTask && sheetTask.id === websiteWork?.id ? website?.steps : undefined}
         onSelect={setOpenWorkId} onBack={() => setOpenWorkId(null)}

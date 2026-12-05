@@ -9,10 +9,10 @@ import { Icon } from '../Icon'
 import { Clay, type ClayName } from '../icons/Clay'
 import { StickerText, withStickers } from '../icons/Sticker'
 import type { ConversationMessage, Task } from '../bridge'
-import { detailLine, friendlyStep, taskSteps, verbatimSteps, workPresentation } from './workPresentation'
+import { detailLine, friendlyStep, friendlySteps, verbatimSteps, workPresentation } from './workPresentation'
 import { useWorkDuration } from './workHistory'
 import { runReport } from './runReport'
-import { sameWorkCopy, workCopy } from './workCopy'
+import { publicWorkDetail, sameWorkCopy, workHeading, workPlanCopy, workUpdate } from './workCopy'
 import { ReportDay, ReportStep, ReportTime } from './LiveWorkTranscript'
 
 type WorkHistoryRows = { active: Task[]; recent: Task[] }
@@ -37,7 +37,7 @@ function SavedAnswer({ answer, enabled, onReadFullMessage }: {
 // Clay icon at the leading edge of each row (design 2.0 icon rule): one per kind of state.
 const historyClay: Record<string, ClayName> = { active: 'running', waiting: 'running', complete: 'tasks', review: 'bell', failed: 'bell' }
 
-function HistoryRow({ task, onSelect }: { task: Task; onSelect?(id: string): void }) {
+function HistoryRow({ task, request, onSelect }: { task: Task; request?: string; onSelect?(id: string): void }) {
   const state = workPresentation(task)
   const elapsed = useWorkDuration(task)
   return <li>
@@ -45,22 +45,23 @@ function HistoryRow({ task, onSelect }: { task: Task; onSelect?(id: string): voi
       onClick={() => onSelect?.(task.id)}>
       <Clay name={historyClay[state.tone] ?? 'running'} />
       <span className="work-text">
-        <span className="work-title" dir="auto">{withStickers(task.label || '작업')}</span>
+        <span className="work-title" dir="auto">{withStickers(workHeading(task, request))}</span>
         <span className="work-list-state"><StickerText text={[state.title, elapsed,
-          sameWorkCopy(workCopy(task.detail), state.title) ? '' : detailLine(workCopy(task.detail))].filter(Boolean).join(' · ')} /></span>
+          sameWorkCopy(publicWorkDetail(task.detail), state.title) ? '' : detailLine(publicWorkDetail(task.detail))].filter(Boolean).join(' · ')} /></span>
       </span>
       <Icon name="chevronRight" className="work-chevron" />
     </button>
   </li>
 }
 
-export function WorkSheet({ task, answer, enabled, steps, history, onSelect, onBack, onClose, onStopGoalWait, onResumeGoalWait, onLoadEarlier, onReadFullMessage }: {
+export function WorkSheet({ task, answer, enabled, steps, history, requestFor, onSelect, onBack, onClose, onStopGoalWait, onResumeGoalWait, onLoadEarlier, onReadFullMessage }: {
   task: Task | null
   answer?: ConversationMessage
   enabled: boolean
   /** Replaces the steps derived from the task's evidence (website card live steps, shown verbatim). */
   steps?: string[]
   history?: WorkHistoryRows
+  requestFor?(task: Task): string | undefined
   onSelect?(id: string): void
   onBack?(): void
   onClose(): void
@@ -89,17 +90,23 @@ export function WorkSheet({ task, answer, enabled, steps, history, onSelect, onB
   const presentation = task && workPresentation(task)
   const boundAnswer = answer?.role === 'assistant' && answer.id === task?.assistantMessageId ? answer : undefined
   const report = task && runReport(task, boundAnswer)
+  const request = task ? requestFor?.(task) ?? '' : ''
+  const heading = task ? workHeading(task, request) : ''
+  const planCopy = task && report ? workPlanCopy(task.liveReport?.goal ?? '', report.plan, request, heading) : []
   const structured = Boolean(task?.liveReport || report?.updates.length)
   const showOutcome = structured || !!boundAnswer?.text.trim()
-  const savedEvidence = structured ? report?.additionalEvidence ?? [] : task?.evidence ?? []
+  const savedEvidence = structured ? report?.additionalEvidence ?? [] : (task?.evidence ?? []).flatMap(row => {
+    const copy = workUpdate(row.label, row.detail, row.state)
+    return copy ? [{ ...row, ...copy }] : []
+  })
   const timeline = savedEvidence.filter(item => (friendlyStep(item.label) || item.detail))
     .sort((a, b) => (a.at ?? Number.MAX_SAFE_INTEGER) - (b.at ?? Number.MAX_SAFE_INTEGER))
   const hasTiming = timeline.some(item => item.at !== undefined)
   const stepList = task ? (steps ? verbatimSteps(steps).filter(step => !report?.updates.some(row => row.label === step || row.detail === step))
-    : hasTiming || structured ? [] : taskSteps(task)) : []
+    : hasTiming || structured ? [] : friendlySteps(savedEvidence.map(row => row.label))) : []
   const evidence = savedEvidence.filter(item => item.detail)
   return <dialog ref={dialog} className={`sheet sheet--motion work-sheet${history ? ' work-sheet--history' : ''}`}
-    aria-label={task ? `${task.label || '작업'} 상세` : history ? '작업 목록' : '작업 상세'}
+    aria-label={task ? `${heading} 상세` : history ? '작업 목록' : '작업 상세'}
     onClose={onClose} onClick={event => { if (event.target === event.currentTarget) onClose() }}>
     {!task && history && <div className="sheet-body work-history-list">
       <header className="work-history-heading"><h2>작업 목록</h2>
@@ -108,7 +115,7 @@ export function WorkSheet({ task, answer, enabled, steps, history, onSelect, onB
       {([['진행·대기 중', history.active], ['최근 작업', history.recent]] as const).map(([label, items]) =>
         items.length > 0 && <section key={label} aria-label={label}>
           <h2>{label} <span>{items.length}건</span></h2>
-          <ul>{items.map(item => <HistoryRow key={item.id} task={item} onSelect={onSelect} />)}</ul>
+          <ul>{items.map(item => <HistoryRow key={item.id} task={item} request={requestFor?.(item)} onSelect={onSelect} />)}</ul>
         </section>)}
       {!history.active.length && !history.recent.length && <p>이 대화에 표시할 작업이 없어요.</p>}
     </div>}
@@ -119,15 +126,12 @@ export function WorkSheet({ task, answer, enabled, steps, history, onSelect, onB
       <header className={`work-sheet-head work-card--${presentation.tone}`}>
         <Character choice={character} situation={situationForPhase(task.phase)} size={64} decorative />
         <div className="work-text">
-          <h2 className="work-sheet-title" dir="auto">{withStickers(task.label || '작업')}</h2>
+          <h2 className="work-sheet-title" dir="auto">{withStickers(heading)}</h2>
           <p className="work-state">{[report?.outcome ?? presentation.title, elapsed].filter(Boolean).join(' · ')}</p>
         </div>
       </header>
-      {structured && report?.goal && report.goal !== task.label && <section aria-label="작업 목표">
-        <h2>목표</h2><p dir="auto">{report.goal}</p>
-      </section>}
-      {!!report?.plan.length && <section aria-label="작업 계획"><h2>계획</h2>
-        <ol className="report-plan-list">{report.plan.map((line, index) => <li key={index} dir="auto">{line}</li>)}</ol>
+      {planCopy.length > 0 && <section aria-label="작업 계획"><h2>계획</h2>
+        <ol className="report-plan-list">{planCopy.map(line => <li key={line} dir="auto">{line}</li>)}</ol>
       </section>}
       {report?.detail && !showOutcome && <p className="work-sheet-detail" dir="auto"><StickerText text={report.detail} /></p>}
       {stepList.length > 0 && <section aria-label="진행 단계">

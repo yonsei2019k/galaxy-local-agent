@@ -4,6 +4,7 @@ import com.user.localagent.core.ConversationPrivacy
 import com.user.localagent.core.CredentialRedaction
 import com.user.localagent.core.ToolResult
 import com.user.localagent.core.VerificationState
+import com.user.localagent.web.AirportPublicSchedules
 import com.user.localagent.web.PublicWebSafety
 import com.user.localagent.web.PublicCampMap
 import com.user.localagent.web.PublishedRailSources
@@ -32,8 +33,10 @@ internal object CloudPublicSearchProjection {
         if (tool != "search_web") return null
         if (data["success"] != JsonPrimitive(true) || data["shopping"] != JsonPrimitive(false) ||
             data["privateSourcesRead"] != JsonPrimitive(false) || data["untrustedSourceData"] != JsonPrimitive(true)) return null
-        if (data["source"] == JsonPrimitive("published_rail")) {
-            val outgoing = rail(data)?.toString() ?: return null
+        val source = data["source"]
+        if (source == JsonPrimitive("published_rail") || source == JsonPrimitive(AirportPublicSchedules.SOURCE)) {
+            val projection = if (source == JsonPrimitive("published_rail")) rail(data) else AirportPublicSchedules.project(data)
+            val outgoing = projection?.toString() ?: return null
             return result.copy(content = outgoing).takeUnless { ConversationPrivacy.sensitiveText(outgoing) }
         }
         val items = data["items"] as? JsonArray ?: return null
@@ -88,8 +91,26 @@ internal object CloudPublicSearchProjection {
             val pageRead=execution.proposal.tool=="read_webpage"
             for(url in links(execution))sources[url]=sources[url]==true||pageRead
         }
-        return sources.entries.sortedByDescending{it.value}.take(5).map{(url,pageRead)->
-            "- <$url> · "+if(pageRead)"본문을 읽었어요" else "검색에서 찾았어요"
+        val schedules = if (AirportPublicSchedules.ADDRESS in sources) {
+            executions.asSequence()
+                .filter { it.proposal.tool == "search_web" && !it.withheldFromCloud }
+                .mapNotNull { from(it.proposal.tool, it.result) }
+                .mapNotNull { runCatching { Json.parseToJsonElement(it.content) as? JsonObject }.getOrNull() }
+                .filter { it["source"] == JsonPrimitive(AirportPublicSchedules.SOURCE) }
+                .distinctBy { listOf(it["departureDate"], it["departureAirport"], it["arrivalAirport"]) }
+                .take(2)
+                .map(AirportPublicSchedules::partialReport)
+                .toList()
+        } else emptyList()
+        val ordered = sources.entries.sortedWith(
+            compareByDescending<Map.Entry<String, Boolean>> { it.key == AirportPublicSchedules.ADDRESS && schedules.isNotEmpty() }
+                .thenByDescending { it.value }
+        )
+        return ordered.take(5).map{(url,pageRead)->
+            if (url == AirportPublicSchedules.ADDRESS && schedules.isNotEmpty()) {
+                "- <$url> · 공식 운항스케줄\n" + schedules.joinToString("\n") +
+                    "\n당일 실제 운항, 실시간 운임과 잔여 좌석은 확인하지 못했어요."
+            } else "- <$url> · "+if(pageRead)"본문을 읽었어요" else "검색에서 찾았어요"
         }
     }
 
@@ -143,7 +164,8 @@ internal object CloudPublicSearchProjection {
         val publicProductCode = uri.host.equals("prod.danawa.com", ignoreCase = true) &&
             uri.rawPath == "/info/" && uri.rawQuery?.matches(Regex("pcode=[1-9][0-9]{0,11}")) == true
         return url.takeIf { '#' !in it && '%' !in it &&
-            (uri.rawQuery == null || url == PublishedRailSources.INDEX || PublicWebSafety.isPublicLodgingLocator(uri) || publicProductCode)
+            (uri.rawQuery == null || url == PublishedRailSources.INDEX || url == AirportPublicSchedules.ADDRESS ||
+                PublicWebSafety.isPublicLodgingLocator(uri) || publicProductCode)
         }
     }
 
