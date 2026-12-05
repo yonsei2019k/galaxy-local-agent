@@ -340,6 +340,32 @@ test('compact header keeps its room title centered between the menu and an empty
   } finally { await page.close(); }
 });
 
+test('chat composer fits the native viewport while system controls or the keyboard are visible', { skip: customDist }, async () => {
+  const page = await browser.newPage({ viewport: { width: 360, height: 800 }, reducedMotion });
+  try {
+    await page.addInitScript(() => { window.ziphapNative = { postMessage() {} }; });
+    await page.goto(base);
+    await page.waitForFunction(([event, detail]) => {
+      window.dispatchEvent(new CustomEvent(event, { detail }));
+      return !!document.querySelector('textarea:not(:disabled)');
+    }, [SNAPSHOT_EVENT, fixtures.mixedLong], { polling: 50 });
+    for (const height of [752, 482, 752]) {
+      const geometry = await page.evaluate(height => {
+        document.documentElement.style.setProperty('--ziphap-host-height', height + 'px');
+        const composer = document.querySelector('.composer');
+        const avatar = document.querySelector('.character-button svg');
+        return { composerBottom: composer.getBoundingClientRect().bottom, navTop: height,
+          hasHeaderBlur: !!avatar.querySelector('filter'), hasHeaderSweep: !!avatar.querySelector('[data-layer="sweep"]') };
+      }, height);
+      assert.ok(geometry.composerBottom <= geometry.navTop - 4, JSON.stringify(geometry));
+      assert.equal(geometry.hasHeaderBlur || geometry.hasHeaderSweep, false);
+    }
+    await page.getByRole('textbox', { name: '메시지', exact: true }).fill('입력 확인');
+    await page.getByRole('textbox', { name: '메시지', exact: true }).focus();
+    assert.equal(await page.locator('textarea').inputValue(), '입력 확인');
+  } finally { await page.close(); }
+});
+
 // Design 2.0 phase 2 fixtures: the drawer, the character menu sheet and the progress row, at the three phone widths.
 const phase2Shots = process.env.CHAT_VISUAL_PHASE2_DIR;
 for (const [width, height] of widths) {

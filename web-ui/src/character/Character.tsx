@@ -6,8 +6,8 @@ import {
   type CharacterChoice, type CharacterFace, type CharacterSituation, type CharacterState,
 } from './characterData'
 
-/** Blur filters are skipped at or below 32px: they cost paint time and only smear a tiny avatar. */
-export const CHARACTER_FILTER_MIN_SIZE = 33
+/** Header and timeline avatars retain the base shading without rasterizing blur or moving gloss. */
+export const CHARACTER_FILTER_MIN_SIZE = 64
 
 // Shapes follow the approved concept's critter(): shaded by gradients and soft shadows, never outlined.
 const HOOD = 'M100 34 C152 34 178 66 178 116 C178 164 150 188 100 188 C50 188 22 164 22 116 C22 66 48 34 100 34Z'
@@ -45,7 +45,7 @@ export function Character({ choice, state: stateProp = 'none', situation, size, 
   const rim = mixHex(c.light, '#FFFFFF', 0.3)
   const face = choice.color === 'snow' || choice.color === 'grey' ? '#FFF8EF' : '#FFF1E4'
   return (
-    <svg ref={ref} className={`character character--state-${state}${situation ? ` character--sit-${situation}` : ''}${size > 32 ? ' character--full-motion' : ''}`}
+    <svg ref={ref} className={`character character--state-${state}${situation ? ` character--sit-${situation}` : ''}${filtered ? ' character--full-motion' : ''}`}
       viewBox="0 0 200 210" width={size} height={size} data-animated={!reduced} data-paused={!visible}
       data-filtered={filtered} data-situation={situation} data-once={look ? look.once : undefined} data-variant={choice.variant} focusable="false" {...a11y}>
       <defs>

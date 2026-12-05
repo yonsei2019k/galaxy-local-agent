@@ -95,10 +95,11 @@ describe('Character', () => {
   })
 
   it('skipsBlurFiltersAtSmallSizes', () => {
-    act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={32} decorative />))
+    act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={CHARACTER_SIZE.header} decorative situation="idle" />))
     expect(host.querySelector('filter')).toBeNull()
     expect(host.querySelector('[filter]')).toBeNull()
     expect(host.querySelector('.character')?.getAttribute('data-filtered')).toBe('false')
+    expect(host.querySelector('.character--full-motion')).toBeNull()
     act(() => root.render(<Character choice={DEFAULT_CHARACTER} size={64} />))
     expect(host.querySelector('filter')).not.toBeNull()
     expect(host.querySelectorAll('[filter]').length).toBeGreaterThan(0)

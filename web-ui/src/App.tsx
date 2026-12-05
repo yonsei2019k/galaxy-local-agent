@@ -82,6 +82,8 @@ export default function App() {
   const latestRequest = useRef(request)
   latestRequest.current = request
   const pickerShown = useCallback((epoch: number) => { latestRequest.current({ action: 'characterPickerShown', payload: { epoch } }) }, [])
+  const requestStayPhoto = useCallback((messageId: string, index: number, kind?: 'map') =>
+    latestRequest.current({ action: 'stayPhoto', payload: { messageId, index, ...(kind ? {kind} : {}) } }), [])
 
   function editDraft(text: string) {
     if (!snapshot?.ready) return
@@ -139,6 +141,13 @@ export default function App() {
     ? '앱에 연결하지 못했습니다. 입력을 보존하고 있습니다.' : ''
   const exampleBlocked = !snapshot?.ready || !enabled || !!pending || !!draft.trim() ||
     !!snapshot.inlineLogin || !!snapshot.voiceTalk || !!snapshot.voicePrompt || !!snapshot.attachments?.length
+  const latestDraftExample = useRef<(text: string, needsFile?: boolean) => void>(() => {})
+  latestDraftExample.current = (text, needsFile) => {
+    if (!enabled || pending || draft.trim() || snapshot?.inlineLogin || snapshot?.voiceTalk) return
+    editDraft(text)
+    if (needsFile && !snapshot?.attachments?.length) request({ action: 'attach' })
+  }
+  const draftExample = useCallback((text: string, needsFile?: boolean) => latestDraftExample.current(text, needsFile), [])
   function sendExample(text: string) {
     if (!snapshot || exampleBlocked || exampleQueued.current) return
     exampleQueued.current = true
@@ -199,7 +208,7 @@ export default function App() {
           onEarlierWork={runId => request({ action: 'loadEarlierWork', payload: { runId } })}
           onFiles={messageId => request({ action: 'messageFiles', payload: { messageId } })}
           onReadFullMessage={messageId => request({ action: 'readFullMessage', payload: { messageId } })}
-          onStayPhoto={(messageId, index, kind) => request({ action: 'stayPhoto', payload: { messageId, index, ...(kind ? {kind} : {}) } })}
+          onStayPhoto={requestStayPhoto}
           onStopGoalWait={runId => request({ action: 'stopGoalWait', payload: { runId } })}
           onResumeGoalWait={runId => request({ action: 'resumeGoalWait', payload: { runId } })}
           onSpeak={messageId => request({ action: 'toggleAnswerSpeech', payload: { messageId } })}
@@ -224,11 +233,7 @@ export default function App() {
           }}
           onSendExample={sendExample}
           onBookingPayment={(action, id) => request({ action, payload: { id } })}
-          hasDraft={exampleBlocked} onDraftExample={(text, needsFile) => {
-            if (!enabled || pending || draft.trim() || snapshot?.inlineLogin || snapshot?.voiceTalk) return
-            editDraft(text)
-            if (needsFile && !snapshot?.attachments?.length) request({ action: 'attach' })
-          }} />
+          hasDraft={exampleBlocked} onDraftExample={draftExample} />
         {snapshot?.browserLoginStatus && <div className="browser-login-status" role="status">{snapshot.browserLoginStatus}</div>}
         {snapshot?.voiceTalk && snapshot.inlineLogin !== true && <VoiceTalk talk={snapshot.voiceTalk}
           onListen={() => request({ action: 'listenVoiceTalk' })} onSend={() => request({ action: 'sendVoiceTalk' })}

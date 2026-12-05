@@ -710,8 +710,36 @@ class MainActivity : ComponentActivity() {
                 val activitiesByRun=roomActivities.values.filter{
                     it.threadId==composerThreadId&&it.assistantMessageId in visibleMessageIds
                 }.associateBy{it.runId}
-                val reports=visibleMessages.mapNotNull { roomActivities[it.id] }.filter {it.threadId==composerThreadId && it.executionReport.isNotEmpty()}
-                    .associateBy {it.reportGroup?:it.runId}.values.associateBy {it.assistantMessageId}
+                val visibleMessagesJson=remember(visibleMessages,roomActivities,verifiedFiles,pdfDrafts,composerThreadId,officeRoomId){
+                    val reports=visibleMessages.mapNotNull { roomActivities[it.id] }.filter {it.threadId==composerThreadId && it.executionReport.isNotEmpty()}
+                        .associateBy {it.reportGroup?:it.runId}.values.associateBy {it.assistantMessageId}
+                    buildJsonArray{visibleMessages.forEach{message->add(buildJsonObject{
+                        val author = officeAuthor(message.role).takeIf { composerThreadId == officeRoomId }
+                        put("id",message.id);put("role",if (author == null) message.role else "assistant")
+                        message.createdAt?.let{put("sentAt",it)}
+                        val files = verifiedFiles[message.id].orEmpty()
+                        val body=publicChatBody(message.text,message.role=="assistant"||author!=null,files)
+                        val shownText=chatPreview(body)
+                        if(shownText.length<body.length)put("textHasMore",true)
+                        val activity = roomActivities[message.id]?.takeIf {message.role=="assistant"&&it.threadId==composerThreadId}
+                        reports[message.id]?.takeIf {message.role=="assistant"}?.let { report ->
+                            val lines = if (report === activity && report.executionReportEndsWithStatus &&
+                                RunStatusLabels.repeatsVisibleCard(report.runStatus,report.executionReport.last(),shownText.isNotBlank()))
+                                report.executionReport.dropLast(1) else report.executionReport
+                            if (lines.isNotEmpty()) {
+                                put("executionReport",JsonArray(lines.map(::JsonPrimitive)))
+                                put("executionReportActive",report.status in setOf("queued","running","waiting_approval"))
+                            }
+                        }
+                        activity?.runStatus?.let {put("runStatus",it)}
+                        activity?.receipt?.let {put("receipt",it)}
+                        activity?.resultCards?.let {put("resultCards",it)}
+                        pdfDrafts[message.id]?.let { put("pdfEmail",it) }
+                        if (files.isNotEmpty()) put("fileFormats",buildJsonArray { files.forEach { add(it.substringAfterLast('.')) } })
+                        put("text",shownText)
+                        author?.let { put("authorLabel", it.label) }
+                    })}}
+                }
                 var openingPausedLogin by remember(composerThreadId,currentBranchId){mutableStateOf(false)}
                 val snapshot=buildJsonObject{
                     put("threadId",composerThreadId);put("branchId",currentBranchId);put("ready",composerReady)
@@ -766,32 +794,7 @@ class MainActivity : ComponentActivity() {
                     put("modelId",chosenId);put("modelLabel",modelChoices.find{it.first==chosenId}?.second?:"선택한 모델")
                     put("activeRunId",runForRoom);put("actionEpoch",epoch);put("canSteer",runForRoom!=null&&!chat.officeTeamRun(runForRoom)&&!preparingAttachments&&attachments.isEmpty())
                     put("resultPreviews",resultPreviews)
-                    put("messages",buildJsonArray{visibleMessages.forEach{message->add(buildJsonObject{
-                        val author = officeAuthor(message.role).takeIf { composerThreadId == officeRoomId }
-                        put("id",message.id);put("role",if (author == null) message.role else "assistant")
-                        message.createdAt?.let{put("sentAt",it)}
-                        val files = verifiedFiles[message.id].orEmpty()
-                        val body=publicChatBody(message.text,message.role=="assistant"||author!=null,files)
-                        val shownText=chatPreview(body)
-                        if(shownText.length<body.length)put("textHasMore",true)
-                        val activity = roomActivities[message.id]?.takeIf {message.role=="assistant"&&it.threadId==composerThreadId}
-                        reports[message.id]?.takeIf {message.role=="assistant"}?.let { report ->
-                            val lines = if (report === activity && report.executionReportEndsWithStatus &&
-                                RunStatusLabels.repeatsVisibleCard(report.runStatus,report.executionReport.last(),shownText.isNotBlank()))
-                                report.executionReport.dropLast(1) else report.executionReport
-                            if (lines.isNotEmpty()) {
-                                put("executionReport",JsonArray(lines.map(::JsonPrimitive)))
-                                put("executionReportActive",report.status in setOf("queued","running","waiting_approval"))
-                            }
-                        }
-                        activity?.runStatus?.let {put("runStatus",it)}
-                        activity?.receipt?.let {put("receipt",it)}
-                        activity?.resultCards?.let {put("resultCards",it)}
-                        pdfDrafts[message.id]?.let { put("pdfEmail",it) }
-                        if (files.isNotEmpty()) put("fileFormats",buildJsonArray { files.forEach { add(it.substringAfterLast('.')) } })
-                        put("text",shownText)
-                        author?.let { put("authorLabel", it.label) }
-                    })}})
+                    put("messages",visibleMessagesJson)
                     put("officeSelected",officeOpen)
                     put("showOfficeGuide",officeOpen&&!officeGuideDismissed)
                     if(officeOpen)put("officeCalendarReadGranted",calendarGranted)
@@ -865,7 +868,8 @@ class MainActivity : ComponentActivity() {
                             })}
                     })
                 }.toString()
-                Box(Modifier.fillMaxSize().padding(padding).imePadding()){
+                Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
+                    .navigationBarsPadding().imePadding()){
                 Column(Modifier.fillMaxSize()){
                 Box(Modifier.weight(1f).fillMaxWidth()){
                 key(chatScreenAttempt){ReactChatHost(snapshot,onUnavailable={launchIntroPending=false;chatScreenUnavailable=true},

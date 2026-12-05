@@ -45,7 +45,7 @@
     animation: character-listen-face .45s var(--ease-out) forwards;
   }
 }
-/* The glaze sweep: a soft diagonal band crosses the hood once every 6s. It is drawn only above 32px, shown only
+/* The glaze sweep: a soft diagonal band crosses the hood once every 6s. It is drawn only on full-size figures, shown only
    while motion is allowed, and its resting place is outside the clipped hood (static sheets never show it). */
 .character-sweep { display: none; }
 @media (prefers-reduced-motion: no-preference) {

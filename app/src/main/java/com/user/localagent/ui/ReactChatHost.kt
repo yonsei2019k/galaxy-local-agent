@@ -65,6 +65,7 @@ internal fun ReactChatHost(snapshot:String,onCommand:(ReactUiCommand)->Unit,onUn
     val photoScope=rememberCoroutineScope()
     val photoLoader=remember {StayPhotoLoader()}
     val photoRequests=remember {mutableSetOf<Triple<String,String,Int>>()}
+    val updates=remember {ChatWebUpdates()}
     LaunchedEffect(host,nativeSlotId,ready) {
         val view=host
         val id=nativeSlotId
@@ -102,11 +103,14 @@ internal fun ReactChatHost(snapshot:String,onCommand:(ReactUiCommand)->Unit,onUn
     LaunchedEffect(ready){
         if(!ready){delay(20_000);unavailable()}
     }
-    fun publish(view:WebView){
+    fun resize(view:WebView){
+        val height=updates.resize(view.height/view.resources.displayMetrics.density) ?: return
+        view.evaluateJavascript("document.documentElement.style.setProperty('--ziphap-host-height','${height}px');",null)
+    }
+    fun publish(view:WebView,requested:Boolean=false){
+        if(!updates.publish(currentSnapshot,requested))return
         val quoted=JsonPrimitive(currentSnapshot).toString()
-        val height=view.height/view.resources.displayMetrics.density
-        val viewport=if(height>0)"document.documentElement.style.setProperty('--ziphap-host-height','${height}px');"else ""
-        view.evaluateJavascript("$viewport window.dispatchEvent(new CustomEvent('ziphap:snapshot',{detail:JSON.parse($quoted)}));",null)
+        view.evaluateJavascript("window.dispatchEvent(new CustomEvent('ziphap:snapshot',{detail:JSON.parse($quoted)}));",null)
     }
     AndroidView(modifier=modifier,factory={context->
         WebView(context).apply{
@@ -123,7 +127,7 @@ internal fun ReactChatHost(snapshot:String,onCommand:(ReactUiCommand)->Unit,onUn
             settings.blockNetworkLoads=true
             CookieManager.getInstance().setAcceptThirdPartyCookies(this,false)
             val loader=WebViewAssetLoader.Builder().addPathHandler("/assets/",WebViewAssetLoader.AssetsPathHandler(context)).build()
-            addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->publish(this)}
+            addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->if(ready)resize(this)}
             webViewClient=object:WebViewClient(){
                 override fun shouldInterceptRequest(view:WebView,request:WebResourceRequest):WebResourceResponse?=
                     loader.shouldInterceptRequest(request.url)?:WebResourceResponse("text/plain","UTF-8",403,"Blocked",emptyMap(),java.io.ByteArrayInputStream(byteArrayOf()))
@@ -138,8 +142,8 @@ internal fun ReactChatHost(snapshot:String,onCommand:(ReactUiCommand)->Unit,onUn
                     }
                     return true
                 }
-                override fun onPageFinished(view:WebView,url:String){
-                    if(url=="https://appassets.androidplatform.net/assets/react/index.html")publish(view)
+                override fun onPageStarted(view:WebView,url:String,favicon:android.graphics.Bitmap?){
+                    if(host===view){ready=false;updates.reset()}
                 }
                 override fun onReceivedError(view:WebView,request:WebResourceRequest,error:android.webkit.WebResourceError){if(request.isForMainFrame)unavailable()}
                 override fun onReceivedHttpError(view:WebView,request:WebResourceRequest,response:WebResourceResponse){if(request.isForMainFrame)unavailable()}
@@ -156,7 +160,8 @@ internal fun ReactChatHost(snapshot:String,onCommand:(ReactUiCommand)->Unit,onUn
                         ReactBridgePolicy.parse(message.data.orEmpty())?.let{value->
                             if(value.action=="ready"){
                                 if(!ready){ready=true;firstReady()}
-                                publish(view)
+                                resize(view)
+                                publish(view,requested=true)
                             } else if(value.action=="stayPhoto"&&ready){
                                 val id=value.payload.getValue("messageId").jsonPrimitive.content
                                 val index=value.payload.getValue("index").jsonPrimitive.int
@@ -201,5 +206,28 @@ internal fun ReactChatHost(snapshot:String,onCommand:(ReactUiCommand)->Unit,onUn
                 loadUrl("https://appassets.androidplatform.net/assets/react/index.html")
             }
         }
-    },update={view->publish(view)},onRelease={view->if(host===view)host=null;view.stopLoading();view.removeAllViews();view.destroy()})
+    },update={view->if(ready)publish(view)},onRelease={view->if(host===view)host=null;view.stopLoading();view.removeAllViews();view.destroy()})
+}
+
+/** Viewport changes, such as an IME animation, do not require re-sending the transcript. */
+internal class ChatWebUpdates {
+    private var height:Float?=null
+    private var snapshot:String?=null
+
+    fun resize(value:Float):Float? {
+        if(!value.isFinite()||value<=0f||height==value)return null
+        height=value
+        return value
+    }
+
+    fun publish(value:String,requested:Boolean=false):Boolean {
+        if(!requested&&snapshot==value)return false
+        snapshot=value
+        return true
+    }
+
+    fun reset(){
+        height=null
+        snapshot=null
+    }
 }

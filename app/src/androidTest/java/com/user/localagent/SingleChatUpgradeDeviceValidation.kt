@@ -5,6 +5,7 @@ import android.app.NotificationManager
 import android.content.pm.PackageManager
 import android.view.View
 import android.view.ViewGroup
+import android.view.inputmethod.InputMethodManager
 import android.webkit.WebView
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -12,6 +13,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.core.view.WindowCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.user.localagent.briefing.BriefingNotifications
@@ -24,6 +27,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import org.json.JSONArray
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -105,6 +109,50 @@ class SingleChatUpgradeDeviceValidation {
             assertTrue(icon.loadDrawable(context) != null)
         } finally {
             notifications.cancel(2301)
+        }
+    }
+
+    @Test fun composerClearsSystemButtonsAndKeyboard() = runBlocking {
+        suspend fun clearance(type: Int): Double? {
+            val rect = js("""(() => {
+                const form = document.querySelector('.composer');
+                return form ? [form.getBoundingClientRect().bottom, innerWidth] : null;
+            })()""")?.takeIf { it.startsWith("[") }?.let(::JSONArray) ?: return null
+            var result: Double? = null
+            instrumentation.runOnMainSync {
+                val decor = compose.activity.window.decorView
+                val web = findWebView(decor) ?: return@runOnMainSync
+                val insets = ViewCompat.getRootWindowInsets(decor) ?: return@runOnMainSync
+                val obstruction = insets.getInsets(type).bottom
+                if (!insets.isVisible(type) || obstruction == 0) return@runOnMainSync
+                val webPosition = IntArray(2).also(web::getLocationInWindow)
+                val decorPosition = IntArray(2).also(decor::getLocationInWindow)
+                val composerBottom = webPosition[1] + rect.getDouble(0) * web.width / rect.getDouble(1)
+                result = decorPosition[1] + decor.height - obstruction - composerBottom
+            }
+            return result
+        }
+
+        val ime = WindowInsetsCompat.Type.ime()
+        val navigation = WindowInsetsCompat.Type.navigationBars()
+        val controller = WindowCompat.getInsetsController(compose.activity.window, compose.activity.window.decorView)
+        try {
+            instrumentation.runOnMainSync { controller.hide(ime) }
+            await("composer above navigation bar") { (clearance(navigation) ?: -1.0) >= 0.0 }
+            val navClearance = checkNotNull(clearance(navigation))
+            val focused = js("document.querySelector('textarea[aria-label=\"메시지\"]').focus();true")
+            assertEquals("true", focused)
+            instrumentation.runOnMainSync {
+                val web = checkNotNull(findWebView(compose.activity.window.decorView))
+                web.requestFocus()
+                web.context.getSystemService(InputMethodManager::class.java).showSoftInput(web, InputMethodManager.SHOW_IMPLICIT)
+            }
+            await("composer above open keyboard") { (clearance(ime) ?: -1.0) >= 0.0 }
+            val imeClearance = checkNotNull(clearance(ime))
+            println("composer clearance px navigation=$navClearance keyboard=$imeClearance")
+        } finally {
+            js("document.activeElement?.blur()")
+            instrumentation.runOnMainSync { controller.hide(ime) }
         }
     }
 

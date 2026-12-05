@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { MotionField } from './MotionField'
 import { Icon } from './Icon'
@@ -235,6 +235,8 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
   const name = characterName(character)
   const user = message.role === 'user'
   const assistant = message.role === 'assistant'
+  const photoRequest = useMemo(() => onStayPhoto ? { messageId: message.id, request: onStayPhoto } : undefined,
+    [message.id, onStayPhoto])
   const author = assistant ? message.authorLabel ?? name : undefined
   const startsGroup = assistant && (previousHasCards || !(previous?.role === 'assistant' && (previous.authorLabel ?? name) === author))
   const printed = new Set((reportedWork ? runReport(reportedWork, message).updates : [])
@@ -266,7 +268,7 @@ function Message({ message, previous, previousHasCards, reportedWork, previews, 
       {...press}>
       {startsGroup && <div className="message-label"><Character choice={character} size={24} decorative /> {author}</div>}
       {assistant ? <div className={plainReply ? 'assistant-text conversation-bubble' : 'assistant-text'}>
-        {hasText && <RichAnswer text={message.text} onPrepareStay={onPrepareStay} photo={onStayPhoto ? { messageId: message.id, request: onStayPhoto } : undefined} />}
+        {hasText && <RichAnswer text={message.text} onPrepareStay={onPrepareStay} photo={photoRequest} />}
         {statusCard && !statusAlreadyShown && <RunStatusCard status={statusCard} report={report} onAction={enabled ? statusAction : undefined} />}
         {statusAlreadyShown && statusCard.instruction && !sameWorkCopy(workCopy(statusCard.instruction), workCopy(statusCard.reason ?? statusCard.label)) &&
           <p className="run-status-instruction" dir="auto">{workCopy(statusCard.instruction)}</p>}
