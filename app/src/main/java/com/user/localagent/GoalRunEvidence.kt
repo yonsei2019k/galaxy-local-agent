@@ -247,6 +247,8 @@ internal fun reconcileReportedProjectQuotes(request:QueuedChatRequest,goal:GoalD
         request.goal?.let {sameGoalWork(it,goal)}!=true || goal.linkedRunIds.lastOrNull()!=request.runId)return goal
     if(goal.criteria.none {it.status==GoalCriterionStatus.PENDING&&it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})return goal
     val reportedLines=answer.lineSequence().map {it.trim().removePrefix("> ").trim()}.toSet()
+    val reportedDigests=reportedLines.filter(GoalProjectQuoteWitness::isEligibleLine)
+        .map {JsonPrimitive(goalDigest(it))}.toSet()
     val entries=completedGoalLedger(request).asReversed()
     return goal.copy(criteria=goal.criteria.map {criterion->
         if(criterion.status!=GoalCriterionStatus.PENDING || criterion.proofTarget?.kind!=GoalProofKind.PROJECT_FILE_QUOTE)
@@ -254,19 +256,24 @@ internal fun reconcileReportedProjectQuotes(request:QueuedChatRequest,goal:GoalD
         val matched=entries.firstOrNull {entry->
             val path=projectQuotePath(criterion,entry.step)?:return@firstOrNull false
             entry.step.evidence.auditId!=null && "`$path`" in answer &&
-                reportedProjectLine(request,entry,path,reportedLines)
+                reportedProjectLine(request,entry,path,reportedLines,reportedDigests)
         }?:return@map criterion
         criterion.copy(status=GoalCriterionStatus.VERIFIED,evidence=listOf("tool-run:${matched.step.evidence.auditId}"))
     })
 }
 
-private fun reportedProjectLine(request:QueuedChatRequest,entry:GoalLedgerEntry,path:String,reportedLines:Set<String>):Boolean {
+private fun reportedProjectLine(request:QueuedChatRequest,entry:GoalLedgerEntry,path:String,
+    reportedLines:Set<String>,reportedDigests:Set<JsonPrimitive>):Boolean {
     val argumentsKey=goalDigest(entry.step.tool+":"+goalCanonical(entry.step.arguments))
     val observation=request.goalWorkObservations.asReversed().firstOrNull {value->
         val row=value.jsonObject
         row["sourceRunId"]==JsonPrimitive(entry.sourceRunId) && row["tool"]==JsonPrimitive(entry.step.tool) &&
-            row["key"]==JsonPrimitive(argumentsKey) && row["partial"]==JsonPrimitive(false)
+            row["key"]==JsonPrimitive(argumentsKey)
     }?.jsonObject?:return false
+    (observation["projectQuote"] as? JsonObject)?.let {witness->
+        return GoalProjectQuoteWitness.matches(witness,entry.step.evidence.progressDigest,reportedDigests)
+    }
+    if(observation["partial"]!=JsonPrimitive(false))return false
     val evidence=runCatching {Json.parseToJsonElement(observation.getValue("excerpt").jsonPrimitive.content).jsonObject}
         .getOrNull()?:return false
     val body=(evidence["text"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return false
@@ -277,7 +284,7 @@ private fun reportedProjectLine(request:QueuedChatRequest,entry:GoalLedgerEntry,
         ConversationPrivacy.matchKind(body)==ConversationPrivacy.MatchKind.CREDENTIAL)return false
     return body.lineSequence().any {line->
         val quote=line.trim()
-        quote.length in 16..400 && quote.any(Char::isLetterOrDigit) && quote in reportedLines
+        GoalProjectQuoteWitness.isEligibleLine(quote) && quote in reportedLines
     }
 }
 

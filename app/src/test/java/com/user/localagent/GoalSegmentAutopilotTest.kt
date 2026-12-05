@@ -370,6 +370,27 @@ class GoalSegmentAutopilotTest {
         assertEquals(GoalCriterionStatus.VERIFIED,broaderResult.criteria.first().status)
         assertEquals(newest,broaderResult.criteria.last())
         assertFalse(goalCompletionProofsMatch(broaderRequest,broaderResult))
+
+        val longerBody="Earlier maintenance record.\n".repeat(45)+quote
+        val longerPayload=JsonObject(payload+mapOf("text" to JsonPrimitive(longerBody),
+            "sha256" to JsonPrimitive(goalDigest(longerBody))))
+        val longerResult=result.copy(content=longerPayload.toString())
+        val observation=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",
+            ObservedToolOutcome(call,longerResult),captureProjectQuote=true)
+        assertEquals(JsonPrimitive(true),observation.single().jsonObject["partial"])
+        assertFalse(GoalWorkContext.forPrompt(observation,2000).toString().contains("projectQuote"))
+        val longStep=HarnessStep(call,step.evidence.copy(progressDigest=observedGoalProgress(call,longerResult)))
+        val longRequest=captured.copy(previousSteps=listOf(longStep),goalWorkObservations=observation)
+        assertTrue(goalCompletionProofsMatch(longRequest,reconcileReportedProjectQuotes(longRequest,goal,answer)))
+        assertEquals(goal,reconcileReportedProjectQuotes(captured.copy(goalWorkObservations=observation),goal,answer))
+        assertEquals(goal,reconcileReportedProjectQuotes(longRequest,goal,answer.replace("711","712")))
+        for((field,value) in listOf("truncated" to JsonPrimitive(true),"sha256" to JsonPrimitive(goalDigest(quote)))) {
+            val invalid=longerResult.copy(content=JsonObject(longerPayload+(field to value)).toString())
+            val unproven=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",
+                ObservedToolOutcome(call,invalid),captureProjectQuote=true)
+            assertNull(unproven.single().jsonObject["projectQuote"])
+            assertEquals(goal,reconcileReportedProjectQuotes(longRequest.copy(goalWorkObservations=unproven),goal,answer))
+        }
     }
 
     @Test fun publicPageProofRequiresTheExactObservedBodyAndDoesNotProveItsAnalysis() {

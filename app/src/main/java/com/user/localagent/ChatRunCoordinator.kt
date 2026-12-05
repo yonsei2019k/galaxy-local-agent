@@ -3547,7 +3547,10 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         }}.toMap()
         requestReadbackObligations=com.user.localagent.core.RequiredReadbackObligations.capture(selected,context,requestSteps,evidence.mutations,evidence.reads,evidence.aligned,signatures)
         val observations=if(stored.goalSegment!=null)GoalWorkContext.capture(
-            stored.goalWorkObservations,stored.runId,observedOutcomes.lastOrNull()) else stored.goalWorkObservations
+            stored.goalWorkObservations,stored.runId,observedOutcomes.lastOrNull(),
+            captureProjectQuote=stored.goal?.criteria.orEmpty().any {
+                it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE
+            }) else stored.goalWorkObservations
         val updated=stored.copy(previousSteps=requestSteps.toList(),readbackObligations=requestReadbackObligations,
             goalWorkObservations=observations)
         // Run-context key, not request state: the next segment charges this host-measured active time once.

@@ -40,6 +40,9 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineParentFinishesAQuotedReportFromADiscoveredFile() =
         verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true,quoteSource=true)
 
+    @Test fun scopedOfflineParentVerifiesAQuoteBeyondTheSavedExcerpt() =
+        verifyRecovery(firstFileMissing=true,discoverBackup=true,blindBackup=true,quoteSource=true,lateQuote=true)
+
     @Test fun scopedOfflineGoalReadsOfficialWebFallbackAfterTheFirstSourceFails() =
         verifyRecovery(firstFileMissing=false,publicPage=true)
 
@@ -56,6 +59,7 @@ class LiveGoalRegisterRecoveryCanary {
         discoverBackup:Boolean=false,
         blindBackup:Boolean=false,
         quoteSource:Boolean=false,
+        lateQuote:Boolean=false,
         publicPage:Boolean=false,
         reconnectWake:ReconnectWake?=null,
     ) = runBlocking(Dispatchers.IO) {
@@ -91,6 +95,8 @@ class LiveGoalRegisterRecoveryCanary {
         val page="https://go.dev/doc/faq"
         val missingPage="https://go.dev/doc/ziphap-continuity-reference-unavailable"
         val secret="CHECK-"+UUID.randomUUID().toString().replace("-","").uppercase().take(18)
+        val body=if(lateQuote)List(24) {"Earlier log line ${it+1}: verified the facility equipment before opening."}
+            .joinToString("\n",postfix="\n$secret") else secret
         val allowed=when {
             publicPage -> setOf("read_webpage")
             discoverBackup -> setOf("read_project_file","list_project_files")
@@ -106,7 +112,7 @@ class LiveGoalRegisterRecoveryCanary {
         try {
             check(!workspace.state.value.external && workspace.list().isEmpty())
             if(discoverBackup)workspace.write(archivedFile,"Superseded confirmation")
-            if(!publicPage)workspace.write(file,secret)
+            if(!publicPage)workspace.write(file,body)
             val proof=when {
                 quoteSource -> GoalProofTarget(GoalProofKind.PROJECT_FILE_QUOTE,".")
                 blindBackup -> null
@@ -310,9 +316,12 @@ class LiveGoalRegisterRecoveryCanary {
                                 }
                             }
                             val stored=readSource!=null && child.goalWorkObservations.any {item->item.jsonObject.let {observed->
+                                val excerpt=observed.getValue("excerpt").jsonPrimitive.content
                                 observed["sourceRunId"]==JsonPrimitive(readSource) &&
                                     observed["tool"]==JsonPrimitive(if(publicPage)"read_webpage" else "read_project_file") &&
-                                    observed.getValue("excerpt").jsonPrimitive.content.contains(if(publicPage)page else secret)
+                                    (if(lateQuote) secret !in excerpt && observed["partial"]==JsonPrimitive(true) &&
+                                        (observed["projectQuote"] as? JsonObject)?.get("lineDigests")?.jsonArray?.contains(JsonPrimitive(goalDigest(secret)))==true
+                                    else excerpt.contains(if(publicPage)page else secret))
                             }}
                             val answer=chat.assistantForRun(id)?.text.orEmpty()
                             val answered=if(publicPage)
@@ -349,6 +358,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 if(firstFileMissing){check(missingRead);status("missing_primary_backup_verified")}
                                 if(discoverBackup){check(listedBackups);status("different_tool_found_backup")}
                                 if(quoteSource){check(listedRoot);status("discovered_source_quote_goal_complete")}
+                                if(lateQuote)status("late_source_quote_goal_complete")
                                 if(publicPage){check(firstPageReadFailed);status("official_web_fallback_verified")}
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
@@ -374,7 +384,7 @@ class LiveGoalRegisterRecoveryCanary {
                 }
             }
             if(headless)verifyRecovery() else ActivityScenario.launch(MainActivity::class.java).use { verifyRecovery() }
-            if(publicPage)check(workspace.list().isEmpty()) else assertEquals(secret,workspace.read(file))
+            if(publicPage)check(workspace.list().isEmpty()) else assertEquals(body,workspace.read(file))
         } finally {
             withContext(NonCancellable) {
                 val current=checkNotNull(chat.project(project.id))
