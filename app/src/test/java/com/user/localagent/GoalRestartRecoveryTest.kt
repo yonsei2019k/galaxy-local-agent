@@ -20,10 +20,10 @@ class GoalRestartRecoveryTest {
     private val step=HarnessStep(call,StepEvidence(call.name,VerificationState.VERIFIED,read.verificationSummary))
 
     /** finish=false leaves the call in flight, as at a process death during the effect. */
-    private fun checkpoint(finish:Boolean=true,seal:Boolean=false,another:ToolCall?=null):String = runBlocking {
+    private fun checkpoint(finish:Boolean=true,seal:Boolean=false,another:ToolCall?=null,first:ToolCall=call):String = runBlocking {
         var stored:String?=null
         val effects=GoalEffectRecorder(FakeGoalExecutionJournal(goalJournalBinding(request,"scope").toString()),{goalJournalBinding(request,"scope").toString()},{stored=it})
-        check(effects.begin(call));if(finish)effects.finish(read)
+        check(effects.begin(first));if(finish)effects.finish(read)
         if(another!=null)check(effects.begin(another))
         if(seal)stored=effects.sealCheckpoint()
         checkNotNull(stored)
@@ -45,7 +45,8 @@ class GoalRestartRecoveryTest {
         assertTrue(goalRunEffectsUnresolved(interrupted,"different-scope"))
         assertTrue(goalRunEffectsUnresolved(interrupted.copy(contextJson=request.toJson()),"scope"))
         val evidence=Json.parseToJsonElement(interrupted.contextJson).jsonObject
-        val inFlight=JsonObject(evidence+("sharedEngineState" to Json.parseToJsonElement(checkpoint(finish=false))))
+        val write=ToolCall("write-first","save_note",buildJsonObject {put("title","Fixture");put("content","Fixture")})
+        val inFlight=JsonObject(evidence+("sharedEngineState" to Json.parseToJsonElement(checkpoint(finish=false,first=write))))
         assertTrue(goalRunEffectsUnresolved(interrupted.copy(contextJson=inFlight.toString()),"scope"))
     }
 
@@ -125,7 +126,7 @@ class GoalRestartRecoveryTest {
     }
 
     @Test fun aRestartedParentWithAnInFlightWriteStaysAnUnknownEffect() {
-        val write=ToolCall("write","save_note",buildJsonObject {put("title","Fixture");put("text","Fixture")})
+        val write=ToolCall("write","save_note",buildJsonObject {put("title","Fixture");put("content","Fixture")})
         val parent=row(checkpoint(another=write))
         assertTrue(goalRunEffectsUnresolved(parent,"scope"))
         assertEquals(GoalSegmentDecision.Pause(GoalAutopilotPauseReason.UNKNOWN_EFFECT),decide(parent))
