@@ -407,12 +407,12 @@ class GoalSegmentAutopilotTest {
         assertFalse(goalCriterionMatches(criterion.copy(text=exact.projectFileReadCriterion(),proofTarget=exact),pageStep))
 
         val settledPage=reconcileReportedProjectQuotes(paged,goal,answer)
-        val changed=HarnessStep(pageCall,StepEvidence(pageCall.name,VerificationState.FAILED,
+        val staleRead=HarnessStep(pageCall,StepEvidence(pageCall.name,VerificationState.FAILED,
             com.user.localagent.workspace.PROJECT_FILE_VERSION_CHANGED,effectNotApplied=true))
-        val invalidated=paged.copy(previousSteps=paged.previousSteps+changed)
+        val invalidated=paged.copy(previousSteps=paged.previousSteps+staleRead)
         assertFalse(goalCompletionProofsMatch(invalidated,settledPage))
         assertEquals(goal,reconcileReportedProjectQuotes(invalidated,settledPage,answer))
-        val unrelated=HarnessStep(changed.tool,JsonObject(changed.arguments+("path" to JsonPrimitive("backups/unrelated.txt"))),changed.evidence)
+        val unrelated=HarnessStep(staleRead.tool,JsonObject(staleRead.arguments+("path" to JsonPrimitive("backups/unrelated.txt"))),staleRead.evidence)
         assertTrue(goalCompletionProofsMatch(paged.copy(previousSteps=paged.previousSteps+unrelated),settledPage))
 
         val freshQuote=quote.replace("711","784")
