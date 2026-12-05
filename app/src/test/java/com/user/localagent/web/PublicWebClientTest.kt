@@ -426,6 +426,33 @@ class PublicWebClientTest {
         assertEquals("NO_READABLE_CONTENT",redirected.verificationSummary)
     }
 
+    @Test fun publicAddressCanBeReadOnPcWhenPhoneCannotResolveIt()=runBlocking {
+        val url="https://example.org/visitor"
+        val web=client { _,_->throw java.net.UnknownHostException() }
+        val result=web.readToolResult("dns",url) { operation,body ->
+            assertEquals("open",operation)
+            assertEquals(buildJsonObject { put("url",url) },body)
+            buildJsonObject {
+                put("url",url)
+                put("text","Visitor desk is on level 2.")
+            }
+        }
+        assertEquals(VerificationState.VERIFIED,result.verification)
+        assertEquals(JsonPrimitive(true),Json.parseToJsonElement(result.content).jsonObject["rendered"])
+        val sensitive=web.readToolResult("query","$url?token=fixture") { _,_->
+            throw AssertionError("The browser must not receive sensitive URLs")
+        }
+        assertEquals("DNS",sensitive.verificationSummary)
+    }
+
+    @Test fun publicAddressWithInvalidCertificateDoesNotCrossToPc()=runBlocking {
+        val web=client { _,_->throw javax.net.ssl.SSLHandshakeException("fixture") }
+        val result=web.readToolResult("tls","https://example.org/visitor") { _,_->
+            throw AssertionError("A certificate failure must not trigger a second browser")
+        }
+        assertEquals("TLS",result.verificationSummary)
+    }
+
     @Test fun modelCanRequestRenderingAfterStaticShellHasSomeText()=runBlocking {
         val url="https://example.org/visitor"
         val web=client { address,_->assertEquals(url,address);response(url,"<main>Visitor overview.</main>") }

@@ -800,8 +800,13 @@ internal suspend fun PublicWebClient.readToolResult(id: String, url: String, ren
     } catch (error: Exception) {
         val reason = PublicPageReadReason.from(error)
         val auditCode = (error as? PublicPageReadException)?.auditCode ?: reason.name
-        if(reason in setOf(PublicPageReadReason.NO_READABLE_CONTENT,PublicPageReadReason.CONNECTION,PublicPageReadReason.TIMEOUT))
-            renderPage()?.let { return it }
+        when(reason) {
+            PublicPageReadReason.NO_READABLE_CONTENT,
+            PublicPageReadReason.CONNECTION,
+            PublicPageReadReason.TIMEOUT,
+            PublicPageReadReason.DNS -> renderPage()?.let { return it }
+            else -> Unit
+        }
         ToolResult(id, false, reason.userMessage, VerificationState.FAILED, auditCode, effectNotApplied = true)
     }
 }
