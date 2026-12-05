@@ -10,6 +10,27 @@ import org.junit.Test
 import java.util.UUID
 
 class FormQuestionContinuationTest {
+    @Test fun formRecoveryWaitsForConfirmedLossAndReopensOnlyOnce() {
+        val recovery = com.user.localagent.compute.PcFormReadRecovery()
+        val gone = buildJsonObject { put("error", "BROWSER_WORK_SESSION_GONE") }
+        recovery.beforeRequest("read")
+        assertFalse(recovery.onResponse("read", buildJsonObject { put("respondentDraft", true) }))
+        assertFalse(recovery.onResponse("read", buildJsonObject { put("error", "BROWSER_TIMEOUT") }))
+        recovery.beforeRequest("read")
+        assertTrue(recovery.onResponse("read", gone))
+        recovery.beforeRequest("read")
+        assertFalse(recovery.onResponse("read", gone))
+    }
+
+    @Test fun formRecoveryCannotReopenAfterAnActionThatMayHaveReachedTheSite() {
+        val gone = buildJsonObject { put("error", "BROWSER_WORK_SESSION_GONE") }
+        for (operation in listOf("act", "open")) {
+            val recovery = com.user.localagent.compute.PcFormReadRecovery()
+            recovery.beforeRequest(operation)
+            recovery.beforeRequest("read")
+            assertFalse(recovery.onResponse("read", gone))
+        }
+    }
     private val root=UUID.randomUUID().toString()
     private val url="https://docs.google.com/forms/d/e/sample/formResponse"
     private val args=buildJsonObject {put("action","click");put("ref","e4");put("snapshotId","before")}

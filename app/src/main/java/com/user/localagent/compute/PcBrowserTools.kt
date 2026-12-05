@@ -140,7 +140,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
                 session:suspend ()->String?,recoverAuth:suspend ()->String?,recoverTarget:suspend ()->String?,
                 completedMediaWait:suspend ()->WaitCondition.MediaEnd?,formReopenTarget:suspend ()->String?={null}):BrowserAgentTools {
             var authenticatedPageRead=false
-            var formReadAttempted=false
+            val formRecovery = PcFormReadRecovery()
             return BrowserAgentTools(PcBrowserToolCatalog,"PC 백그라운드 브라우저",{BrowserAgentSettings.pc(context).enabled()},completedMediaWait){operation,body->
                 val transport=PcTransport(context)
                 val config=transport.available(waitForRestart=true)?:throw PcBrowserNotConnected()
@@ -152,12 +152,17 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
                     return if(saved.isNotEmpty()&&result["error"]==JsonPrimitive("URL_NOT_ALLOWED"))
                         transport.jsonWithStatus(config,"/v1/browser/open",JsonObject(fields),timeout).second else result
                 }
+                formRecovery.beforeRequest(operation)
                 var result=if(operation=="open")openPaired(body.getValue("url").jsonPrimitive.content,85_000)
                     else transport.jsonWithStatus(config,"/v1/browser/$operation",JsonObject(body+("work" to JsonPrimitive(workKey))),85_000).second
-                if(operation=="read"&&!formReadAttempted) {
-                    formReadAttempted=true
-                    if(result["error"]==JsonPrimitive("BROWSER_WORK_SESSION_GONE"))
-                        formReopenTarget()?.let {url->result=openPaired(url,28_000)}
+                if (formRecovery.onResponse(operation, result)) {
+                    formReopenTarget()?.let { url ->
+                        val opened = openPaired(url, 28_000)
+                        result = if (opened["respondentDraft"] == JsonPrimitive(true)) JsonObject(opened + mapOf(
+                            "formReopened" to JsonPrimitive(true),
+                            "note" to JsonPrimitive("설문을 다시 열었어요. 이전 입력이 남아 있는지 현재 화면에서 확인하세요.")
+                        )) else opened
+                    }
                 }
                 val binding=work()
                 val expected=if(operation=="read"&&!authenticatedPageRead&&binding!=null)
@@ -773,7 +778,7 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
 
     /** Bounded model view: page text plus one line per element. */
     private fun compact(result:JsonObject,browser:String=where):String=buildJsonObject{
-        listOf("verifiedCompletedCourseTitle","playbackEvidence","snapshotId","url","title","loginRequired","phoneBrowserVisible","truncated","note","evidence","performed","pageChanged","publicNavigationReadback","respondentDraft","externalHandoffBlocked","handoffNote","pcHandoffUrl","blocked","message","navigationRuleStatus","navigation")
+        listOf("verifiedCompletedCourseTitle","playbackEvidence","snapshotId","url","title","loginRequired","phoneBrowserVisible","truncated","note","evidence","performed","pageChanged","publicNavigationReadback","respondentDraft","formReopened","externalHandoffBlocked","handoffNote","pcHandoffUrl","blocked","message","navigationRuleStatus","navigation")
             .forEach{key->result[key]?.let{put(key,it)}}
         if(browser==where && rulePage(result) && result["elements"] is JsonArray){
             val eligible=ruleElements(result).take(120).count {
@@ -806,6 +811,22 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
 }
 
 internal const val PC_DESTINATION_OBSERVED = "PC에서 대상 페이지 도착 확인"
+/** The form entry may be reopened once after a confirmed loss, while the reply is still read-only. */
+internal class PcFormReadRecovery {
+    private var reopenAvailable = true
+
+    fun beforeRequest(operation: String) {
+        if (operation == "act" || operation == "open") reopenAvailable = false
+    }
+
+    fun onResponse(operation: String, result: JsonObject): Boolean {
+        if (!reopenAvailable || operation != "read" ||
+            result["error"] != JsonPrimitive("BROWSER_WORK_SESSION_GONE")) return false
+        reopenAvailable = false
+        return true
+    }
+}
+
 internal const val PC_FORM_DRAFT_OBSERVED = "설문 작성 화면에서 변경 확인"
 
 internal fun respondentFormId(url:String?):String? {
