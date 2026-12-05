@@ -31,6 +31,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import java.io.OutputStream
 import java.util.UUID
@@ -81,6 +83,7 @@ data class ProjectDeleteResult(val threadsDeleted:Int,val messagesDeleted:Int,va
 data class ChatMessagePage(val messages:List<MessageRecord>,val nextPosition:Long?)
 internal data class ScheduledReadRegistration(val id: String, val title: String, val dueAt: Long, val daily: DailyReadSchedule?,
     val needsGmailReconnect: Boolean)
+internal data class ScheduledGmailRetry(val attempt: Int, val notBefore: Long, val deadline: Long)
 internal data class DailyReadDispatch(val occurrenceId: String? = null, val nextDueAt: Long? = null, val early: Boolean = false)
 internal data class ScheduledReadStop(val registration: ChatRunRecord, val occurrence: ChatRunRecord? = null)
 
@@ -822,6 +825,48 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
         check(scheduledRequestInScope(row) != null) { "scheduled_scope_changed" }
     }
 
+    internal suspend fun scheduledGmailRetry(id: String, threadId: String): ScheduledGmailRetry? = database.withTransaction {
+        verifyScheduledRead(id, threadId)
+        val run = validRun(id)
+        val request = QueuedChatRequest.fromJson(run.contextJson)
+        check(request.scheduledGmail != null)
+        readGmailRetry(run, gmailRetryDeadline(request))
+    }
+
+    internal suspend fun deferScheduledGmailRetry(id: String, threadId: String, at: Long = now()): ScheduledGmailRetry? =
+        database.withTransaction {
+            verifyScheduledRead(id, threadId)
+            val run = validRun(id)
+            val request = QueuedChatRequest.fromJson(run.contextJson)
+            check(request.scheduledGmail != null)
+            val deadline = gmailRetryDeadline(request)
+            val previous = readGmailRetry(run, deadline)
+            if (previous != null && at < previous.notBefore) return@withTransaction previous
+            val attempts = previous?.attempt ?: 0
+            val wait = ScheduledReadPolicy.gmailRetryDelaysMs.getOrNull(attempts) ?: return@withTransaction null
+            val next = Math.addExact(at, wait)
+            if (next > deadline) return@withTransaction null
+            val record = buildJsonObject {
+                put("attempt", attempts + 1)
+                put("notBefore", next)
+            }
+            val metadata = JsonObject(Json.parseToJsonElement(run.contextJson).jsonObject + ("scheduledGmailRetry" to record))
+            dao.run(run.copy(contextJson=metadata.toString(), updatedAt=now()))
+            ScheduledGmailRetry(attempts + 1, next, deadline)
+        }
+
+    private fun gmailRetryDeadline(request: QueuedChatRequest): Long =
+        Math.addExact(checkNotNull(request.scheduledReadOccurrenceAt), ScheduledReadPolicy.GMAIL_RETRY_WINDOW_MS)
+
+    private fun readGmailRetry(run: ChatRunRecord, deadline: Long): ScheduledGmailRetry? {
+        val row = Json.parseToJsonElement(run.contextJson).jsonObject["scheduledGmailRetry"]?.jsonObject ?: return null
+        check(row.keys == setOf("attempt", "notBefore"))
+        val attempt = row.getValue("attempt").jsonPrimitive.int
+        val notBefore = row.getValue("notBefore").jsonPrimitive.long
+        check(attempt in 1..ScheduledReadPolicy.gmailRetryDelaysMs.size && notBefore in 1..deadline)
+        return ScheduledGmailRetry(attempt, notBefore, deadline)
+    }
+
     internal suspend fun finishScheduledGmail(id: String, threadId: String, reply: String?, failure: String,
         accountStillCurrent: () -> Boolean): Boolean = database.withTransaction {
         verifyScheduledRead(id, threadId)
@@ -914,6 +959,12 @@ class ChatStore internal constructor(private val database:LocalDatabase) {
             return row.copy(status="queued",errorCode=null,updatedAt=now(),startedAt=null,finishedAt=null).also {dao.run(it)}
         val snapshot=request.continuation
         val segment=dao.segmentsForMessage(output.id).lastOrNull()
+        // Daily Gmail may have reserved its blank reply before the process stopped.
+        // Requeue the same row so its persisted retry wait and budget survive.
+        if (request.scheduledGmail != null && snapshot == null && segment == null &&
+            "lastFinish" !in context && fullMessageText(output.id).isEmpty() && !dao.hasToolRun(row.id)
+        ) return row.copy(status="queued", errorCode=null, updatedAt=now(), startedAt=null, finishedAt=null).also { dao.run(it) }
+
         val retryContext=when {
             verified && snapshot?.messageId==output.id && segment!=null && segment.runId==row.id &&
                 snapshot.nextPart==segment.partNumber+1 && scheduledWriterCanResume(segment,context) -> buildJsonObject {

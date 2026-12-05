@@ -715,6 +715,52 @@ class ScheduledReadStoreValidation {
         }
     }
 
+    @Test fun gmailTransientRetrySurvivesRestartWithoutDuplicatingOccurrenceOrReply() = runBlocking(Dispatchers.IO) {
+        isolated { chat ->
+            val room = chat.createThread(null, "QA Gmail retry continuity")
+            val owner = chat.startRun(chat.createRun(room.id, room.activeBranchId).id)
+            val due = Instant.parse("2035-07-18T22:40:00Z").toEpochMilli()
+            val binding = ScheduledGmailBinding("subject:fixture", "a".repeat(64), 3)
+            val plan = chat.scheduleRead(owner.id, "Daily headlines", "Read synthetic headlines", due,
+                ScheduledReadPolicy.GMAIL_TOOL, daily = DailyReadSchedule("07:40", "Asia/Seoul"), gmail = binding)
+            val dispatch = chat.promoteDailyScheduledRead(plan.id, due, due)
+            val id = checkNotNull(dispatch.occurrenceId)
+            chat.startRun(id)
+            val replyId = checkNotNull(chat.assistantForRun(id)).id
+            assertNull(chat.scheduledGmailRetry(id, room.id))
+            assertNull(chat.deferScheduledGmailRetry(id, room.id, due + ScheduledReadPolicy.GMAIL_RETRY_WINDOW_MS))
+            val first = checkNotNull(chat.deferScheduledGmailRetry(id, room.id, due))
+            assertEquals(1, first.attempt)
+            assertEquals(due + 15_000L, first.notBefore)
+            assertEquals(first, chat.deferScheduledGmailRetry(id, room.id, due + 1))
+
+            assertEquals("queued", chat.recoverOrphanedRun(checkNotNull(chat.run(id)))?.status)
+            assertEquals(listOf(id), chat.queuedRuns().map { it.id })
+            chat.startRun(id)
+            assertEquals(first, chat.scheduledGmailRetry(id, room.id))
+            val second = checkNotNull(chat.deferScheduledGmailRetry(id, room.id, first.notBefore))
+            assertEquals(2, second.attempt)
+            assertEquals(due + 75_000L, second.notBefore)
+            assertNull(chat.deferScheduledGmailRetry(id, room.id, second.notBefore))
+
+            assertTrue(chat.finishScheduledGmail(id, room.id, "Fixture headline", "Reconnect Gmail") { true })
+            assertEquals(replyId, chat.assistantForRun(id)?.id)
+            assertEquals("Fixture headline", chat.assistantForRun(id)?.text)
+            assertEquals(1, chat.runsForThread(room.id).count { it.id == id && it.status == "completed" })
+            assertTrue(chat.queuedRuns().isEmpty())
+
+            val tomorrow = Instant.parse("2035-07-19T22:40:00Z").toEpochMilli()
+            val nextId = checkNotNull(chat.promoteDailyScheduledRead(plan.id, tomorrow, tomorrow).occurrenceId)
+            chat.startRun(nextId)
+            val pending = checkNotNull(chat.deferScheduledGmailRetry(nextId, room.id, tomorrow))
+            chat.cancelScheduledRead(owner.id, plan.id)
+            assertTrue(runCatching {
+                chat.deferScheduledGmailRetry(nextId, room.id, pending.notBefore)
+            }.exceptionOrNull() is CancellationException)
+            assertEquals("", chat.assistantForRun(nextId)?.text)
+        }
+    }
+
     private suspend fun isolated(block:suspend (ChatStore)->Unit) {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val name="scheduled-read-qa-"+UUID.randomUUID()+".db"

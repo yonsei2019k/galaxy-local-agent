@@ -91,6 +91,7 @@ class ConnectionRuntime(private val host:ConnectionHost) {
             call.name == GmailHeadlineRead.NAME && GmailHeadlineRead.forbiddenByQuota(response) ->
                 httpFailure(429, false)
             response.status in setOf(502, 503, 504) && response.hasRetryAfter -> fail("service_requested_delay")
+            call.name == GmailHeadlineRead.NAME && response.status in setOf(502, 503, 504) -> fail(GmailHeadlineRead.TRANSIENT_FAILURE)
             else -> httpFailure(response.status, false)
         }
         try {
@@ -178,6 +179,13 @@ class ConnectionRuntime(private val host:ConnectionHost) {
                 }}.toString(),"verified")
         }catch(cancel:CancellationException){clearCache();throw cancel}
         catch(_:ReadAuthorityChanged){clearCache();fail("connection_changed")}
+        catch(error:java.io.IOException) {
+            clearCache()
+            if (!plan.writes && call.name == GmailHeadlineRead.NAME &&
+                GmailHeadlineRead.isTransient(error))
+                fail(GmailHeadlineRead.TRANSIENT_FAILURE)
+            else if (plan.writes) uncertain("write_requires_reconciliation") else fail("read_failed_or_access_changed")
+        }
         catch(_:Exception){clearCache();if(plan.writes)uncertain("write_requires_reconciliation")else fail("read_failed_or_access_changed")}
     }
     private fun readOutcome(call:ToolCall,body:String,cached:Boolean):ConnectionOutcome {

@@ -2444,14 +2444,27 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
     private suspend fun runApprovedGmailSchedule(request: QueuedChatRequest, binding: ScheduledGmailBinding) {
         val chat = app.repository.chat
         val hub = com.user.localagent.connections.ConnectionHub.get(context)
-        val call = ToolCall(UUID.randomUUID().toString(), ScheduledReadPolicy.GMAIL_TOOL, buildJsonObject { put("query", binding.query) })
-        val result = hub.readScheduledGmail(call, request.runId, request.threadId, binding) {
-            chat.verifyScheduledRead(request.runId, request.threadId)
+        var retry = chat.scheduledGmailRetry(request.runId, request.threadId)
+        var result: ToolResult
+        while (true) {
+            val call = ToolCall(UUID.randomUUID().toString(), ScheduledReadPolicy.GMAIL_TOOL, buildJsonObject { put("query", binding.query) })
+            retry?.let {
+                delay((it.notBefore - System.currentTimeMillis()).coerceAtLeast(0))
+            }
+            if (retry?.let { System.currentTimeMillis() > it.deadline } == true) {
+                result = ToolResult(call.id, false, "Gmail 조회 대기 시간 만료", VerificationState.FAILED, "scheduled_gmail_retry_expired")
+                break
+            }
+            result = hub.readScheduledGmail(call, request.runId, request.threadId, binding) {
+                chat.verifyScheduledRead(request.runId, request.threadId)
+            }
+            if (!ScheduledReadPolicy.mayRetryGmail(result) || !hub.matchesScheduledGmail(binding)) break
+            retry = chat.deferScheduledGmailRetry(request.runId, request.threadId) ?: break
         }
         val failure = when (result.verificationSummary) {
             "connection_required", "connection_changed", "authentication_or_scope_required", "scheduled_gmail_connection_changed" -> "Gmail 연결 확인 필요"
-            "service_requested_delay", "quota_exhausted_wait_no_paid_upgrade" -> "Gmail 조회 일시 대기"
-            else -> "Gmail 제목 조회 미확인"
+            "service_requested_delay", "quota_exhausted_wait_no_paid_upgrade", "scheduled_gmail_retry_expired" -> "Gmail 조회 일시 대기"
+            else -> if (ScheduledReadPolicy.mayRetryGmail(result)) "Gmail 조회 일시 대기" else "Gmail 제목 조회 미확인"
         }
         val completed = chat.finishScheduledGmail(request.runId, request.threadId, ScheduledReadPolicy.gmailBrief(result), failure) {
             hub.matchesScheduledGmail(binding)

@@ -368,6 +368,30 @@ class ConnectionContractsTest {
         val result=ConnectionRuntime(h).execute(call("read_gmail_message","id" to "m1"));assertTrue(result.data.contains("본문"));assertTrue(result.data.contains("\"htmlExecuted\":false"))
     }
 
+    @Test fun gmailHeadlineTransientFailureIsDistinctFromWaitAndAuthorization() = runBlocking {
+        val read = call(GmailHeadlineRead.NAME, "query" to "subject:market")
+        val transient = Host().apply { repeat(2) { responses += ApiResponse(503, "{}") } }
+        assertEquals(GmailHeadlineRead.TRANSIENT_FAILURE, ConnectionRuntime(transient).execute(read).code)
+        assertEquals(2, transient.sent.size)
+
+        val offline = Host().apply { afterSend = { throw java.net.UnknownHostException() } }
+        assertEquals(GmailHeadlineRead.TRANSIENT_FAILURE, ConnectionRuntime(offline).execute(read).code)
+
+        val headlineUnavailable = Host().apply {
+            responses += ApiResponse(200, """{"messages":[{"id":"mail1"}]}""")
+            repeat(2) { responses += ApiResponse(504, "{}") }
+        }
+        assertEquals(GmailHeadlineRead.TRANSIENT_FAILURE, ConnectionRuntime(headlineUnavailable).execute(read).code)
+
+        val waitingResponses = listOf(ApiResponse(429, "{}"), ApiResponse(503, "{}", hasRetryAfter = true), ApiResponse(403, "{}"))
+        for (response in waitingResponses) {
+            val host = Host().apply { repeat(2) { responses += response } }
+            val result = ConnectionRuntime(host).execute(read)
+            assertFalse(result.success)
+            assertTrue(result.code != GmailHeadlineRead.TRANSIENT_FAILURE)
+        }
+    }
+
     @Test fun gmailHeadlinesReadOnlyMatchedHeadersAndKeepPartialEvidence() = runBlocking {
         val query = call(GmailHeadlineRead.NAME, "query" to "subject:market & after:2026/12/03")
         val host = Host().apply {

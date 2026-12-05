@@ -113,6 +113,12 @@ object ScheduledReadPolicy {
     val localReads = setOf(CLOCK_TOOL, "search_notes", "read_note", "list_reminders")
     val readTools = localReads + GMAIL_TOOL
 
+    val gmailRetryDelaysMs: List<Long> = listOf(15_000L, 60_000L)
+    const val GMAIL_RETRY_WINDOW_MS = 15 * 60_000L
+
+    fun mayRetryGmail(result: ToolResult): Boolean =
+        !result.success && result.verification == VerificationState.FAILED &&
+            result.verificationSummary == GmailHeadlineRead.TRANSIENT_FAILURE
     fun gmailBrief(result: ToolResult): String? {
         if (!result.success || result.verification != VerificationState.VERIFIED) return null
         val fields = runCatching { Json.parseToJsonElement(result.content) as? JsonObject }.getOrNull() ?: return null
