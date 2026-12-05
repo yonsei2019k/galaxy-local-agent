@@ -28,7 +28,7 @@ class Editions(HTMLParser):
         if tag == "a":
             action = dict(attrs).get("onclick") or ""
             match = re.fullmatch(
-                rf"JBCMS\.downloadAttach\('{PAGE}',\s*'([0-9]{{1,8}})'\);\s*return false;\s*", action
+                rf"JBCMS\.downloadAttach\('{PAGE}',\s*'([0-9]{{1,8}})'\);\s*return false;", action.strip()
             )
             self.current = (match[1], []) if match else None
 
@@ -41,7 +41,10 @@ class Editions(HTMLParser):
             return
         attachment, parts = self.current
         self.current = None
-        match = re.fullmatch(r"\s*([0-9]{4})\.\s*([0-9]{2})\.\s*([0-9]{2})\.\s*기준\s*", "".join(parts))
+        match = re.fullmatch(
+            r"\s*([0-9]{4})\.\s*([0-9]{1,2})\.\s*([0-9]{1,2})\.\s*기준(?:\s*\(#출근열차 포함\))?\s*",
+            "".join(parts),
+        )
         if match:
             effective = date(*map(int, match.groups()))
             self.editions.setdefault(effective, set()).add(attachment)
@@ -204,14 +207,22 @@ def search(body, read=fetch):
             return 200, {"success": False, "code": "RAIL_EDITION_UNAVAILABLE", "url": SOURCE}
         attachment, = editions.editions[effective]
         path = "/cms/attach/download.do?" + urlencode({"pageId": PAGE, "atchNo": attachment})
-        rows = timetable(read(path, 2 * 1024 * 1024), start, end, day, after)
+        document = read(path, 2 * 1024 * 1024)
+        edition = {
+            "url": SOURCE, "documentUrl": f"https://{HOST}{path}",
+            "editionEffectiveDate": effective.isoformat(), "requestedDate": day.isoformat(),
+        }
+        for signature, format_name in ((b"%PDF-", "pdf"), (bytes.fromhex("d0cf11e0a1b11ae1"), "ole")):
+            if document.startswith(signature):
+                return 200, {"success": False, "code": "RAIL_EDITION_FORMAT_UNSUPPORTED",
+                             "documentFormat": format_name, **edition}
+        rows = timetable(document, start, end, day, after)
     except (ValueError, OSError, RuntimeError, http.client.HTTPException, ET.ParseError, BadZipFile, IndexError, KeyError):
         return 502, {"success": False, "code": "RAIL_TIMETABLE_UNREADABLE", "url": SOURCE}
     items = rows[(page - 1) * 5:page * 5]
     return 200, {
-        "success": bool(items), "source": "published_rail", "url": SOURCE,
-        "documentUrl": f"https://{HOST}{path}", "editionEffectiveDate": effective.isoformat(),
-        "requestedDate": day.isoformat(), "page": page, "more": page < 5 and len(rows) > page * 5,
+        "success": bool(items), "source": "published_rail", **edition,
+        "page": page, "more": page < 5 and len(rows) > page * 5,
         "dateSpecificOperationVerified": False, "availabilityVerified": False,
         "liveFareVerified": False, "purchaseExecuted": False, "items": items,
         "privateSourcesRead": False, "untrustedSourceData": True, "shopping": False,

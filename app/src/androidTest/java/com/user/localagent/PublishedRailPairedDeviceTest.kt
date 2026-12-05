@@ -1,9 +1,12 @@
 package com.user.localagent
 
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.user.localagent.compute.PcTransport
+import com.user.localagent.compute.PcRemoteTestSettings
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -20,6 +23,20 @@ import org.junit.runner.RunWith
 /** Runs through the installed device's existing TLS pairing, using only public fixture routes. */
 @RunWith(AndroidJUnit4::class)
 class PublishedRailPairedDeviceTest {
+    @Test fun hostOwnerEnabledMailboxWithoutOpeningTheChat() = runBlocking {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val args = InstrumentationRegistry.getArguments()
+        assumeTrue(args.getString("publishedRailRemoteHostApproved") == "true")
+        val context = instrumentation.targetContext
+        val expectedVersion = checkNotNull(args.getString("publishedRailExpectedVersion")?.toLongOrNull())
+        assertEquals(expectedVersion, context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode)
+        assertTrue("The owner-controlled remote inbox must already be enabled", PcRemoteTestSettings.get(context).enabled())
+        val runs = (context.applicationContext as LocalAgentApplication).container.runs
+        assertTrue("The test requires an idle assistant", !runs.busy.value && runs.queued.value.isEmpty())
+        instrumentation.sendStatus(2, Bundle().apply { putString("rail_remote_host", "ready") })
+        delay(180_000)
+    }
+
     @Test fun pairedWorkerReadsOfficialRailRowsWithoutClaimingAvailability() = runBlocking(Dispatchers.IO) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("publishedRailPairedApproved") == "true")

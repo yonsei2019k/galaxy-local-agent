@@ -43,7 +43,38 @@ class TravelPublicSearchTests(unittest.TestCase):
         for q in ("GMP-GMP", "xxx", "AAA-CJU"):
             self.assertEqual(400, api.flights({"query": q, "startDate": "2026-11-25"}, fetch)[0])
         self.assertEqual(400, api.flights({"query": "GMP-CJU", "startDate": "2026-02-30"}, fetch)[0])
-        with patch.dict(os.environ, {"TAGO_SERVICE_KEY": ""}):
-            self.assertEqual(409, api.flights({"query": "GMP-CJU", "startDate": "2026-11-25"}, fetch)[0])
         self.assertEqual(400, api.seoul({"query": "x", "extra": True}, fetch)[0])
         fetch.assert_not_called()
+
+    @patch.dict(os.environ, {"TAGO_SERVICE_KEY": ""})
+    def test_airport_public_source_filters_route_weekday_and_effective_period(self):
+        row = {
+            "DOMESTIC_NUM": "AB123", "DOMESTIC_START_CITY": "GMP", "DOMESTIC_ARRIVAL_CITY": "CJU",
+            "DOMESTIC_START_TIME": "2350", "DOMESTIC_ARRIVAL_TIME": "0105", "DOMESTIC_SAT": "Y",
+            "DOMESTIC_STDT": "2026.10.25", "DOMESTIC_EDDT": "2027.03.01",
+        }
+        rows = [row, row, dict(row, DOMESTIC_NUM="AB124", DOMESTIC_SAT="N"),
+                dict(row, DOMESTIC_NUM="AB125", DOMESTIC_EDDT="2026.12.11"),
+                dict(row, DOMESTIC_NUM="AB126", DOMESTIC_ARRIVAL_CITY="PUS"),
+                dict(row, DOMESTIC_NUM="AB127", DOMESTIC_START_TIME="2460")]
+        fetch = Mock(return_value=json.dumps({"data": {"outList": rows}}))
+        status, result = api.flights({"query": "NAARKSS-CJU", "startDate": "2026-12-12"}, fetch)
+        self.assertEqual(200, status)
+        host, method, path, form = fetch.call_args.args
+        self.assertEqual((api.KAC_HOST, "POST", api.KAC_LOOKUP), (host, method, path))
+        self.assertEqual({"pAirport": ["GMP"], "pAirline": ["CJU"], "pFindDate": ["2026-12-12"],
+                          "pIotype": ["OUT"], "pSelType": ["sel"]}, parse_qs(form))
+        self.assertEqual(["AB123"], [item["title"] for item in result["items"]])
+        self.assertEqual(1, result["items"][0]["arrivalDayOffset"])
+        self.assertFalse(result["dateSpecificOperationVerified"])
+        self.assertFalse(result["liveFareVerified"])
+
+    @patch.dict(os.environ, {"TAGO_SERVICE_KEY": "fixture-only"})
+    def test_tago_failure_falls_through_without_passing_key_to_airport(self):
+        fetch = Mock(side_effect=[OSError("TAGO timeout"), '{"data":{"outList":[]}}'])
+        status, result = api.flights({"query": "GMP-CJU", "startDate": "2026-12-12"}, fetch)
+        self.assertEqual(200, status)
+        self.assertEqual("airport_public_schedule", result["source"])
+        self.assertFalse(result["success"])
+        self.assertEqual(api.KAC_HOST, fetch.call_args.args[0])
+        self.assertNotIn("fixture-only", str(fetch.call_args.args))

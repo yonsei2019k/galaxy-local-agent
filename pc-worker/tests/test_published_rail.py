@@ -41,6 +41,26 @@ def edition(number, effective):
 
 
 class PublishedRailTest(unittest.TestCase):
+    def test_archive_whitespace_and_single_digit_dates_do_not_skip_applicable_editions(self):
+        html = (edition("29", "2026. 09. 01.") +
+                edition("27", "2026. 5. 15.").replace('onclick="', 'onclick=" \t ') +
+                edition("7", "2019. 3. 8.").replace("기준", "기준<span>(#출근열차 포함)</span>") +
+                edition("5", "2017. 12. 15."))
+
+        def read(path, _):
+            if path == rail.INDEX:
+                return html.encode()
+            self.assertTrue(path.endswith("&atchNo=27"))
+            return workbook(ROWS)
+
+        status, result = rail.search({"query": "서울-창원중앙", "startDate": "2026-06-06"}, read)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["editionEffectiveDate"], "2026-05-15")
+        self.assertTrue(result["items"])
+        parser = rail.Editions()
+        parser.feed(html)
+        self.assertEqual(parser.editions[date(2019, 3, 8)], {"7"})
+
     def test_edition_direction_and_publication_limits(self):
         def read(path, limit):
             if path == rail.INDEX:
@@ -81,3 +101,19 @@ class PublishedRailTest(unittest.TestCase):
             return html.encode()
         status, result = rail.search({"query": "서울-부산", "startDate": "2026-12-12"}, read)
         self.assertEqual((status, result["code"]), (200, "RAIL_EDITION_UNAVAILABLE"))
+
+    def test_unsupported_historical_format_keeps_the_correct_official_document(self):
+        for header, format_name in ((b"%PDF-1.4", "pdf"), (bytes.fromhex("d0cf11e0a1b11ae1"), "ole")):
+            with self.subTest(header=header):
+                def read(path, _):
+                    if path == rail.INDEX:
+                        return (edition("27", "2026. 5. 15.") + edition("24", "2026. 2. 25.")).encode()
+                    self.assertTrue(path.endswith("&atchNo=27"))
+                    return header
+
+                status, result = rail.search({"query": "서울-부산", "startDate": "2026-06-06"}, read)
+                self.assertEqual((status, result["code"]), (200, "RAIL_EDITION_FORMAT_UNSUPPORTED"))
+                self.assertEqual(result["editionEffectiveDate"], "2026-05-15")
+                self.assertEqual(result["documentFormat"], format_name)
+                self.assertTrue(result["documentUrl"].endswith("&atchNo=27"))
+                self.assertNotIn("items", result)

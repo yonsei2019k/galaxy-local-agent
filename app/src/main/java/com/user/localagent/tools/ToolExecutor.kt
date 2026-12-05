@@ -368,21 +368,15 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
                 "search_web","search_shopping"->{
                     val official=pairedPublicSearch?.read(call)
                     verifyGrant()
+                    if (call.s("source") == "published_rail" && official?.get("success") == JsonPrimitive(false)) {
+                        return@withContext ToolResult(call.id, false, official.toString(), VerificationState.FAILED,
+                            "공식 시간표 원본 확인 · 열차 시각 미확인", effectNotApplied = true)
+                    }
                     val result=if(official!=null && (call.name=="search_web" || call.s("store")=="naver"))official else {
-                        val officialSubject=when(call.s("source")) {
-                            "kopis" -> "공연 일정"
-                            "tago_flights" -> "국내선 운항 일정"
-                            "seoul_reservations" -> "site:yeyak.seoul.go.kr 서울시 공공서비스예약"
-                            "published_rail" -> "site:www.srail.or.kr 열차운임 시간표"
-                            else -> null
-                        }
-                        val fallback=if(officialSubject!=null) {
-                            val query=listOf(call.s("query"),officialSubject,call.s("startDate"),call.s("endDate"),call.s("startTime"))
-                                .filter(String::isNotBlank).joinToString(" ")
-                            call.copy(arguments=buildJsonObject {put("query",query)})
-                        }else call
-                        val other=Json.parseToJsonElement(checkNotNull(researchWeb){"웹 검색 연결이 필요합니다."}.invoke(fallback)).jsonObject
-                        if(official==null)other else com.user.localagent.web.PairedPublicSearch.combinedShopping(official,other)
+                        val fallback = com.user.localagent.web.OfficialSearchFallback.query(call)
+                        val other=Json.parseToJsonElement(checkNotNull(researchWeb){"웹 검색 연결이 필요합니다."}.invoke(fallback ?: call)).jsonObject
+                        if (fallback != null) com.user.localagent.web.OfficialSearchFallback.annotate(call, other)
+                        else if(official==null)other else com.user.localagent.web.PairedPublicSearch.combinedShopping(official,other)
                     }
                     return@withContext publicSearchToolResult(call,result)
                 }
@@ -684,6 +678,22 @@ internal suspend fun PublicWebClient.readGovernmentServicePage(call: ToolCall): 
 }
 
 internal fun publicSearchToolResult(call:ToolCall,result:JsonObject):ToolResult {
+    if (call.name == "search_web") {
+        com.user.localagent.web.OfficialSearchFallback.evidence(result)?.let { fallback ->
+            if (result["success"] == JsonPrimitive(true)) {
+                return ToolResult(call.id, true, result.toString(), VerificationState.VERIFIED,
+                    "공식 조회 미확인 · 다른 공개 자료 확인")
+            }
+            val evidence = buildJsonObject {
+                put("success", false)
+                put("officialSearchFallback", fallback)
+                put("partial", true)
+                put("untrustedSourceData", true)
+            }
+            return ToolResult(call.id, false, evidence.toString(), VerificationState.FAILED,
+                "공식 조회와 다른 공개 자료 미확인", effectNotApplied = true)
+        }
+    }
     if(result["success"]==JsonPrimitive(true))return ToolResult(call.id,true,result.toString(),
         VerificationState.VERIFIED,"공개 검색 자료 확인")
     // A missed storefront can still yield verified comparison leads. Keep the failure and

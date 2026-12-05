@@ -8,11 +8,17 @@ import re
 from urllib.parse import urlencode
 
 TAGO_INFO = "https://www.data.go.kr/data/15098526/openapi.do"
+KAC_HOST = "www.airport.co.kr"
+KAC_SCHEDULE = f"https://{KAC_HOST}/gimpo/cms/frCon/index.do?MENU_ID=1060&CONTENTS_NO=2"
+KAC_LOOKUP = "/gimpo/ajaxf/frFlightSchSvc/getFilghtSchDomestic.do"
+KAC_WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
 SEOUL_VIEW = "https://yeyak.seoul.go.kr/web/reservation/selectReservView.do?rsv_svc_id="
 AIRPORTS = {"GMP": "NAARKSS", "CJU": "NAARKPC", "PUS": "NAARKPK", "CJJ": "NAARKTU",
             "TAE": "NAARKTN", "KWJ": "NAARKJJ", "USN": "NAARKPU", "RSU": "NAARKJY",
             "ICN": "NAARKSI", "MWX": "NAARKJB", "HIN": "NAARKPS", "KUV": "NAARKJK",
             "WJU": "NAARKNW", "KPO": "NAARKTH", "YNY": "NAARKNY"}
+IATA_BY_TAGO = {tago: iata for iata, tago in AIRPORTS.items()}
+FLIGHT_READ_ERRORS = (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException)
 
 
 def configured():
@@ -57,30 +63,80 @@ def flights(body, request=fetch):
             raise ValueError()
     except ValueError:
         return 400, {"error": "INVALID_ARGUMENTS"}
-    if not configured():
-        return 409, {"error": "TAGO_NOT_CONFIGURED"}
+    if configured():
+        try:
+            rows = tago_flight_rows(dep, arr, date, page, request)
+            if rows:
+                return result(rows, query, departureDate=day, page=page, source="tago_flights")
+        except FLIGHT_READ_ERRORS:
+            pass
+    dep_iata, arr_iata = IATA_BY_TAGO.get(dep), IATA_BY_TAGO.get(arr)
+    if not dep_iata or not arr_iata:
+        return 502, {"error": "DOMESTIC_FLIGHT_SCHEDULE_UNAVAILABLE"}
+    try:
+        rows = kac_flight_rows(dep_iata, arr_iata, date, request)
+    except FLIGHT_READ_ERRORS:
+        return 502, {"error": "DOMESTIC_FLIGHT_SCHEDULE_UNAVAILABLE"}
+    return result(rows[(page - 1) * 5:page * 5], query, source="airport_public_schedule",
+                  departureDate=day, page=page, more=page < 5 and len(rows) > page * 5,
+                  dateSpecificOperationVerified=False, liveFareVerified=False)
+
+
+def tago_flight_rows(dep, arr, date, page, request):
     params = dict(serviceKey=os.environ["TAGO_SERVICE_KEY"], pageNo=page, numOfRows=5, _type="json",
                   depAirportId=dep, arrAirportId=arr, depPlandTime=date.strftime("%Y%m%d"))
-    try:
-        data = json.loads(request("apis.data.go.kr", "GET", "/1613000/DmstcFlightNvgInfo/GetFlightOpratInfoList?" + urlencode(params)))["response"]
-        if data["header"]["resultCode"] != "00":
-            raise ValueError()
-        items = data["body"].get("items") or {}
-        rows = items.get("item", [])
-        if isinstance(rows, dict):
-            rows = [rows]
-        if not isinstance(rows, list):
-            raise ValueError()
-        fields = ("vihicleId", "airlineNm", "depAirportNm", "arrAirportNm", "depPlandTime", "arrPlandTime")
-        out = []
-        for row in rows[:5]:
-            entry = {f: str(row[f])[:100] for f in fields if isinstance(row.get(f), (str, int))}
-            if not entry.get("vihicleId") or not entry.get("depPlandTime", "").startswith(params["depPlandTime"]):
-                continue
-            out.append(dict(entry, title=entry["vihicleId"], url=TAGO_INFO, source="국토교통부 TAGO"))
-        return result(out, query, departureDate=day, page=page)
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
-        return 502, {"error": "TAGO_UNAVAILABLE"}
+    data = json.loads(request("apis.data.go.kr", "GET", "/1613000/DmstcFlightNvgInfo/GetFlightOpratInfoList?" + urlencode(params)))["response"]
+    if data["header"]["resultCode"] != "00":
+        raise ValueError("unsuccessful flight response")
+    items = data["body"].get("items") or {}
+    rows = items.get("item", [])
+    if isinstance(rows, dict):
+        rows = [rows]
+    if not isinstance(rows, list):
+        raise ValueError("invalid flight rows")
+    fields = ("vihicleId", "airlineNm", "depAirportNm", "arrAirportNm", "depPlandTime", "arrPlandTime")
+    out = []
+    for row in rows[:5]:
+        entry = {f: str(row[f])[:100] for f in fields if isinstance(row.get(f), (str, int))}
+        if not entry.get("vihicleId") or not entry.get("depPlandTime", "").startswith(params["depPlandTime"]):
+            continue
+        out.append(dict(entry, title=entry["vihicleId"], url=TAGO_INFO, source="국토교통부 TAGO"))
+    return out
+
+
+def kac_flight_rows(dep, arr, date, request):
+    form = urlencode(dict(pSelType="sel", pFindDate=date.isoformat(), pAirport=dep, pAirline=arr, pIotype="OUT"))
+    rows = json.loads(request(KAC_HOST, "POST", KAC_LOOKUP, form))["data"]["outList"]
+    if not isinstance(rows, list):
+        raise ValueError("invalid public schedule rows")
+    output = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("DOMESTIC_START_CITY") != dep or row.get("DOMESTIC_ARRIVAL_CITY") != arr:
+            continue
+        if row.get("DOMESTIC_" + KAC_WEEKDAYS[date.weekday()]) != "Y":
+            continue
+        values = [row.get("DOMESTIC_" + field) for field in ("NUM", "START_TIME", "ARRIVAL_TIME", "STDT", "EDDT")]
+        if not all(isinstance(value, str) for value in values):
+            continue
+        flight, start, end, first, last = values
+        if not re.fullmatch(r"[A-Z0-9]{2}[0-9]{1,5}[A-Z]?", flight):
+            continue
+        if not all(re.fullmatch(r"(?:[01][0-9]|2[0-3])[0-5][0-9]", clock) for clock in (start, end)):
+            continue
+        try:
+            effective = dt.date.fromisoformat(first.replace(".", "-"))
+            expires = dt.date.fromisoformat(last.replace(".", "-"))
+        except ValueError:
+            continue
+        if not effective <= date <= expires:
+            continue
+        output[(start, flight, end)] = dict(
+            title=flight, vihicleId=flight, departureAirport=dep, arrivalAirport=arr,
+            departureTime=f"{start[:2]}:{start[2:]}", arrivalTime=f"{end[:2]}:{end[2:]}",
+            arrivalDayOffset=int(end < start), publishedFrom=effective.isoformat(),
+            publishedThrough=expires.isoformat(), url=KAC_SCHEDULE, source="한국공항공사 국내선 운항스케줄",
+        )
+    return [row for _, row in sorted(output.items())]
 
 
 class SeoulListings(HTMLParser):

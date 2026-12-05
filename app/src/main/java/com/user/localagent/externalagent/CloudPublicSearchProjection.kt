@@ -6,6 +6,8 @@ import com.user.localagent.core.ToolResult
 import com.user.localagent.core.VerificationState
 import com.user.localagent.web.PublicWebSafety
 import com.user.localagent.web.PublicCampMap
+import com.user.localagent.web.PublishedRailSources
+import com.user.localagent.web.OfficialSearchFallback
 import kotlinx.serialization.json.*
 
 /** The phone keeps the original search result. Only a safe subset of public source rows leaves it. */
@@ -54,6 +56,7 @@ internal object CloudPublicSearchProjection {
             put("untrustedSourceData", true)
             put("partial", true)
             put("items", JsonArray(safeRows))
+            OfficialSearchFallback.evidence(data)?.let { put("officialSearchFallback", it) }
         }.toString()
         if (ConversationPrivacy.sensitiveText(outgoing)) return null
         return result.copy(content = outgoing)
@@ -90,29 +93,21 @@ internal object CloudPublicSearchProjection {
         }
     }
 
-    private const val RAIL_INDEX = "https://www.srail.or.kr/cms/archive.do?pageId=TK0402050000"
-    private val railDocument = Regex("https://www\\.srail\\.or\\.kr/cms/attach/download\\.do\\?pageId=TK0402050000&atchNo=[0-9]{1,8}")
     private val railClock = Regex("(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 
     private fun rail(data: JsonObject): JsonObject? {
-        if (data["url"] != JsonPrimitive(RAIL_INDEX) || data["dateSpecificOperationVerified"] != JsonPrimitive(false) ||
+        if (data["dateSpecificOperationVerified"] != JsonPrimitive(false) ||
             data["availabilityVerified"] != JsonPrimitive(false) || data["liveFareVerified"] != JsonPrimitive(false) ||
             data["purchaseExecuted"] != JsonPrimitive(false)) return null
-        val document = safeField(data, "documentUrl", 128)?.takeIf(railDocument::matches) ?: return null
-        fun day(key: String) = safeField(data, key, 10)?.let {
-            runCatching { java.time.LocalDate.parse(it) }.getOrNull()
-        }
-        val edition = day("editionEffectiveDate") ?: return null
-        val requested = day("requestedDate") ?: return null
-        if (edition > requested) return null
+        val edition = PublishedRailSources.edition(data) ?: return null
         val items = (data["items"] as? JsonArray)?.take(5)?.mapNotNull { element ->
             val row = element as? JsonObject ?: return@mapNotNull null
-            if (row["url"] != JsonPrimitive(RAIL_INDEX)) return@mapNotNull null
+            if (row["url"] != JsonPrimitive(PublishedRailSources.INDEX)) return@mapNotNull null
             val title = safeField(row, "title", 160) ?: return@mapNotNull null
             val depart = safeField(row, "departureTime", 5)?.takeIf(railClock::matches) ?: return@mapNotNull null
             val arrive = safeField(row, "arrivalTime", 5)?.takeIf(railClock::matches) ?: return@mapNotNull null
             buildJsonObject {
-                put("url", RAIL_INDEX)
+                put("url", PublishedRailSources.INDEX)
                 put("title", title)
                 put("departureTime", depart)
                 put("arrivalTime", arrive)
@@ -125,10 +120,10 @@ internal object CloudPublicSearchProjection {
         return buildJsonObject {
             put("success", true)
             put("source", "published_rail")
-            put("url", RAIL_INDEX)
-            put("documentUrl", document)
-            put("editionEffectiveDate", edition.toString())
-            put("requestedDate", requested.toString())
+            put("url", PublishedRailSources.INDEX)
+            put("documentUrl", edition.documentUrl)
+            put("editionEffectiveDate", edition.effective.toString())
+            put("requestedDate", edition.requested.toString())
             put("dateSpecificOperationVerified", false)
             put("availabilityVerified", false)
             put("liveFareVerified", false)
@@ -148,7 +143,7 @@ internal object CloudPublicSearchProjection {
         val publicProductCode = uri.host.equals("prod.danawa.com", ignoreCase = true) &&
             uri.rawPath == "/info/" && uri.rawQuery?.matches(Regex("pcode=[1-9][0-9]{0,11}")) == true
         return url.takeIf { '#' !in it && '%' !in it &&
-            (uri.rawQuery == null || url == RAIL_INDEX || PublicWebSafety.isPublicLodgingLocator(uri) || publicProductCode)
+            (uri.rawQuery == null || url == PublishedRailSources.INDEX || PublicWebSafety.isPublicLodgingLocator(uri) || publicProductCode)
         }
     }
 
