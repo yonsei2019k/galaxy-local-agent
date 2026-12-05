@@ -489,7 +489,10 @@ class ProviderSupervisorTests(unittest.TestCase):
     def test_invalid_provider_report_after_note_read_finishes_the_existing_app_observation(self):
         self._assert_recovery_after_note_read(malformed_report=True)
 
-    def _assert_recovery_after_note_read(self, *, malformed_report):
+    def test_bad_report_after_recovered_observation_gets_a_read_only_final_response(self):
+        self._assert_recovery_after_note_read(malformed_report=False, malformed_after_recovery=True)
+
+    def _assert_recovery_after_note_read(self, *, malformed_report, malformed_after_recovery=False):
         fixture = bridge_fixtures.AgentBridgePlanTests()
         fixture.setUp()
         fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
@@ -515,9 +518,19 @@ class ProviderSupervisorTests(unittest.TestCase):
                 if malformed_report:
                     return AgentReport("unknown", "malformed", "", 1, 1)
                 raise ProviderError("PROVIDER_FINAL_FORMAT")
+            if read_recovery.get("readObservationsComplete"):
+                self.assertTrue(malformed_after_recovery)
+                self.assertEqual([], read_recovery["acceptedTools"])
+                self.assertEqual((403, {"error": "RECOVERY_FINAL_ANSWER_ONLY"}),
+                                 fixture.propose("read_screen")[1])
+                self.assertEqual(["expected order A42", "active order A42"],
+                                 [entry["result"] for entry in read_recovery["observedReads"]])
+                return AgentReport("reported_done", "A42 matches", "", 1, 0)
             self.assertEqual(["read_screen"], read_recovery["remainingReads"])
             self.assertEqual("expected order A42", read_recovery["observedReads"][0]["result"])
             settle("read_screen", {}, "active order A42")
+            if malformed_after_recovery:
+                return AgentReport("unknown", "malformed", "", 1, 1)
             return AgentReport("reported_done", "A42 matches", "", 1, 1)
 
         manager = AgentProviderSupervisor(fixture.broker, object(), runner)
@@ -530,7 +543,7 @@ class ProviderSupervisorTests(unittest.TestCase):
         self.assertEqual("FINISHED", state["state"])
         self.assertIsNotNone(state["report"], state.get("errorCode"))
         self.assertEqual("A42 matches", state["report"]["answer"])
-        self.assertEqual(2, len(attempts))
+        self.assertEqual(3 if malformed_after_recovery else 2, len(attempts))
 
     def test_provider_stop_after_pc_page_open_only_recovers_the_authorized_read(self):
         opened, read = "open_pc_browser_page", "read_pc_browser_page"

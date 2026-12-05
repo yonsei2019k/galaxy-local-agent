@@ -306,16 +306,21 @@ class AgentProviderSupervisor:
                             type(result.mcp_calls) is not int or not 0<=result.mcp_calls<=256):
                         raise ProviderError("PROVIDER_FINAL_FORMAT")
                 except ProviderError as error:
-                    # The runner has unwound its process tree. Only a terminal response failure
-                    # with settled observations or a fenced final read can earn one recovery attempt.
+                    # Another pass after recovery can only synthesize settled receipts.
+                    # It cannot reopen a page, retry a write, or finish another tool gap.
                     timed_out = extended and error.code == "PROVIDER_TIMEOUT"
-                    if (attempt or (not timed_out and error.code not in {"PROVIDER_RUN_FAILED", "PROVIDER_FINAL_FORMAT"})
+                    if (attempt >= 2 or (attempt == 1 and error.code != "PROVIDER_FINAL_FORMAT")
+                            or (not timed_out and error.code not in {"PROVIDER_RUN_FAILED", "PROVIDER_FINAL_FORMAT"})
                             or not self._supports_keyword(runner, "read_recovery", variadic=False) or revoked()):
                         raise
                     remaining = int(child.timeout_seconds - (time.monotonic() - child.started))
                     if remaining <= 0:
                         raise
                     recovery = self.bridge.read_recovery_context(owner, sid, capability, settled_only=True)
+                    if attempt == 1 and (recovery is None or recovery.get("acceptedTools") != []
+                                         or not (recovery.get("readObservationsComplete") is True
+                                                 or recovery.get("browserObservationComplete") is True)):
+                        raise
                     if recovery is None:
                         if timed_out:
                             recovery = self.bridge.read_recovery_context(owner, sid, capability, browser_readback_only=True)
