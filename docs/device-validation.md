@@ -4,6 +4,10 @@
 
 Signed Android candidate `ef044115` based on 2220. The first process saved a verified synthetic public result to SQLCipher, began a second public read in the real Rust journal, and exited without saving a result for that call. A separate Android instrumentation process used production interrupted-run recovery and scope validation. It retained the first reading, omitted the unfinished read from the evidence, and accepted the bound successor for the same goal. Phase times were 0.937 and 0.666 seconds. No website, model, or external effect was executed during this fixture. The fixture was removed and the official 0.2.118 app and original QA APK were restored by hash.
 
+### Live PC continuation from the equivalent interrupted read checkpoint
+
+On signed S26 candidate `b11c1c59`, the fixture wrote an in-flight project-file read and used the production interrupted-row recovery. The paired PC's real provider read an isolated fixture file once. The original conversation received the file's unique confirmation code, and the same goal reached `goal_verified_complete` in its second segment after 79.116 seconds. The file and goal scope were verified, the unfinished parent contributed no successful result, and no extra successor was created. This run injected the interruption record in the instrumentation process. The distinct-process SQLCipher case above separately checks physical app-process replacement. The fixture project was removed and official 2220 and the original test APK were restored by hash.
+
 ## S26 public-site quotation after an unavailable first source (2026-12-05)
 
 The fixture paused the original scoped goal at an offline checkpoint, then let the real PC model resume after the scheduler registered one retry. The first official URL returned 404. The model was given the approved site and the subject, and selected a replacement page without a preselected alternative address. The fixture independently checked the answer's date and official source. The public-read tools were the only tools in scope.
