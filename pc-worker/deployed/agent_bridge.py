@@ -699,7 +699,7 @@ class AgentBridge:
             return False
 
     def read_recovery_context(self, owner, session_id, capability, *, before_plan=False, settled_only=False,
-                              continue_partial_reads=False, finish_public_gap=False, browser_readback_only=False):
+                              continue_partial_reads=False, finish_read_gap=False, browser_readback_only=False):
         """Reconsider safe reads, or finish a planned browser observation without navigating again."""
         with self._lock:
             session, _ = self._session(owner, session_id)
@@ -710,14 +710,13 @@ class AgentBridge:
                 completed_browser = self._completed_pc_browser_reads(session)
                 if completed_browser is not None:
                     return completed_browser
-            if finish_public_gap or browser_readback_only:
+            if finish_read_gap or browser_readback_only:
                 readback = self._pc_browser_readback_gap(session)
                 if readback is not None or browser_readback_only:
                     return readback
-                if (session.profile != "phone-only" or plan is None
-                        or not set(plan["requiredTools"]) <= PUBLIC_WEB_READS):
+                if session.profile != "phone-only":
                     return None
-            if not finish_public_gap and not settled_only and before_plan and session.require_plan and session.profile == "phone-only" and plan is None and not session.calls:
+            if not finish_read_gap and not settled_only and before_plan and session.require_plan and session.profile == "phone-only" and plan is None and not session.calls:
                 return {"planAccepted": False, "acceptedTools": [], "failedReads": [], "observedReads": []}
             browser_tools = {BROWSER_OPEN, BROWSER_READ}
             if (session.require_plan and plan and plan["state"] == "ACCEPTED"
@@ -773,13 +772,14 @@ class AgentBridge:
             read_budget_exhausted = len(session.calls) >= session.max_calls
             read_rejection_limit = session.rejected_calls >= MAX_REJECTED_CALLS
             out_of_calls = read_budget_exhausted or read_rejection_limit
-            if finish_public_gap:
+            if finish_read_gap:
                 remaining = [name for name in plan["requiredTools"] if name not in verified_tools]
-                if not observed or not remaining or out_of_calls or session.finalize_reads_only:
+                if (not read_only or recall_plan or not (observed or failed)
+                        or not remaining or out_of_calls or session.finalize_reads_only):
                     return None
                 context = _recovery_observations({
                     "planAccepted": True, "acceptedTools": plan["requiredTools"], "completedReadTools": sorted(verified_tools),
-                    "remainingReads": remaining, "alternateTargetReads": [], "failedReads": failed, "finishPublicGap": True,
+                    "remainingReads": remaining, "alternateTargetReads": [], "failedReads": failed, "finishReadGap": True,
                 }, observed)
                 session.read_recovery_tools = frozenset(remaining)
                 return context

@@ -19,6 +19,66 @@ class PublicWebClientTest {
     private val timestamp="2030-01-01T00:00:00Z"
     private fun response(url:String,body:String,type:String="text/html")=PublicWebResponse(200,url,type,body.toByteArray())
     private fun client(transport:PublicWebTransport)=PublicWebClient(transport){Instant.parse(timestamp)}
+    @Test fun publicPageLinksOfferAnotherReadWithoutOpeningIt()=runBlocking {
+        for (url in listOf("https://service.example.com/start/index.html","https://library.example.org/start/index.html")) {
+            val origin=url.substringBefore("/start/")
+            val body="""<base href="https://elsewhere.example.net/">
+                <nav><a href="../hours.html">Opening hours</a><a href="/help">Access services</a>
+                <a href="/help">Duplicate label</a><a href="/signed?key=opaque">Account</a>
+                <a href="https://elsewhere.example.net/help">Offsite</a>
+                <a href="/internal#secret">Fragment</a><a href="javascript:alert(0)">Script</a>
+                <a href="/operator" download>Download</a><span hidden><a href="/secret">Hidden</a></span></nav>
+                <form><a href="/send">Send</a></form><main><p>Public introduction.</p></main>"""
+            val requested=mutableListOf<String>()
+            val public=client { address,_->requested+=address;response(url,body) }
+            val result=public.readToolResult("fixture",url)
+            assertEquals(VerificationState.VERIFIED,result.verification)
+            val observed=Json.parseToJsonElement(result.content).jsonObject
+            assertEquals(listOf(url),requested)
+            assertEquals("Public introduction.",observed.getValue("text").jsonPrimitive.content)
+            val candidates=observed.getValue(PublicNavigationCandidates.KEY).jsonArray
+            assertEquals(setOf("$origin/hours.html","$origin/help"),
+                candidates.map{it.jsonObject.getValue("url").jsonPrimitive.content}.toSet())
+            val raw=JsonObject(observed+mapOf("publicExcerpt" to JsonPrimitive("Public introduction.")))
+            val projected=checkNotNull(com.user.localagent.externalagent.CloudPublicSearchProjection.from(
+                "read_webpage",result.copy(content=raw.toString())))
+            assertEquals(candidates,Json.parseToJsonElement(projected.content).jsonObject[PublicNavigationCandidates.KEY])
+        }
+    }
+
+    @Test fun publicContentAndMenuLinksSurviveACrowdedHeader()=runBlocking {
+        val url="https://service.example.com/start/"
+        val header=(1..30).joinToString("") { """<a href="/header/$it">Header entry $it</a>""" }
+        val listing=(1..30).joinToString("") { """<a href="/articles/$it">Article $it</a>""" }
+        val body="""<header>$header</header><nav><a href="/welcome">Welcome guide</a></nav>
+            <main><a href="/support">Support guide</a>$listing</main>"""
+        val page=client { _,_->response(url,body) }.fetchPage(url)
+        val links=page.navigationCandidates.map { it.jsonObject.getValue("url").jsonPrimitive.content }
+        assertEquals(20,links.size)
+        assertEquals("https://service.example.com/support",links.first())
+        assertEquals("https://service.example.com/welcome",links[12])
+    }
+
+    @Test fun publicTabsKeepTheirIdentityWithoutForwardingPrivateOrUnknownValues()=runBlocking {
+        val page="https://service.example.com/guide?tab=1"
+        val body="""<main><p>Public guide</p>
+            <a href="?tab=2">Second tab</a>
+            <a href="/help?menuId=accessibility&amp;tab=2">Accessibility guide</a>
+            <a href="/help?tab=2&amp;token=fixture">Token</a>
+            <a href="/help?tab=1&amp;tab=2">Ambiguous</a>
+            <a href="/help?tab=%32">Encoded</a>
+            <a href="/help?section=arbitrary-private-value">Unknown selector</a></main>"""
+        val result=client { _,_->response(page,body) }.readToolResult("fixture",page)
+        val data=Json.parseToJsonElement(result.content).jsonObject
+        val links=data.getValue(PublicNavigationCandidates.KEY).jsonArray.map { it.jsonObject.getValue("url").jsonPrimitive.content }
+        assertEquals(listOf("https://service.example.com/guide?tab=2","https://service.example.com/help?menuId=accessibility&tab=2"),links)
+        val projection=com.user.localagent.externalagent.CloudPublicSearchProjection
+        fun receipt(url:String)=result.copy(content=JsonObject(data+mapOf(
+            "url" to JsonPrimitive(url),"publicExcerpt" to JsonPrimitive("Public guide"))).toString())
+        assertNotNull(projection.from("read_webpage",receipt(links.last())))
+        assertNull(projection.from("read_webpage",receipt("https://service.example.com/help?tab=2&state=private")))
+    }
+
     @Test fun publicReadFindsAnAnchoredDefinitionAfterThePagePreviewLimit()=runBlocking {
         val url="https://docs.example.com/library/reference.html"
         val body="<title>Reference</title><main><p>"+"Introduction. ".repeat(1700)+
@@ -364,6 +424,34 @@ class PublicWebClientTest {
         }
         assertFalse(redirected.success)
         assertEquals("NO_READABLE_CONTENT",redirected.verificationSummary)
+    }
+
+    @Test fun modelCanRequestRenderingAfterStaticShellHasSomeText()=runBlocking {
+        val url="https://example.org/visitor"
+        val web=client { address,_->assertEquals(url,address);response(url,"<main>Visitor overview.</main>") }
+        val result=web.readToolResult("render",url,rendered=true) { operation,body ->
+            assertEquals("open",operation)
+            assertEquals(buildJsonObject { put("url",url) },body)
+            Json.parseToJsonElement("""{"url":"$url","text":"Visitor desk is on level 2.",
+                "navigationCandidates":[{"url":"https://example.org/access","label":"Access guide"},
+                {"url":"https://example.net/account","label":"Other account"}],"snapshotId":"private-ref"}""").jsonObject
+        }
+        val data=Json.parseToJsonElement(result.content).jsonObject
+        assertEquals(VerificationState.VERIFIED,result.verification)
+        assertEquals(JsonPrimitive(true),data["rendered"])
+        assertEquals(JsonPrimitive("Visitor desk is on level 2."),data["text"])
+        assertEquals(1,data.getValue(PublicNavigationCandidates.KEY).jsonArray.size)
+        assertNull(data["snapshotId"])
+    }
+
+    @Test fun explicitRenderingLeavesBlockedAddressesAndResponsesUnchanged()=runBlocking {
+        val url="https://example.org/visitor"
+        val denied=client { _,_->response(url,"<main>Access denied</main>").copy(statusCode=403) }
+        val blocked=denied.readToolResult("denied",url,rendered=true) { _,_->error("Browser must not run after HTTP 403") }
+        assertEquals("HTTP_STATUS_403",blocked.verificationSummary)
+        val scoped=denied.readToolResult("query","$url?token=fixture",rendered=true) { _,_->error("Browser must not receive credentials") }
+        assertEquals("RENDERED_PUBLIC_READ_UNAVAILABLE",scoped.verificationSummary)
+        assertTrue(scoped.effectNotApplied)
     }
 
     @Test fun anOfferOnlyPageRemainsUsableForStructuredPriceResearch() = runBlocking {

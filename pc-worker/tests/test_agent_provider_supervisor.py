@@ -140,7 +140,7 @@ class ProviderSupervisorTests(unittest.TestCase):
             seen.append((bootstrap, request, read_recovery, timeout))
             return AgentReport("reported_done", "fixture", "", 4, int(len(seen) != 2))
         bridge, manager = self.fixture(runner)
-        gap = {"finishPublicGap": True, "remainingReads": ["search_web"]}
+        gap = {"finishReadGap": True, "remainingReads": ["search_web"]}
         bridge.read_recovery_context.side_effect = [{"remainingReads": ["search_web"]}, gap]
         manager.launch(OWNER, SID, "phone", "fixture request")
         report = self.finished(manager)["report"]
@@ -151,7 +151,7 @@ class ProviderSupervisorTests(unittest.TestCase):
         self.assertEqual(2, report["mcpCalls"])
         self.assertEqual(12, report["elapsedMs"])
         bridge.bootstrap_agent.assert_called_once()
-        bridge.read_recovery_context.assert_called_with(OWNER, SID, "phone", finish_public_gap=True)
+        bridge.read_recovery_context.assert_called_with(OWNER, SID, "phone", finish_read_gap=True)
 
     def test_reported_done_with_form_gap_runs_one_readback_pass(self):
         seen = []
@@ -222,7 +222,7 @@ class ProviderSupervisorTests(unittest.TestCase):
         manager.launch(OWNER, SID, "phone", "fixture request")
         self.assertEqual("PROVIDER_RUN_FAILED", self.finished(manager)["errorCode"])
         self.assertEqual([call(OWNER, SID, "phone", settled_only=True),
-                          call(OWNER, SID, "phone", finish_public_gap=True)], bridge.read_recovery_context.call_args_list)
+                          call(OWNER, SID, "phone", finish_read_gap=True)], bridge.read_recovery_context.call_args_list)
 
     def test_history_reaches_explicitly_supported_runner_without_changing_owner_request_binding(self):
         seen = []
@@ -483,6 +483,46 @@ class ProviderSupervisorTests(unittest.TestCase):
         call = next(row for row in bridge.task_evidence(owner, sid, phone)["phoneCalls"] if row["callId"] == call_id)
         self.assertEqual("CANCELLED", call["state"])
 
+    def test_provider_stop_after_note_read_finishes_the_existing_app_observation(self):
+        fixture = bridge_fixtures.AgentBridgePlanTests()
+        fixture.setUp()
+        fixture.grant["parentRunId"] = fixture.owner = bridge_fixtures.uid()
+        fixture.grant["phoneTools"] = [
+            bridge_fixtures.note_tool() | {"name": "read_note"},
+            bridge_fixtures.clock_tool() | {"name": "read_screen"},
+        ]
+        fixture._register()
+        fixture.accept(fixture.plan(["read_note", "read_screen"]))
+        attempts = []
+
+        def settle(tool, arguments, content):
+            proposal, (status, _) = fixture.propose(tool, arguments)
+            self.assertEqual(202, status)
+            _, claim = fixture.claim(proposal)
+            _, (status, _) = fixture.post_result(proposal, claim, bridge_fixtures.verified(content))
+            self.assertEqual(200, status)
+
+        def runner(*args, read_recovery=None, **kwargs):
+            attempts.append(read_recovery)
+            if read_recovery is None:
+                settle("read_note", {"content": "record to compare"}, "expected order A42")
+                raise ProviderError("PROVIDER_FINAL_FORMAT")
+            self.assertEqual(["read_screen"], read_recovery["remainingReads"])
+            self.assertEqual("expected order A42", read_recovery["observedReads"][0]["result"])
+            settle("read_screen", {}, "active order A42")
+            return AgentReport("reported_done", "A42 matches", "", 1, 1)
+
+        manager = AgentProviderSupervisor(fixture.broker, object(), runner)
+        manager.launch(fixture.owner, fixture.sid, fixture.phone, fixture.owner_text)
+        for _ in range(200):
+            state = manager.status(fixture.owner, fixture.sid, fixture.phone)
+            if state["state"] == "FINISHED":
+                break
+            threading.Event().wait(.005)
+        self.assertEqual("FINISHED", state["state"])
+        self.assertEqual("A42 matches", state["report"]["answer"])
+        self.assertEqual(2, len(attempts))
+
     def test_provider_stop_after_pc_page_open_only_recovers_the_authorized_read(self):
         opened, read = "open_pc_browser_page", "read_pc_browser_page"
         search = "search_shopping"
@@ -570,7 +610,7 @@ class ProviderSupervisorTests(unittest.TestCase):
                 expected = [call(OWNER, SID, "phone", before_plan=state != "reported_done",
                                  continue_partial_reads=state == "partial")]
                 if state in {"partial", "reported_done"}:
-                    expected.append(call(OWNER, SID, "phone", finish_public_gap=True))
+                    expected.append(call(OWNER, SID, "phone", finish_read_gap=True))
                 self.assertEqual(expected, bridge.read_recovery_context.call_args_list)
 
     def test_partial_recovery_executes_only_a_different_target_on_the_original_broker_session(self):

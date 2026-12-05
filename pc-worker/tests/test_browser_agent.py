@@ -672,6 +672,32 @@ class Shapes(unittest.TestCase):
         with patch.object(b.BrowserAgent, 'open', return_value=expected):
             self.assertEqual(agent.public_read({'url':'https://example.org/app'}), expected)
 
+    def test_anonymous_read_exports_only_matching_plain_navigation_candidates(self):
+        agent = b.BrowserAgent(profile='unused')
+        url = 'https://example.org/visitor'
+        links = {
+            'e1': 'https://example.org/access',
+            'e2': 'https://example.org/access?token=fixture',
+            'e3': 'https://elsewhere.example.org/access',
+            'e4': 'https://example.org/visitor',
+            'e5': 'https://example.org/visitor?menuId=accessibility&tab=2',
+            'e6': 'https://example.org/visitor?tab=2&token=fixture',
+            'e7': 'https://example.org/visitor?tab=1&tab=2',
+            'e8': 'https://example.org/visitor?tab=%32',
+            'e9': 'https://example.org/visitor?section=arbitrary-private-value',
+        }
+
+        def open_once(reader, request):
+            reader.snapshot = {'url': url, 'plainLinkTargets': links,
+                               'elements': {ref: {'label': 'Access guide'} for ref in links}}
+            return {'url': url, 'text': 'Welcome', 'snapshotId': 'private-ref'}
+
+        with patch.object(b.BrowserAgent, 'open', open_once):
+            result = agent.public_read({'url': url})
+        self.assertEqual(result, {'url': url, 'text': 'Welcome', 'navigationCandidates': [
+            {'url': 'https://example.org/access', 'label': 'Access guide'},
+            {'url': 'https://example.org/visitor?menuId=accessibility&tab=2', 'label': 'Access guide'}]})
+
     def test_seoul_access_redirect_is_not_a_reservation_page_or_login(self):
         path = '/management/ipRedirect.do'
         view = {'url': 'https://yeyak.seoul.go.kr' + path, 'title': 'Access notice',

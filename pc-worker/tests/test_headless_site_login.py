@@ -114,6 +114,35 @@ class HeadlessSiteLogin(unittest.TestCase):
                 thread.join()
                 server.server_close()
 
+    def test_anonymous_reader_observes_navigation_inserted_after_page_load(self):
+        requests = []
+
+        def respond(route):
+            requests.append(route.request.url)
+            route.fulfill(content_type='text/html; charset=utf-8', body="""<main><p>Visitor overview.</p></main>
+                <script>setTimeout(() => {
+                    document.querySelector('main').insertAdjacentHTML('beforeend',
+                        '<p>Visitor desk is on level 2.</p><a href="/access">Access guide</a>');
+                }, 120)</script>""")
+
+        with tempfile.TemporaryDirectory() as directory:
+            server, thread, flags = serve_fixture(directory, respond)
+            flags += ['--disable-background-networking', '--disable-quic']
+            agent = browser.BrowserAgent()
+            start = browser.subprocess.Popen
+            try:
+                with patch.object(browser.subprocess, 'Popen', lambda args, **kw: start([*args[:-1], *flags, args[-1]], **kw)):
+                    result = agent.public_read({'url': GENERIC + '/visitor'})
+                self.assertIn('text', result, (result, requests))
+                self.assertIn('Visitor desk is on level 2.', result['text'])
+                self.assertEqual([{'url': GENERIC + '/access', 'label': 'Access guide'}], result['navigationCandidates'])
+                self.assertNotIn('snapshotId', result)
+            finally:
+                agent.dispose()
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
     def test_result_recheck_restores_the_filtered_original_list_without_resubmitting(self):
         origin = browser.KAIRB_ORIGIN
         destination = browser.KAIRB_COMPLETED + '?year=2026'

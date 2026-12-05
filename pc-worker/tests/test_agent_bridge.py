@@ -797,7 +797,7 @@ class AgentBridgePlanTests(unittest.TestCase):
                 settle(act, {"title": "dialog", "content": "close"}, result)
                 if label == "read after edit":
                     settle(read, {}, verified('{"snapshotId":"final","loginRequired":false}'))
-                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
+                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True)
                 if label not in ("dialog readback", "read before edit"):
                     self.assertIsNone(context)
                     continue
@@ -811,7 +811,7 @@ class AgentBridgePlanTests(unittest.TestCase):
                 settle(read, {}, verified('{"snapshotId":"after","loginRequired":false}'))
                 self.assertEqual(403, self.propose(read)[1][0])
                 self.assertIsNone(self.broker.read_recovery_context(
-                    self.owner, self.sid, self.phone, finish_public_gap=True))
+                    self.owner, self.sid, self.phone, finish_read_gap=True))
 
     def test_pc_open_only_plan_can_finish_one_missing_read_on_the_same_page(self):
         opn, read = "open_pc_browser_page", "read_pc_browser_page"
@@ -832,7 +832,7 @@ class AgentBridgePlanTests(unittest.TestCase):
                 self.assertEqual(202, proposed[0])
                 _, ack = self.claim(call)
                 self.post_result(call, ack, verified(json.dumps(page)))
-                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
+                context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True)
                 if not can_read:
                     self.assertIsNone(context)
                     continue
@@ -844,7 +844,7 @@ class AgentBridgePlanTests(unittest.TestCase):
                 _, ack = self.claim(call)
                 self.post_result(call, ack, verified('{"snapshotId":"done","loginRequired":false}'))
                 self.assertEqual(403, self.propose(read)[1][0])
-                self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
+                self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True))
 
     def test_pc_readback_preserves_a_verified_alternate_search_after_a_failure(self):
         opened, read, search = "open_pc_browser_page", "read_pc_browser_page", "search_shopping"
@@ -875,7 +875,7 @@ class AgentBridgePlanTests(unittest.TestCase):
                 if safe_failure:
                     settle(opened, {}, verified(page))
 
-                recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
+                recovery = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True)
                 if not (safe_failure and alternate_verified):
                     self.assertIsNone(recovery)
                     continue
@@ -1093,8 +1093,8 @@ class AgentBridgePlanTests(unittest.TestCase):
         _, receipt = self.claim(page)
         self.post_result(page, receipt, verified() | {"content": "x" * 19000})
 
-        context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True)
-        self.assertTrue(context["finishPublicGap"])
+        context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True)
+        self.assertTrue(context["finishReadGap"])
         self.assertTrue(context["observationsOmitted"])
         self.assertEqual(["read_webpage"], context["completedReadTools"])
         self.assertEqual(["search_web"], context["remainingReads"])
@@ -1103,10 +1103,10 @@ class AgentBridgePlanTests(unittest.TestCase):
         self.assertEqual(403, self.propose("search_shopping", {"content": "other"})[1][0])
         pending, (status, _) = self.propose("search_web", {"content": "missing lookup"})
         self.assertEqual(202, status)
-        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True))
         _, receipt = self.claim(pending)
         self.post_result(pending, receipt)
-        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_public_gap=True))
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True))
 
     def test_read_recovery_keeps_failed_lookup_retryable(self):
         self.accept()
@@ -1118,6 +1118,54 @@ class AgentBridgePlanTests(unittest.TestCase):
         self.assertEqual([], recovery["completedReadTools"])
         self.assertEqual(["get_current_datetime"], recovery["remainingReads"])
         self.assertEqual(202, self.propose()[1][0])
+
+    def test_terminal_gap_preserves_mixed_read_evidence_and_fences_remaining_tools(self):
+        self.owner = self.grant["parentRunId"] = uid()
+        self.grant["phoneTools"] = [
+            clock_tool(),
+            note_tool() | {"name": "read_note"},
+            clock_tool() | {"name": "read_screen"},
+            note_tool(),
+        ]
+        self._register()
+        self.accept(self.plan(["read_note", "read_screen"]))
+        call, (status, _) = self.propose("read_note", {"content": "instructions"})
+        self.assertEqual(202, status)
+        _, receipt = self.claim(call)
+        self.post_result(call, receipt, verified("synthetic instructions"))
+
+        context = self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True)
+        self.assertTrue(context["finishReadGap"])
+        self.assertEqual(["read_screen"], context["remainingReads"])
+        self.assertEqual("synthetic instructions", context["observedReads"][0]["result"])
+        self.assertEqual(403, self.propose("read_note", {"content": "another note"})[1][0])
+        self.assertEqual(403, self.propose("save_note", {"content": "outside plan"})[1][0])
+        self.assertEqual(202, self.propose("read_screen")[1][0])
+
+    def test_terminal_gap_retries_only_after_first_call_has_settled_without_effect(self):
+        self.accept()
+        initial, (status, _) = self.propose()
+        self.assertEqual(202, status)
+        _, receipt = self.claim(initial)
+        recovery = lambda: self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True)
+        self.assertIsNone(recovery())
+        self.post_result(initial, receipt, {"success": False, "verification": "FAILED",
+                                           "effectNotApplied": True, "content": "synthetic read failure"})
+        context = recovery()
+        self.assertEqual(["get_current_datetime"], context["remainingReads"])
+        self.assertEqual(["get_current_datetime"], [entry["tool"] for entry in context["failedReads"]])
+        self.assertEqual(202, self.propose()[1][0])
+
+    def test_terminal_gap_rejects_a_plan_with_a_pending_change(self):
+        self.owner = self.grant["parentRunId"] = uid()
+        self.grant["phoneTools"] = [clock_tool(), clock_tool() | {"name": "patch_note"}]
+        self._register()
+        self.accept(self.plan(["get_current_datetime", "patch_note"]))
+        call, (status, _) = self.propose()
+        self.assertEqual(202, status)
+        _, receipt = self.claim(call)
+        self.post_result(call, receipt)
+        self.assertIsNone(self.broker.read_recovery_context(self.owner, self.sid, self.phone, finish_read_gap=True))
 
     def test_settled_read_finalization_reuses_the_receipt_and_blocks_new_calls(self):
         recovery = lambda: self.broker.read_recovery_context(self.owner, self.sid, self.phone, settled_only=True)

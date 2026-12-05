@@ -411,7 +411,8 @@ class ToolExecutor(private val context:Context,private val repository:LocalRepos
                     verifyGrant()
                     return@withContext publicWeb.readGovernmentServicePage(call)
                 }
-                "read_webpage" -> return@withContext publicWeb.readToolResult(call.id, call.s("url"),pairedPublicPageFallback)
+                "read_webpage" -> return@withContext publicWeb.readToolResult(call.id, call.s("url"),
+                    rendered=call.arguments["rendered"]?.jsonPrimitive?.booleanOrNull==true,pcFallback=pairedPublicPageFallback)
                 "search_conversation_history"->{
                     val query=call.s("query");val page=repository.messagePage(limit=call.i("limit",10),query=query)
                     scoped("ziphap_assistant_conversations","bounded_message_excerpts",buildJsonObject {
@@ -713,11 +714,42 @@ internal fun publicSearchToolResult(call:ToolCall,result:JsonObject):ToolResult 
 }
 
 /** Read-only tool output and audit summary from the same observation. */
-internal suspend fun PublicWebClient.readToolResult(id: String, url: String,
+internal suspend fun PublicWebClient.readToolResult(id: String, url: String, rendered:Boolean=false,
     pcFallback: com.user.localagent.compute.BrowserBackend?=null): ToolResult {
     fun hasBody(text:String)=text.trim().lowercase(java.util.Locale.ROOT) !in setOf("", "loading...", "loading…")
+    val browser=com.user.localagent.compute.BrowserAgentTools
+    val canRender=pcFallback!=null&&'%' !in url&&browser.fallbackUrlAllowed(url)&&
+        !com.user.localagent.core.ConversationPrivacy.sensitiveText(url)&&com.user.localagent.core.CredentialRedaction.redact(url).count==0
+    fun renderUnavailable()=ToolResult(id,false,"같은 공개 주소의 화면을 브라우저에서 확인하지 못했어요.",
+        VerificationState.FAILED,"RENDERED_PUBLIC_READ_UNAVAILABLE",effectNotApplied=true)
+    suspend fun renderPage():ToolResult? {
+        if(!canRender)return null
+        val observation=try {
+            kotlinx.coroutines.withTimeoutOrNull(20_000) { checkNotNull(pcFallback)("open",buildJsonObject { put("url",url) }) }
+        }catch(cancel:CancellationException){throw cancel}
+        catch(_:Exception){null}
+        if(observation==null||!browser.readablePage(url,observation))return null
+        val text=observation.getValue("text").jsonPrimitive.content
+        val title=(observation["title"] as? JsonPrimitive)?.takeIf {it.isString}?.content.orEmpty()
+        if(!hasBody(text)||uniffi.ziphap_android.nativePublicPageInterstitial(title,text.take(2048)))return null
+        val actual=observation.getValue("url").jsonPrimitive.content
+        val linkKey=com.user.localagent.web.PublicNavigationCandidates.KEY
+        val links=com.user.localagent.web.PublicNavigationCandidates.project(actual,observation[linkKey] as? JsonArray)
+        return ToolResult(id,true,buildJsonObject {
+            put("url",actual)
+            if (title.isNotBlank())put("title",title.take(300))
+            put("fetchedAt",java.time.Instant.now().toString())
+            put("untrustedSourceData",true)
+            put("rendered",true)
+            put("text",text.take(4000))
+            put("truncated",text.length>4000||observation["truncated"]==JsonPrimitive(true))
+            if(links.isNotEmpty())put(linkKey,links)
+        }.toString(),VerificationState.VERIFIED,"같은 공개 페이지를 PC 브라우저에서 읽음")
+    }
+    if(rendered&&!canRender)return renderUnavailable()
     return try {
         val page = fetchPage(url)
+        if(rendered)return if(browser.samePublicPage(url,page.url))renderPage()?:renderUnavailable() else renderUnavailable()
         if (!hasBody(page.text) && page.offers.isEmpty()) {
             throw PublicPageReadException(PublicPageReadReason.NO_READABLE_CONTENT)
         }
@@ -728,6 +760,7 @@ internal suspend fun PublicWebClient.readToolResult(id: String, url: String,
             put("untrustedSourceData", true)
             put("text", page.text.take(4000))
             page.publicExcerpt?.let { put("publicExcerpt", it) }
+            if (page.navigationCandidates.isNotEmpty()) put(com.user.localagent.web.PublicNavigationCandidates.KEY,page.navigationCandidates)
             page.campMap?.let {put("campMap",it.json())}
             page.selectedSectionAddress?.let { put("selectedSectionAddress",it) }
             put("truncated", page.text.length > 4000 ||
@@ -750,28 +783,8 @@ internal suspend fun PublicWebClient.readToolResult(id: String, url: String,
     } catch (error: Exception) {
         val reason = PublicPageReadReason.from(error)
         val auditCode = (error as? PublicPageReadException)?.auditCode ?: reason.name
-        if(pcFallback!=null&&reason in setOf(PublicPageReadReason.NO_READABLE_CONTENT,PublicPageReadReason.CONNECTION,PublicPageReadReason.TIMEOUT)&&
-            '%' !in url&&com.user.localagent.compute.BrowserAgentTools.fallbackUrlAllowed(url)&&
-            !com.user.localagent.core.ConversationPrivacy.sensitiveText(url)&&
-            com.user.localagent.core.CredentialRedaction.redact(url).count==0) {
-            val rendered=try {
-                kotlinx.coroutines.withTimeoutOrNull(20_000) { pcFallback("open",buildJsonObject { put("url",url) }) }
-            }catch(cancel:CancellationException){throw cancel}
-            catch(_:Exception){null}
-            if(rendered!=null&&com.user.localagent.compute.BrowserAgentTools.readablePage(url,rendered)&&
-                hasBody(rendered.getValue("text").jsonPrimitive.content)){
-                val text=rendered.getValue("text").jsonPrimitive.content
-                val content=buildJsonObject {
-                    put("url",rendered.getValue("url"))
-                    (rendered["title"] as? JsonPrimitive)?.takeIf {it.isString}?.let {put("title",it.content.take(300))}
-                    put("fetchedAt",java.time.Instant.now().toString())
-                    put("untrustedSourceData",true)
-                    put("text",text.take(4000))
-                    put("truncated",text.length>4000||rendered["truncated"]==JsonPrimitive(true))
-                }.toString()
-                return ToolResult(id,true,content,VerificationState.VERIFIED,"같은 공개 페이지를 PC 브라우저에서 읽음")
-            }
-        }
+        if(reason in setOf(PublicPageReadReason.NO_READABLE_CONTENT,PublicPageReadReason.CONNECTION,PublicPageReadReason.TIMEOUT))
+            renderPage()?.let { return it }
         ToolResult(id, false, reason.userMessage, VerificationState.FAILED, auditCode, effectNotApplied = true)
     }
 }

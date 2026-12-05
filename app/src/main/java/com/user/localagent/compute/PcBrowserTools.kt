@@ -84,12 +84,15 @@ class BrowserAgentTools(private val catalog:BrowserToolCatalog,private val where
                 it.length>64||it.lowercase() in setOf("login","signin","auth","oauth","authorize","token","session","verify","otp")
             }
         }
+        internal fun samePublicPage(url:String,actual:String):Boolean =
+            fallbackUrlAllowed(url)&&fallbackUrlAllowed(actual)&&origin(actual)==origin(url)&&
+                URI(actual).rawPath.trimEnd('/')==URI(url).rawPath.trimEnd('/')
+
         internal fun readablePage(url:String,result:JsonObject):Boolean {
             if(result["error"]!=null||result["blocked"]==JsonPrimitive(true)||
                 result["loginRequired"]==JsonPrimitive(true))return false
             val actual=(result["url"] as? JsonPrimitive)?.takeIf { it.isString }?.content ?:return false
-            return fallbackUrlAllowed(actual)&&origin(actual)==origin(url)&&
-                URI(actual).rawPath.trimEnd('/')==URI(url).rawPath.trimEnd('/')&&
+            return samePublicPage(url,actual)&&
                 (result["text"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.isNotBlank()==true
         }
         private suspend fun pcRequest(context:Context,operation:String,body:JsonObject):JsonObject {

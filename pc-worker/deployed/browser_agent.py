@@ -209,6 +209,34 @@ def browser_origin(url):
     return 'https://' + (f'[{parts.hostname}]' if ':' in parts.hostname else parts.hostname)
 
 
+# Keep this public receipt filter aligned with Android's PublicNavigationCandidates.
+PUBLIC_NAVIGATION_SECTIONS = frozenset({
+    'overview', 'about', 'guide', 'visit', 'accessibility', 'hours', 'admission',
+    'directions', 'facilities', 'help', 'support', 'faq', 'contact', 'map', 'services', 'policy', 'information',
+})
+
+
+def public_navigation_selector(query):
+    if not query:
+        return True
+    if len(query) > 96:
+        return False
+    seen = set()
+    for field in query.split('&'):
+        key, sep, value = field.partition('=')
+        if not sep or key in seen:
+            return False
+        seen.add(key)
+        if key == 'page' and re.fullmatch(r'[0-9]{1,3}', value):
+            continue
+        if key == 'tab' and (re.fullmatch(r'[0-9]{1,2}', value) or value in PUBLIC_NAVIGATION_SECTIONS):
+            continue
+        if key in {'section', 'menuId'} and value in PUBLIC_NAVIGATION_SECTIONS:
+            continue
+        return False
+    return True
+
+
 def _vault_path(origin, key):
     root = os.environ.get('LOCALAPPDATA')
     if os.name != 'nt' or not root or not origin or not isinstance(key, str) or not re.fullmatch(r'[a-f0-9]{64}', key):
@@ -1352,7 +1380,33 @@ class BrowserAgent:
                 return {'loginRequired': True, 'dataOnly': True}
             if value.get('error'):
                 return {'error': value['error'], 'dataOnly': True}
-            return {key: value[key] for key in ('url', 'title', 'text', 'truncated', 'blocked', 'message') if key in value}
+            result = {key: value[key] for key in ('url', 'title', 'text', 'truncated', 'blocked', 'message') if key in value}
+            # Return plain link candidates only. The anonymous page has no retained action refs.
+            current = reader.snapshot or {}
+            origin = browser_origin(url)
+            actual = result.get('url', '')
+            if (origin and browser_origin(actual) == origin
+                    and urllib.parse.urlsplit(actual).path.rstrip('/') == urllib.parse.urlsplit(url).path.rstrip('/')
+                    and not any(char in actual for char in '?#%')
+                    and not result.get('blocked') and current.get('url') == actual):
+                plain, selected = {}, {}
+                for ref, target in current.get('plainLinkTargets', {}).items():
+                    label = current.get('elements', {}).get(ref, {}).get('label', '')
+                    if (not isinstance(label, str) or not isinstance(target, str) or not 2 <= len(label) <= 100
+                            or len(target) > 350 or any(char in target for char in '#%') or browser_origin(target) != origin):
+                        continue
+                    parts = urllib.parse.urlsplit(target)
+                    if not public_navigation_selector(parts.query) or (not parts.query and (
+                            '?' in target or parts.path == urllib.parse.urlsplit(actual).path)):
+                        continue
+                    group = selected if parts.query else plain
+                    group.setdefault(target, {'url': target, 'label': label})
+                # Keep a few selectors even when the site's global navigation fills most of the list.
+                plain, selected = list(plain.values()), list(selected.values())
+                candidates = (plain[:12] + selected[:8] + plain[12:] + selected[8:])[:20]
+                if candidates:
+                    result['navigationCandidates'] = candidates
+            return result
         finally:
             reader.dispose()
 

@@ -7,6 +7,7 @@ import com.user.localagent.core.VerificationState
 import com.user.localagent.web.AirportPublicSchedules
 import com.user.localagent.web.PublicWebSafety
 import com.user.localagent.web.PublicCampMap
+import com.user.localagent.web.PublicNavigationCandidates
 import com.user.localagent.web.PublishedRailSources
 import com.user.localagent.web.OfficialSearchFallback
 import kotlinx.serialization.json.*
@@ -22,12 +23,14 @@ internal object CloudPublicSearchProjection {
             val excerpt = safeField(data, "publicExcerpt", 4000)
             val campMap=(data["campMap"] as? JsonObject)?.let {PublicCampMap.projected(url,it)}
             if(excerpt==null&&campMap==null)return null
+            val candidates=PublicNavigationCandidates.project(url,data[PublicNavigationCandidates.KEY] as? JsonArray)
             return result.copy(content = buildJsonObject {
                 put("url", url)
                 put("untrustedSourceData", true)
                 put("partial", true)
                 excerpt?.let {put("text",it)}
                 campMap?.let {put("campMap",it.json())}
+                if(candidates.isNotEmpty())put(PublicNavigationCandidates.KEY,candidates)
             }.toString())
         }
         if (tool != "search_web") return null
@@ -164,7 +167,7 @@ internal object CloudPublicSearchProjection {
         val publicProductCode = uri.host.equals("prod.danawa.com", ignoreCase = true) &&
             uri.rawPath == "/info/" && uri.rawQuery?.matches(Regex("pcode=[1-9][0-9]{0,11}")) == true
         return url.takeIf { '#' !in it && '%' !in it &&
-            (uri.rawQuery == null || url == PublishedRailSources.INDEX || url == AirportPublicSchedules.ADDRESS ||
+            (PublicNavigationCandidates.acceptsSelector(uri.rawQuery) || url == PublishedRailSources.INDEX || url == AirportPublicSchedules.ADDRESS ||
                 PublicWebSafety.isPublicLodgingLocator(uri) || publicProductCode)
         }
     }

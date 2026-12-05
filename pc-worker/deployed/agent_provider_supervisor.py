@@ -314,7 +314,7 @@ class AgentProviderSupervisor:
                         if timed_out:
                             recovery = self.bridge.read_recovery_context(owner, sid, capability, browser_readback_only=True)
                         else:
-                            recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
+                            recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_read_gap=True)
                     if recovery is None:
                         raise
                     if timed_out and not (recovery.get("readObservationsComplete") is True or
@@ -326,8 +326,8 @@ class AgentProviderSupervisor:
                     if recovery.get("finishBrowserReadback"):
                         self._progress(child, {"stage": "verifying", "calls": total_calls})
                         _event("FINISH_BROWSER_READBACK", total_calls, total_ms)
-                    elif recovery.get("finishPublicGap"):
-                        _event("FINISH_PUBLIC_READ_GAP", total_calls, total_ms)
+                    elif recovery.get("finishReadGap"):
+                        _event("FINISH_READ_GAP", total_calls, total_ms)
                     else:
                         _event("FINALIZE_SETTLED_READS", total_calls, total_ms)
                     continue
@@ -347,22 +347,22 @@ class AgentProviderSupervisor:
                 if attempt == 1:
                     previous = kwargs["read_recovery"]
                     if (result.state not in {"reported_done", "partial"}
-                            or previous.get("finishPublicGap") or previous.get("finishBrowserReadback")
+                            or previous.get("finishReadGap") or previous.get("finishBrowserReadback")
                             or not previous.get("remainingReads")):
                         break
-                    recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
+                    recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_read_gap=True)
                 else:
                     recovery = self.bridge.read_recovery_context(owner, sid, capability,
                                                                  before_plan=result.state != "reported_done",
                                                                  continue_partial_reads=result.state == "partial")
                     if recovery is None and result.state in {"reported_done", "partial"}:
-                        recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_public_gap=True)
+                        recovery = self.bridge.read_recovery_context(owner, sid, capability, finish_read_gap=True)
                 if recovery is None:
                     break
                 kwargs.update(read_recovery=recovery, timeout=remaining)
                 if recovery.get("browserFollowup") or recovery.get("finishBrowserReadback"):
                     self._progress(child, {"stage": "verifying", "calls": total_calls})
-                event = "FINISH_PUBLIC_READ_GAP" if recovery.get("finishPublicGap") else "RECONSIDER_READ"
+                event = "FINISH_READ_GAP" if recovery.get("finishReadGap") else "RECONSIDER_READ"
                 _event(event, total_calls, total_ms)
             with self.lock:
                 # Cancellation ACK and publication share this gate. Recheck the broker's
