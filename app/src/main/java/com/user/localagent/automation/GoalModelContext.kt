@@ -9,11 +9,13 @@ import kotlinx.serialization.json.*
 
 /** Goal identity/version and complete visible IDs survive; never reapply the generic1100 cap. */
 object GoalModelContext {
-    fun reportHint(goal:GoalDefinition?):String =
-        if(goal?.criteria.orEmpty().any {it.status==GoalCriterionStatus.PENDING &&
-                    it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})
-            " For PROJECT_FILE_QUOTE, read an in-scope file. Include its exact relative path in backticks and one complete non-sensitive source line (16–400 characters) on its own line in the final answer. The host verifies the delivered quote. Do not call verify_goal_criterion for this criterion."
-        else ""
+    fun reportHint(goal:GoalDefinition?):String = buildString {
+        val pending=goal?.criteria.orEmpty().filter {it.status==GoalCriterionStatus.PENDING}.map {it.proofTarget?.kind}
+        if(GoalProofKind.PROJECT_FILE_QUOTE in pending)
+            append(" For PROJECT_FILE_QUOTE, read an in-scope file. Include its exact relative path in backticks and one complete non-sensitive source line (16–400 characters) on its own line in the final answer. The host verifies the delivered quote. Do not call verify_goal_criterion for this criterion.")
+        if(GoalProofKind.PUBLIC_SITE_QUOTE in pending)
+            append(" For PUBLIC_SITE_QUOTE, read the actual page from the approved HTTPS origin. In the final answer, put the exact URL read in backticks and a complete relevant sentence copied from the page (up to 25 words) on its own line. The host verifies this after answering; skip verify_goal_criterion for this criterion.")
+    }
 
     /** Keep execution IDs and audit history in the host journal across arbitrarily many segments. */
     fun snapshot(goal:com.user.localagent.core.GoalDefinition):JsonObject {

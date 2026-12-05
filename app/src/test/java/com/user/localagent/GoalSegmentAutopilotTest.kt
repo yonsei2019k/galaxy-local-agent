@@ -343,30 +343,30 @@ class GoalSegmentAutopilotTest {
         val answer="확인한 파일은 `$path`예요.\n\n> $quote"
 
         assertFalse(goalCriterionMatches(criterion,step))
-        assertEquals(goal,reconcileReportedProjectQuotes(captured,goal,"`$path` 읽었어요."))
-        assertEquals(goal,reconcileReportedProjectQuotes(captured,goal,quote))
-        assertEquals(goal,reconcileReportedProjectQuotes(captured,goal,answer.replace("711","712")))
-        assertEquals(goal,reconcileReportedProjectQuotes(captured.copy(goalWorkObservations=JsonArray(emptyList())),goal,answer))
+        assertEquals(goal,reconcileReportedGoalSources(captured,goal,"`$path` 읽었어요."))
+        assertEquals(goal,reconcileReportedGoalSources(captured,goal,quote))
+        assertEquals(goal,reconcileReportedGoalSources(captured,goal,answer.replace("711","712")))
+        assertEquals(goal,reconcileReportedGoalSources(captured.copy(goalWorkObservations=JsonArray(emptyList())),goal,answer))
         val refreshed=GoalWorkContext.capture(JsonArray(emptyList()),"different-run",ObservedToolOutcome(call,result))
         assertTrue(runCatching {captured.copy(goalWorkObservations=refreshed)}.isFailure)
         val changed=payload+("text" to JsonPrimitive("A different confirmation code."))
         val substituted=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",
             ObservedToolOutcome(call,result.copy(content=JsonObject(changed).toString())))
-        assertEquals(goal,reconcileReportedProjectQuotes(captured.copy(goalWorkObservations=substituted),goal,answer))
+        assertEquals(goal,reconcileReportedGoalSources(captured.copy(goalWorkObservations=substituted),goal,answer))
 
         val otherFolder=proof.copy(target="back")
         val outOfScope=goal.copy(criteria=listOf(criterion.copy(text=otherFolder.projectFileQuoteCriterion(),proofTarget=otherFolder)))
         val outsideRequest=captured.copy(goal=outOfScope,goalSegment=segment(outOfScope))
-        assertEquals(outOfScope,reconcileReportedProjectQuotes(outsideRequest,outOfScope,answer))
+        assertEquals(outOfScope,reconcileReportedGoalSources(outsideRequest,outOfScope,answer))
 
-        val settled=reconcileReportedProjectQuotes(captured,goal,answer)
+        val settled=reconcileReportedGoalSources(captured,goal,answer)
         assertEquals(listOf("tool-run:observed-read"),settled.criteria.single().evidence)
         assertEquals(GoalSegmentDecision.Complete,decide(captured,status="completed",errorCode=null,goal=settled))
 
         val newest=GoalCriterion("newest","가장 최근 파일인지 확인")
         val broaderGoal=goal.copy(criteria=goal.criteria+newest)
         val broaderRequest=captured.copy(goal=broaderGoal,goalSegment=segment(broaderGoal))
-        val broaderResult=reconcileReportedProjectQuotes(broaderRequest,broaderGoal,answer)
+        val broaderResult=reconcileReportedGoalSources(broaderRequest,broaderGoal,answer)
         assertEquals(GoalCriterionStatus.VERIFIED,broaderResult.criteria.first().status)
         assertEquals(newest,broaderResult.criteria.last())
         assertFalse(goalCompletionProofsMatch(broaderRequest,broaderResult))
@@ -381,15 +381,15 @@ class GoalSegmentAutopilotTest {
         assertFalse(GoalWorkContext.forPrompt(observation,2000).toString().contains("projectQuote"))
         val longStep=HarnessStep(call,step.evidence.copy(progressDigest=observedGoalProgress(call,longerResult)))
         val longRequest=captured.copy(previousSteps=listOf(longStep),goalWorkObservations=observation)
-        assertTrue(goalCompletionProofsMatch(longRequest,reconcileReportedProjectQuotes(longRequest,goal,answer)))
-        assertEquals(goal,reconcileReportedProjectQuotes(captured.copy(goalWorkObservations=observation),goal,answer))
-        assertEquals(goal,reconcileReportedProjectQuotes(longRequest,goal,answer.replace("711","712")))
+        assertTrue(goalCompletionProofsMatch(longRequest,reconcileReportedGoalSources(longRequest,goal,answer)))
+        assertEquals(goal,reconcileReportedGoalSources(captured.copy(goalWorkObservations=observation),goal,answer))
+        assertEquals(goal,reconcileReportedGoalSources(longRequest,goal,answer.replace("711","712")))
         for((field,value) in listOf("truncated" to JsonPrimitive(true),"sha256" to JsonPrimitive(goalDigest(quote)))) {
             val invalid=longerResult.copy(content=JsonObject(longerPayload+(field to value)).toString())
             val unproven=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",
                 ObservedToolOutcome(call,invalid),captureProjectQuote=true)
             assertNull(unproven.single().jsonObject["projectQuote"])
-            assertEquals(goal,reconcileReportedProjectQuotes(longRequest.copy(goalWorkObservations=unproven),goal,answer))
+            assertEquals(goal,reconcileReportedGoalSources(longRequest.copy(goalWorkObservations=unproven),goal,answer))
         }
 
         val largeBody="x".repeat(3_500)+"Fragment still inside a long line\n"+quote
@@ -401,17 +401,17 @@ class GoalSegmentAutopilotTest {
             outcomeProof=goalOutcomeProof(pageCall,pageResult)))
         val paged=captured.copy(previousSteps=listOf(pageStep),goalWorkObservations=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",
             ObservedToolOutcome(pageCall,pageResult),captureProjectQuote=true))
-        assertTrue(goalCompletionProofsMatch(paged,reconcileReportedProjectQuotes(paged,goal,answer)))
-        assertEquals(goal,reconcileReportedProjectQuotes(paged,goal,"`$path`\n\n> Fragment still inside a long line"))
+        assertTrue(goalCompletionProofsMatch(paged,reconcileReportedGoalSources(paged,goal,answer)))
+        assertEquals(goal,reconcileReportedGoalSources(paged,goal,"`$path`\n\n> Fragment still inside a long line"))
         val exact=GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,path)
         assertFalse(goalCriterionMatches(criterion.copy(text=exact.projectFileReadCriterion(),proofTarget=exact),pageStep))
 
-        val settledPage=reconcileReportedProjectQuotes(paged,goal,answer)
+        val settledPage=reconcileReportedGoalSources(paged,goal,answer)
         val staleRead=HarnessStep(pageCall,StepEvidence(pageCall.name,VerificationState.FAILED,
             com.user.localagent.workspace.PROJECT_FILE_VERSION_CHANGED,effectNotApplied=true))
         val invalidated=paged.copy(previousSteps=paged.previousSteps+staleRead)
         assertFalse(goalCompletionProofsMatch(invalidated,settledPage))
-        assertEquals(goal,reconcileReportedProjectQuotes(invalidated,settledPage,answer))
+        assertEquals(goal,reconcileReportedGoalSources(invalidated,settledPage,answer))
         val unrelated=HarnessStep(staleRead.tool,JsonObject(staleRead.arguments+("path" to JsonPrimitive("backups/unrelated.txt"))),staleRead.evidence)
         assertTrue(goalCompletionProofsMatch(paged.copy(previousSteps=paged.previousSteps+unrelated),settledPage))
 
@@ -424,10 +424,43 @@ class GoalSegmentAutopilotTest {
         val resumed=paged.copy(previousSteps=invalidated.previousSteps+restartedStep,
             goalWorkObservations=GoalWorkContext.capture(paged.goalWorkObservations,"run-a",
                 ObservedToolOutcome(restartedCall,restartedResult),captureProjectQuote=true))
-        assertEquals(goal,reconcileReportedProjectQuotes(resumed,settledPage,answer))
-        val fresh=reconcileReportedProjectQuotes(resumed,settledPage,answer.replace(quote,freshQuote))
+        assertEquals(goal,reconcileReportedGoalSources(resumed,settledPage,answer))
+        val fresh=reconcileReportedGoalSources(resumed,settledPage,answer.replace(quote,freshQuote))
         assertEquals(listOf("tool-run:fresh-version"),fresh.criteria.single().evidence)
         assertTrue(goalCompletionProofsMatch(resumed,fresh))
+    }
+
+    @Test fun openedOfficialSectionCanProveOnlyTheReportedSourceSentence() {
+        val host="https://docs.example.org"
+        val url="$host/start#background"
+        val quote="The project became available to everyone in April."
+        val call=ToolCall("web-read","read_webpage",buildJsonObject {put("url",url)})
+        val payload=buildJsonObject {
+            put("url",url);put("text","This page contains project information. $quote The unfinished source")
+            put("untrustedSourceData",true);put("truncated",true)
+        }
+        val result=ToolResult(call.id,true,payload.toString(),VerificationState.VERIFIED,"Public page read")
+        val step=HarnessStep(call,StepEvidence(call.name,result.verification,"Read",
+            progressDigest=observedGoalProgress(call,result),auditId="web-read",outcomeProof=goalOutcomeProof(call,result)))
+        val proof=GoalProofTarget(GoalProofKind.PUBLIC_SITE_QUOTE,host).validate()
+        val criterion=GoalCriterion("report",proof.publicSiteQuoteCriterion(),proofTarget=proof)
+        val goal=goal().copy(criteria=listOf(criterion))
+        val observations=GoalWorkContext.capture(JsonArray(emptyList()),"run-a",ObservedToolOutcome(call,result),capturePublicQuote=true)
+        val request=request(listOf(step)).copy(goal=goal,goalSegment=segment(goal),goalWorkObservations=observations)
+        val answer="읽은 주소는 `$url`예요.\n\n> $quote"
+        assertFalse(goalCriterionMatches(criterion,step))
+        assertEquals(goal,reconcileReportedGoalSources(request,goal,answer.replace("April","May")))
+        assertEquals(goal,reconcileReportedGoalSources(request,goal,"`$url`\n\nThe unfinished source"))
+        assertEquals(goal,reconcileReportedGoalSources(request,goal,answer.replace(url,"$host/other")))
+        assertNull(GoalPublicQuoteWitness.origin("$host/start?auth=private"))
+        assertEquals("https://docs.example.org.evil.example",GoalPublicQuoteWitness.origin("https://docs.example.org.evil.example/start"))
+        val scopedElsewhere=GoalProofTarget(GoalProofKind.PUBLIC_SITE_QUOTE,"https://example.org")
+        val other=goal.copy(criteria=listOf(criterion.copy(proofTarget=scopedElsewhere,text=scopedElsewhere.publicSiteQuoteCriterion())))
+        assertEquals(other,reconcileReportedGoalSources(request.copy(goal=other,goalSegment=segment(other)),other,answer))
+        assertFalse(GoalWorkContext.forPrompt(observations,2000).toString().contains("publicQuote"))
+        val verified=reconcileReportedGoalSources(request,goal,answer)
+        assertEquals(listOf("tool-run:web-read"),verified.criteria.single().evidence)
+        assertTrue(goalCompletionProofsMatch(request,verified))
     }
 
     @Test fun publicPageProofRequiresTheExactObservedBodyAndDoesNotProveItsAnalysis() {

@@ -12,7 +12,8 @@ internal object GoalWorkContext {
     private val reads=setOf("search_web","search_shopping","read_webpage","read_web_page","read_public_pdf","read_project_file","search_notes",
         "read_note","list_calendar_events","read_pc_browser_page","read_app_browser_page")
 
-    fun capture(prior:JsonArray,source:String,observed:ObservedToolOutcome?,captureProjectQuote:Boolean=false):JsonArray {
+    fun capture(prior:JsonArray,source:String,observed:ObservedToolOutcome?,
+        captureProjectQuote:Boolean=false,capturePublicQuote:Boolean=false):JsonArray {
         val call=observed?.call?:return prior
         val result=observed.result
         if(call.name !in reads||call.id.length !in 1..128||source.length !in 1..128||
@@ -28,6 +29,9 @@ internal object GoalWorkContext {
             if((partial || "offset" in call.arguments) && captureProjectQuote && call.name=="read_project_file") {
                 GoalProjectQuoteWitness.capture(observed)?.let {put("projectQuote",it)}
             }
+            if(capturePublicQuote && call.name=="read_webpage") {
+                GoalPublicQuoteWitness.capture(observed)?.let {put("publicQuote",it)}
+            }
         }
         return JsonArray((prior.filterNot {it.jsonObject["key"]==JsonPrimitive(key)}+entry).takeLast(LIMIT))
     }
@@ -38,7 +42,7 @@ internal object GoalWorkContext {
         observations.forEach {
             val row=it.jsonObject
             val required=setOf("sourceRunId","callId","tool","key","excerpt","partial")
-            require(row.keys.containsAll(required) && row.keys.all {it in required || it=="projectQuote"})
+            require(row.keys.containsAll(required) && row.keys.all {it in required || it in setOf("projectQuote","publicQuote")})
             fun string(key:String)=row.getValue(key).jsonPrimitive.let {v->require(v.isString);v.content}
             require(string("sourceRunId").length in 1..128&&string("callId").length in 1..128&&
                 string("tool") in reads&&string("key").matches(Regex("[a-f0-9]{64}"))&&
@@ -48,6 +52,10 @@ internal object GoalWorkContext {
                 require(string("tool")=="read_project_file")
                 GoalProjectQuoteWitness.validate(proof.jsonObject)
             }
+            row["publicQuote"]?.let {proof->
+                require(string("tool")=="read_webpage")
+                GoalProjectQuoteWitness.validate(proof.jsonObject)
+            }
         }
         return observations
     }
@@ -55,7 +63,7 @@ internal object GoalWorkContext {
     fun forPrompt(observations:JsonArray,maxChars:Int):JsonArray {
         val selected=mutableListOf<JsonElement>()
         for(observation in observations.asReversed()) {
-            val entry=JsonObject(observation.jsonObject-"projectQuote")
+            val entry=JsonObject(observation.jsonObject-"projectQuote"-"publicQuote")
             if(JsonArray(selected+entry).toString().length>maxChars)continue
             selected+=entry
         }

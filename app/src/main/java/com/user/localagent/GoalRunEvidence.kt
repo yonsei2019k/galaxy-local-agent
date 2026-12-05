@@ -149,6 +149,7 @@ internal fun goalOutcomeProof(call:ToolCall,result:ToolResult):String? {
             ConversationPrivacy.matchKind(text)==ConversationPrivacy.MatchKind.CREDENTIAL)return null
         val proof=GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url)
         return runCatching {proof.validate();goalOutcomeDigest(proof)}.getOrNull()
+            ?:publicReadQuoteProof(url,observedGoalProgress(call,result))
     }
     if(call.name!=PcBrowserToolCatalog.READ) {
         val sha=(actual["sha256"] as? JsonPrimitive)?.takeIf {it.isString}?.content
@@ -225,7 +226,7 @@ internal fun goalOutcomeDigest(proof:GoalProofTarget):String=
 
 internal fun goalCriterionMatches(criterion:GoalCriterion,step:HarnessStep,goal:GoalDefinition?=null):Boolean =
     criterion.proofTarget?.let {
-        it.kind!=GoalProofKind.PROJECT_FILE_QUOTE &&
+        !it.isReportedSource &&
         (it.kind!=GoalProofKind.PDF_EMAIL_DRAFT || step.tool=="prepare_email" && step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied &&
             goal!=null && it==it.reviewedDraft(goal) && criterion.text==it.connectorCriterion()) &&
         (it.kind !in setOf(GoalProofKind.GMAIL_SENT,GoalProofKind.CALENDAR_EVENT,GoalProofKind.KAIRB_CERTIFICATE)||criterion.text==it.connectorCriterion())&&
@@ -261,6 +262,23 @@ private fun projectQuotePath(criterion:GoalCriterion,step:HarnessStep):String? {
 private fun pagedProjectReadProof(arguments:JsonObject,progress:String?):String? =
     progress?.let {goalDigest("project-quote-page-v1\n"+goalCanonical(arguments)+"\n"+it)}
 
+private fun publicReadQuoteProof(url:String,progress:String?):String? =
+    progress?.takeIf {GoalPublicQuoteWitness.origin(url)!=null}
+        ?.let {goalDigest("public-site-quote-v1\n$url\n$it")}
+
+private fun reportedGoalSource(criterion:GoalCriterion,step:HarnessStep):String? {
+    val target=criterion.proofTarget?:return null
+    if(target.kind==GoalProofKind.PROJECT_FILE_QUOTE)return projectQuotePath(criterion,step)
+    if(target.kind!=GoalProofKind.PUBLIC_SITE_QUOTE || criterion.text!=target.publicSiteQuoteCriterion() ||
+        !exactReadStepMatches(step,"read_webpage"))return null
+    val url=(step.arguments["url"] as? JsonPrimitive)?.takeIf {it.isString}?.content?:return null
+    if(GoalPublicQuoteWitness.origin(url)!=target.target)return null
+    val digest=publicReadQuoteProof(url,step.evidence.progressDigest)?:return null
+    val exact=runCatching {GoalProofTarget(GoalProofKind.PUBLIC_PAGE_READ,url).validate()}.getOrNull()
+    return url.takeIf {step.evidence.outcomeProof==digest ||
+        exact!=null && step.evidence.outcomeProof==goalOutcomeDigest(exact)}
+}
+
 private fun projectQuoteReset(step:HarnessStep):Boolean =
     step.tool=="read_project_file" &&
         (step.evidence.state==VerificationState.FAILED && step.evidence.effectNotApplied &&
@@ -281,34 +299,39 @@ private fun currentProjectQuoteEntries(entries:List<GoalLedgerEntry>):List<GoalL
     }
 }
 
+private fun currentReportedSourceEntries(entries:List<GoalLedgerEntry>):List<GoalLedgerEntry> {
+    val project=currentProjectQuoteEntries(entries).toSet()
+    return entries.asReversed().filter {it in project || exactReadStepMatches(it.step,"read_webpage")}
+}
+
 /** Only the delivered answer can establish that the read was reported. The model cannot mark it via verify_goal_criterion. */
-internal fun reconcileReportedProjectQuotes(request:QueuedChatRequest,goal:GoalDefinition,answer:String):GoalDefinition {
+internal fun reconcileReportedGoalSources(request:QueuedChatRequest,goal:GoalDefinition,answer:String):GoalDefinition {
     if(goal.status!=GoalStatus.ACTIVE || request.goalSegment==null ||
         request.goal?.let {sameGoalWork(it,goal)}!=true || goal.linkedRunIds.lastOrNull()!=request.runId)return goal
-    if(goal.criteria.none {it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE &&
+    if(goal.criteria.none {it.proofTarget?.isReportedSource==true &&
             it.status in setOf(GoalCriterionStatus.PENDING,GoalCriterionStatus.VERIFIED)})return goal
     val reportedLines=answer.lineSequence().map {it.trim().removePrefix("> ").trim()}.toSet()
     val reportedDigests=reportedLines.filter(GoalProjectQuoteWitness::isEligibleLine)
         .map {JsonPrimitive(goalDigest(it))}.toSet()
-    val entries=currentProjectQuoteEntries(completedGoalLedger(request))
+    val entries=currentReportedSourceEntries(completedGoalLedger(request))
     return goal.copy(criteria=goal.criteria.map {criterion->
         if(criterion.status !in setOf(GoalCriterionStatus.PENDING,GoalCriterionStatus.VERIFIED) ||
-            criterion.proofTarget?.kind!=GoalProofKind.PROJECT_FILE_QUOTE)
+            criterion.proofTarget?.isReportedSource!=true)
             return@map criterion
         if(criterion.status==GoalCriterionStatus.VERIFIED && entries.any {entry->
-                projectQuotePath(criterion,entry.step)!=null &&
+                reportedGoalSource(criterion,entry.step)!=null &&
                     entry.step.evidence.auditId?.let {"tool-run:$it" in criterion.evidence}==true
             })return@map criterion
         val matched=entries.firstOrNull {entry->
-            val path=projectQuotePath(criterion,entry.step)?:return@firstOrNull false
+            val path=reportedGoalSource(criterion,entry.step)?:return@firstOrNull false
             entry.step.evidence.auditId!=null && "`$path`" in answer &&
-                reportedProjectLine(request,entry,path,reportedLines,reportedDigests)
+                matchesReportedSourceLine(request,entry,path,reportedLines,reportedDigests)
         }?:return@map criterion.copy(status=GoalCriterionStatus.PENDING,evidence=emptyList())
         criterion.copy(status=GoalCriterionStatus.VERIFIED,evidence=listOf("tool-run:${matched.step.evidence.auditId}"))
     })
 }
 
-private fun reportedProjectLine(request:QueuedChatRequest,entry:GoalLedgerEntry,path:String,
+private fun matchesReportedSourceLine(request:QueuedChatRequest,entry:GoalLedgerEntry,path:String,
     reportedLines:Set<String>,reportedDigests:Set<JsonPrimitive>):Boolean {
     val argumentsKey=goalDigest(entry.step.tool+":"+goalCanonical(entry.step.arguments))
     val observation=request.goalWorkObservations.asReversed().firstOrNull {value->
@@ -316,6 +339,10 @@ private fun reportedProjectLine(request:QueuedChatRequest,entry:GoalLedgerEntry,
         row["sourceRunId"]==JsonPrimitive(entry.sourceRunId) && row["tool"]==JsonPrimitive(entry.step.tool) &&
             row["key"]==JsonPrimitive(argumentsKey)
     }?.jsonObject?:return false
+    if(entry.step.tool=="read_webpage") {
+        val witness=observation["publicQuote"] as? JsonObject?:return false
+        return GoalProjectQuoteWitness.matches(witness,entry.step.evidence.progressDigest,reportedDigests)
+    }
     (observation["projectQuote"] as? JsonObject)?.let {witness->
         return GoalProjectQuoteWitness.matches(witness,entry.step.evidence.progressDigest,reportedDigests)
     }
@@ -371,15 +398,15 @@ internal fun reconcileExactReadCriteria(request:QueuedChatRequest,goal:GoalDefin
 internal fun goalCompletionProofsMatch(request:QueuedChatRequest,goal:GoalDefinition):Boolean {
     if(!goal.completionReady)return false
     val audits=goalCriterionEvidence(request,request.previousSteps)
-    val currentQuotes=if(goal.criteria.any {it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})
-        currentProjectQuoteEntries(completedGoalLedger(request)).mapNotNull {it.step.evidence.auditId}.toSet()
+    val currentQuotes=if(goal.criteria.any {it.proofTarget?.isReportedSource==true})
+        currentReportedSourceEntries(completedGoalLedger(request)).mapNotNull {it.step.evidence.auditId}.toSet()
     else emptySet()
     return goal.criteria.all {criterion->
         criterion.status==GoalCriterionStatus.USER_CONFIRMED||
             criterion.evidence.any {ref->audits[ref.removePrefix("tool-run:")]?.let {step->
-                if(criterion.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE)
+                if(criterion.proofTarget?.isReportedSource==true)
                     criterion.status==GoalCriterionStatus.VERIFIED && ref.startsWith("tool-run:") &&
-                        ref.removePrefix("tool-run:") in currentQuotes && projectQuotePath(criterion,step)!=null
+                        ref.removePrefix("tool-run:") in currentQuotes && reportedGoalSource(criterion,step)!=null
                 else goalCriterionMatches(criterion,step,goal)
             }==true}
     }
@@ -438,7 +465,7 @@ private fun goalLedgerPins(entries:List<GoalLedgerEntry>,goal:GoalDefinition):Se
             audit!=null && step.evidence.state==VerificationState.VERIFIED && !step.evidence.effectNotApplied &&
                 (criterion.status!=GoalCriterionStatus.VERIFIED||criterion.evidence.any {it.removePrefix("tool-run:")==audit}) &&
                 (goalCriterionMatches(criterion,step,goal) ||
-                    criterion.status==GoalCriterionStatus.VERIFIED && projectQuotePath(criterion,step)!=null)
+                    criterion.status==GoalCriterionStatus.VERIFIED && reportedGoalSource(criterion,step)!=null)
         }?:continue)
     }
     // Preserve the repair sequence while a rejected patch remains in the live ledger.

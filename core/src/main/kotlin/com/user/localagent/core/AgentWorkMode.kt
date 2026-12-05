@@ -76,7 +76,7 @@ enum class GoalStatus {
 }
 
 @Serializable
-enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, PROJECT_FILE_READ, PUBLIC_PAGE_READ, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED, PROJECT_FILE_QUOTE }
+enum class GoalProofKind { PUBLIC_PDF_SOURCE, PROJECT_FILE, PROJECT_FILE_READ, PUBLIC_PAGE_READ, KAIRB_COMPLETED_COURSE, BROWSER_PDF_SOURCE, PDF_EMAIL_DRAFT, GMAIL_SENT, CALENDAR_EVENT, KAIRB_CERTIFICATE, BROWSER_PLAYBACK_ENDED, PROJECT_FILE_QUOTE, PUBLIC_SITE_QUOTE }
 
 @Serializable
 data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
@@ -109,6 +109,12 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
         return if(target==".") "현재 프로젝트에서 찾은 파일의 경로와 원문 한 줄을 답변에 포함"
             else "프로젝트 폴더 「$target」에서 찾은 파일의 경로와 원문 한 줄을 답변에 포함"
     }
+    fun publicSiteQuoteCriterion():String {
+        require(kind==GoalProofKind.PUBLIC_SITE_QUOTE)
+        return "공식 사이트 「$target」에서 읽은 출처 주소와 원문 한 문장을 답변에 포함"
+    }
+
+    val isReportedSource:Boolean get()=kind in setOf(GoalProofKind.PROJECT_FILE_QUOTE,GoalProofKind.PUBLIC_SITE_QUOTE)
 
     fun connectorCriterion():String {
         val fields=connectorFields()
@@ -190,6 +196,11 @@ data class GoalProofTarget(val kind:GoalProofKind,val target:String) {
                 require(target.startsWith("https://")&&WebAgentPolicy.urlAllowed(target))
                 val url=java.net.URI(target)
                 require(url.rawQuery==null&&url.rawFragment==null)
+            }
+            GoalProofKind.PUBLIC_SITE_QUOTE->{
+                val url=java.net.URI(target)
+                require(url.host!=null && target=="https://"+url.host.lowercase(java.util.Locale.ROOT) &&
+                    WebAgentPolicy.urlAllowed(target))
             }
             GoalProofKind.PROJECT_FILE,GoalProofKind.PROJECT_FILE_READ->require(ProjectPaths.segments(target).joinToString("/")==target)
             GoalProofKind.PROJECT_FILE_QUOTE->require(target=="."||ProjectPaths.segments(target).joinToString("/")==target)

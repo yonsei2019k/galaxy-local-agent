@@ -1469,7 +1469,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         if(parent.status!="completed"||parent.errorCode!=null)return goal
         val exact=reconcileExactReadCriteria(request,goal)
         if(exact==goal && goal.criteria.none {it.status in setOf(GoalCriterionStatus.PENDING,GoalCriterionStatus.VERIFIED) &&
-                    it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE})return goal
+                    it.proofTarget?.isReportedSource==true})return goal
         val receipt=Json.parseToJsonElement(parent.contextJson).jsonObject["externalAgentReceipt"] as? JsonObject?:return goal
         if(receipt["sessionClosed"]!=JsonPrimitive(true)||receipt["toolFreeAnswer"]!=JsonPrimitive(false))return goal
         val chat=app.repository.chat
@@ -1477,7 +1477,7 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
         val answer=chat.assistantForRun(parent.id)
         if(answer?.text.isNullOrBlank()||chat.run(parent.id)!=parent||pendingGoalStops.containsKey(access.threadId)||
             (goalStopEpochs[access.threadId]?:0L)!=epoch)return goal
-        val amended=reconcileReportedProjectQuotes(request,exact,checkNotNull(answer).text)
+        val amended=reconcileReportedGoalSources(request,exact,checkNotNull(answer).text)
         if(amended==goal)return goal
         val saved=goals.saveGuarded(access,amended)
         if(selectedThreadId.value==access.threadId)goalState.value=saved
@@ -3550,6 +3550,8 @@ class ChatRunCoordinator internal constructor(internal val context:android.conte
             stored.goalWorkObservations,stored.runId,observedOutcomes.lastOrNull(),
             captureProjectQuote=stored.goal?.criteria.orEmpty().any {
                 it.proofTarget?.kind==GoalProofKind.PROJECT_FILE_QUOTE
+            },capturePublicQuote=stored.goal?.criteria.orEmpty().any {
+                it.proofTarget?.kind==GoalProofKind.PUBLIC_SITE_QUOTE
             }) else stored.goalWorkObservations
         val updated=stored.copy(previousSteps=requestSteps.toList(),readbackObligations=requestReadbackObligations,
             goalWorkObservations=observations)

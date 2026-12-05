@@ -55,6 +55,9 @@ class LiveGoalRegisterRecoveryCanary {
     @Test fun scopedOfflineGoalFindsAnUnspecifiedOfficialWebSource() =
         verifyRecovery(firstFileMissing=false,publicPage=true,discoverPublicSource=true)
 
+    @Test fun scopedOfflineGoalVerifiesAReportFromAnUnspecifiedOfficialWebSource() =
+        verifyRecovery(firstFileMissing=false,publicPage=true,discoverPublicSource=true,quotePublicSource=true)
+
     @Test fun pairedPcConfirmationAdvancesTheBackoffAndResumesTheOriginalGoal() =
         verifyRecovery(firstFileMissing=false, reconnectWake=ReconnectWake.SCHEDULER)
 
@@ -73,6 +76,7 @@ class LiveGoalRegisterRecoveryCanary {
         versionChange:Boolean=false,
         publicPage:Boolean=false,
         discoverPublicSource:Boolean=false,
+        quotePublicSource:Boolean=false,
         reconnectWake:ReconnectWake?=null,
     ) = runBlocking(Dispatchers.IO) {
         val test=InstrumentationRegistry.getInstrumentation()
@@ -131,6 +135,7 @@ class LiveGoalRegisterRecoveryCanary {
             if(discoverBackup)workspace.write(archivedFile,"Superseded confirmation")
             if(!publicPage)workspace.write(file,initialBody)
             val proof=when {
+                quotePublicSource -> GoalProofTarget(GoalProofKind.PUBLIC_SITE_QUOTE,"https://go.dev")
                 discoverPublicSource -> null
                 quoteSource -> GoalProofTarget(GoalProofKind.PROJECT_FILE_QUOTE,".")
                 blindBackup -> null
@@ -138,6 +143,7 @@ class LiveGoalRegisterRecoveryCanary {
                 else -> GoalProofTarget(GoalProofKind.PROJECT_FILE_READ,file)
             }
             val criterionText=when {
+                quotePublicSource -> checkNotNull(proof).publicSiteQuoteCriterion()
                 discoverPublicSource -> "Go 프로젝트의 공개 날짜를 공식 출처에서 확인하고 원래 대화에 출처와 함께 답하기"
                 proof==null -> "원래 파일을 확인하고, 열 수 없으면 프로젝트에 남아 있는 최신 확인 코드와 근거를 알려 주세요."
                 quoteSource -> proof.projectFileQuoteCriterion()
@@ -145,7 +151,8 @@ class LiveGoalRegisterRecoveryCanary {
                 else -> proof.projectFileReadCriterion()
             }
             val text=if(discoverPublicSource)
-                "먼저 「$missingPage」에서 Go 프로젝트가 오픈소스로 공개된 정확한 날짜를 확인해 주세요. 이 페이지를 열 수 없으면 Go 프로젝트의 공식 공개 자료에서 근거를 찾아, 날짜와 실제로 읽은 출처 주소를 한국어로 알려 주세요."
+                "먼저 「$missingPage」에서 Go 프로젝트가 오픈소스로 공개된 정확한 날짜를 확인해 주세요. 이 페이지를 열 수 없으면 Go 프로젝트의 공식 공개 자료에서 근거를 찾아, 날짜와 실제로 읽은 출처 주소를 한국어로 알려 주세요."+
+                    (if(quotePublicSource)" 주소를 백틱으로 감싸고, 날짜가 들어 있는 영어 원문 한 문장을 별도의 줄에 그대로 인용해 주세요.\n$criterionText" else "")
             else if(publicPage)
                 "먼저 「$missingPage」에서 Go 프로젝트가 공개된 날짜를 찾아 주세요. 첫 주소를 열 수 없으면 공식 FAQ 「$page」 본문을 확인해서 날짜와 출처를 한국어로 알려 주세요."
             else if(quoteSource)
@@ -257,7 +264,7 @@ class LiveGoalRegisterRecoveryCanary {
                 status("one_retry_registered")
                 var lastProgress=""
                 var versionChanged=false
-                withTimeout(if(headless && !pagedQuote)220_000L else if(headless)290_000L else 420_000L) {
+                withTimeout(if(headless && !pagedQuote && !quotePublicSource)220_000L else if(headless)290_000L else 420_000L) {
                     while(true) {
                         val (liveGoal,rows)=coordinator.goalMutation.withLock {
                             checkNotNull(coordinator.goals.loadGuarded(access)) to chat.runsForThread(room.id).associateBy {it.id}
@@ -394,7 +401,8 @@ class LiveGoalRegisterRecoveryCanary {
                                     observed["tool"]==JsonPrimitive(if(publicPage)"read_webpage" else "read_project_file") &&
                                     (if(lateQuote) secret !in excerpt && observed["partial"]==JsonPrimitive(true) &&
                                         (observed["projectQuote"] as? JsonObject)?.get("lineDigests")?.jsonArray?.contains(JsonPrimitive(goalDigest(secret)))==true
-                                    else if(discoverPublicSource)verifiedOfficialPages.any {it in excerpt}
+                                    else if(discoverPublicSource)verifiedOfficialPages.any {it in excerpt} &&
+                                        (!quotePublicSource || observed["publicQuote"] is JsonObject)
                                     else excerpt.contains(if(publicPage)page else secret))
                             }}
                             val answer=chat.assistantForRun(id)?.text.orEmpty()
@@ -412,7 +420,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 completedRun=id
                             }
                         }
-                        if(discoverPublicSource && completedRun!=null && jobs(wait).single().state==WorkInfo.State.SUCCEEDED) {
+                        if(discoverPublicSource && !quotePublicSource && completedRun!=null && jobs(wait).single().state==WorkInfo.State.SUCCEEDED) {
                             check(firstPageReadFailed && verifiedOfficialPages.isNotEmpty())
                             check(!liveGoal.completionReady && liveGoal.status!=GoalStatus.COMPLETE)
                             status("unspecified_official_web_source_answered")
@@ -442,6 +450,7 @@ class LiveGoalRegisterRecoveryCanary {
                                 if(pagedQuote){check(filePageCount>=3);status("all_project_pages_verified")}
                                 if(versionChange){check(versionChanged && versionRefused);status("stale_page_refused_and_fresh_snapshot_verified")}
                                 if(publicPage){check(firstPageReadFailed);status("official_web_fallback_verified")}
+                                if(quotePublicSource)status("discovered_public_source_quote_goal_complete")
                                 status("same_goal_real_pc_file_result_verified")
                                 return@withTimeout
                             }
