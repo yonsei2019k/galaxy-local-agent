@@ -1,5 +1,13 @@
 # Device validation
 
+## S26 public-site quotation after an unavailable first source (2026-12-05)
+
+The fixture paused the original scoped goal at an offline checkpoint, then let the real PC model resume after the scheduler registered one retry. The first official URL returned 404. The model was given the approved site and the subject, and selected a replacement page without a preselected alternative address. The fixture independently checked the answer's date and official source. The public-read tools were the only tools in scope.
+
+The first signed candidate, based on app 2220, returned that answer after 174.456 seconds but failed to store the required quotation evidence. The goal did not reach verified completion. The fixture removed its synthetic project and verified restoration of the exact official app and original QA package. The follow-up candidate records the selected section address only when the reader actually found that section in the same document.
+
+The corrected signed candidate at product commit `977ab70f` passed the same live scenario in 160.361 seconds. The replacement read and its quotation evidence were stored, the answer was delivered in the original goal, and the audited goal reached `goal_verified_complete` in the second segment with no extra segment. The fixture removed its synthetic project and verified that the official 0.2.118 APK and original QA package were restored byte for byte. Local evidence is under `.local/dec05-2220-public-source-quote/`. The signed candidate was used for this device test only.
+
 ## 2026-12-05 | 정식 2220에서 대체 주소를 모르는 공개 웹 조사
 
 S26 정식 `0.2.118 / 2220`과 운영 PC 모델에 열리지 않는 첫 Go 프로젝트 페이지와 확인할 사실만 주었다. 초기 PC 오프라인 기록은 합성이다. 대체 주소, 검색 방법, 정답을 모델에 제공하지 않았다. 첫 URL 조회가 실패한 뒤 실제로 읽은 Go 공식 페이지의 주소와 공개 날짜가 원래 대화의 답변에 들어갔다. 225.060초. [공식 페이지 대조 기준](https://go.dev/doc/faq)
