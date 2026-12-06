@@ -63,10 +63,15 @@ RISKY = re.compile(r'결제|구매|주문|예매|예약\s*(하기|확정|완료|
                    r'\breserve\b|\bconfirm\b|\bsubmit\b|\bsend\b|\btransfer\b|\bdelete\b|remove\s*account|unsubscribe', re.I)
 
 
+PUBLISH_CONTROL = re.compile(
+    r'(?:(?:후기|리뷰|댓글|글|게시물)\s*)?(?:등록|게시)(?:\s*하기)?|(?:publish|post)(?:\s+(?:review|comment))?', re.I)
+
+
 def risky_control(element):
     if element.get('tag') not in ('button', 'a', 'input', 'div', 'span', 'li') and not element.get('role'): return False
     if element.get('tag') == 'input' and element.get('type', '').lower() not in ('submit', 'button', 'image'): return False
-    return bool(RISKY.search(element.get('label', '')))
+    label = element.get('label', '').strip()
+    return bool(RISKY.search(label) or PUBLISH_CONTROL.fullmatch(label))
 
 
 def safe_text(text):

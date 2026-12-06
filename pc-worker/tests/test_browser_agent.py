@@ -484,6 +484,27 @@ class Policy(unittest.TestCase):
             agent.act({'snapshotId':read['snapshotId'],'action':'click','ref':'e2'})
         self.assertEqual(clicks,['e2'])
 
+    def test_registration_button_requests_approval_before_dispatch(self):
+        agent = b.BrowserAgent(profile='unused')
+        agent._ensure = lambda: None
+        observed = {'url': 'https://example.org/review', 'title': '후기 작성',
+                    'text': '사용자가 검토할 초안', 'truncated': False,
+                    'elements': [{'ref': 'e1', 'tag': 'button', 'type': 'submit', 'label': '등록'}]}
+        agent.page = type('Page', (), {'evaluate': lambda *_args, **_options: observed})()
+        clicks = []
+        agent._click = lambda ref, _identity: clicks.append(ref)
+
+        page = agent._read()
+        action = {'snapshotId': page['snapshotId'], 'action': 'click', 'ref': 'e1'}
+        approval = agent.act(action)
+        self.assertEqual('approval_required', approval['status'])
+        self.assertEqual([], clicks)
+
+        observed['text'] = '승인 화면 뒤 바뀐 초안'
+        with self.assertRaisesRegex(b.BrowserError, 'SNAPSHOT_STALE'):
+            agent.act(action | {'approvalId': approval['approvalId']})
+        self.assertEqual([], clicks)
+
     def test_checkout_total_change_rejects_existing_approval_before_click(self):
         agent = b.BrowserAgent(profile='unused')
         agent._ensure = lambda: None
@@ -548,11 +569,15 @@ class Policy(unittest.TestCase):
     def test_irreversible_controls_need_approval(self):
         for control in ({'tag': 'button', 'label': '결제하기'}, {'tag': 'a', 'label': '예매'}, {'tag': 'button', 'label': '주문하기'},
                         {'tag': 'input', 'type': 'submit', 'label': 'Place order'}, {'tag': 'div', 'role': 'button', 'label': '예약 확정'},
-                        {'tag': 'button', 'label': '보내기'}, {'tag': 'button', 'label': 'Delete'}):
+                        {'tag': 'button', 'label': '보내기'}, {'tag': 'button', 'label': 'Delete'},
+                        {'tag': 'button', 'type': 'submit', 'label': '등록'},
+                        {'tag': 'button', 'label': '후기 등록'}, {'tag': 'button', 'label': '게시'},
+                        {'tag': 'div', 'role': 'button', 'label': 'Publish review'}):
             self.assertTrue(b.risky_control(control), control)
         for control in ({'tag': 'button', 'label': '조회하기'}, {'tag': 'a', 'label': '다음 날짜'}, {'tag': 'button', 'label': '장바구니 보기'},
                         {'tag': 'input', 'type': 'text', 'label': '결제 금액 메모'}, {'tag': 'a', 'label': 'IANA-managed Reserved Domains'},
-                        {'tag': 'a', 'label': 'Confirmation details'}, {'tag': 'a', 'label': 'Sender guide'}):
+                        {'tag': 'a', 'label': 'Confirmation details'}, {'tag': 'a', 'label': 'Sender guide'},
+                        {'tag': 'a', 'label': '후기 등록 내역'}, {'tag': 'button', 'label': '게시물 보기'}):
             self.assertFalse(b.risky_control(control), control)
 
     def test_typed_text_bounds(self):

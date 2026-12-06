@@ -22,10 +22,13 @@ class WebAgentPolicyTest {
     @Test fun irreversibleControlsNeedApproval(){
         listOf(Element("e1","button",label="결제하기"),Element("e1","a",label="예매"),Element("e1","button",label="주문하기"),
             Element("e1","input",type="submit",label="Place order"),Element("e1","div",role="button",label="예약 확정"),
-            Element("e1","button",label="보내기"),Element("e1","button",label="Delete")).forEach{assertTrue(it.toString(),WebAgentPolicy.riskyControl(it))}
+            Element("e1","button",label="보내기"),Element("e1","button",label="Delete"),
+            Element("e1","button",type="submit",label="등록"),Element("e1","button",label="후기 등록"),
+            Element("e1","button",label="게시"),Element("e1","div",role="button",label="Publish review")).forEach{assertTrue(it.toString(),WebAgentPolicy.riskyControl(it))}
         listOf(Element("e1","button",label="조회하기"),Element("e1","a",label="다음 날짜"),Element("e1","button",label="장바구니 보기"),
             Element("e1","input",type="text",label="결제 금액 메모"),Element("e1","a",label="IANA-managed Reserved Domains"),
-            Element("e1","a",label="Confirmation details"),Element("e1","a",label="Sender guide")).forEach{assertFalse(it.toString(),WebAgentPolicy.riskyControl(it))}
+            Element("e1","a",label="Confirmation details"),Element("e1","a",label="Sender guide"),
+            Element("e1","a",label="후기 등록 내역"),Element("e1","button",label="게시물 보기")).forEach{assertFalse(it.toString(),WebAgentPolicy.riskyControl(it))}
     }
     @Test fun onlyOrdinaryEditableFieldsQualifyForDirectEntry(){
         val date=Element("e1","input",type="date",label="출발일",editable=true)

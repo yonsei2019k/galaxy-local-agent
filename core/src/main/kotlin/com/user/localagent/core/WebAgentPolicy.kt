@@ -43,10 +43,13 @@ object WebAgentPolicy {
     private val risky=Regex("결제|구매|주문|예매|예약\\s*(하기|확정|완료|신청)|송금|이체|보내기|전송|삭제|탈퇴|해지|제출|가입\\s*완료|동의하고|"+
         "\\bpay\\b|payment|\\bbuy\\b|purchase|check\\s*out|checkout|place\\s*order|order\\s*now|book\\s*now|"+
         "\\breserve\\b|\\bconfirm\\b|\\bsubmit\\b|\\bsend\\b|\\btransfer\\b|\\bdelete\\b|remove\\s*account|unsubscribe",RegexOption.IGNORE_CASE)
+    private val publishControl=Regex(
+        "(?:(?:후기|리뷰|댓글|글|게시물)\\s*)?(?:등록|게시)(?:\\s*하기)?|(?:publish|post)(?:\\s+(?:review|comment))?",
+        RegexOption.IGNORE_CASE)
     fun riskyControl(e:Element):Boolean {
         if(e.tag !in setOf("button","a","input","div","span","li")&&e.role.isBlank())return false
         if(e.tag=="input"&&e.type.lowercase() !in setOf("submit","button","image"))return false
-        return risky.containsMatchIn(e.label)
+        return risky.containsMatchIn(e.label)||publishControl.matches(e.label.trim())
     }
 
     private val longDigits=Regex("\\d[\\d -]{11,}\\d")
